@@ -137,7 +137,10 @@ export function applyCatalogueTier(raw: unknown): ProfileEvidence {
   return evidence;
 }
 
-export function validateEvidence(raw: unknown): ProfileEvidence {
+export function validateEvidence(
+  raw: unknown,
+  requireClaimQuote?: (claim: ProfileEvidence["claims"][number]) => boolean,
+): ProfileEvidence {
   const e = evidenceSchema.parse(raw),
     ids = new Set<string>();
   for (const d of e.documents) {
@@ -199,7 +202,7 @@ export function validateEvidence(raw: unknown): ProfileEvidence {
   const supporting = (key: string) =>
     supportingClaims(key)
       .map((c) =>
-        c.rule === "observed"
+        c.rule === "observed" || requireClaimQuote?.(c)
           ? c.quote
           : e.documents
               .find((d) => d.id === c.documentId)!
