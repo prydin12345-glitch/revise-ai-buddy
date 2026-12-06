@@ -23,6 +23,7 @@ import type { RepairDiagnostic } from '../_shared/prepare-group-repair.ts';
 import { normalizeGeneratedQuestion } from '../_shared/model-question-normalization.ts';
 import {usesPhysicsGenerationContract} from '../_shared/physics-generation-policy.ts';
 import {physicsGenerationInstructions, physicsResourceForStorage, physicsPrivateKeyForStorage} from '../_shared/physics-generation-contract.ts';
+import { applyMarkCap, savedLayoutActive } from '../_shared/mark-cap-gate.ts';
 import {buildPhysicsPaperPlan, type PhysicsPaperPlan} from '../_shared/physics-paper-plan.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -975,29 +976,16 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       }
     } catch (e) { console.warn('[blueprint] persist skipped:', e); }
   }
-  if (!userBlueprintActive) {
-    const isEssay = (q: any) => (Number(q.marks) || 0) >= 15;
-    const isExtended = (q: any) => (Number(q.marks) || 0) >= 9 && (Number(q.marks) || 0) < 15;
-    const essays = questions.filter(isEssay).sort((a: any, b: any) => (Number(b.marks) || 0) - (Number(a.marks) || 0));
-    if (essays.length > 1) {
-      const keep = essays[0];
-      questions = questions.filter((q: any) => !isEssay(q) || q === keep);
-      console.log(`[markcap] ${essays.length} essays (15+ marks) — kept Q${keep.question_number} (${keep.marks} marks), dropped ${essays.length - 1}`);
-    }
-    let extSeen = 0;
-    const beforeExt = questions.length;
-    questions = questions.filter((q: any) => {
-      if (!isExtended(q)) return true;
-      extSeen++;
-      return extSeen <= 3;
-    });
-    if (questions.length !== beforeExt) {
-      console.log(`[markcap] capped extended responses (9-14 marks) at 3 — dropped ${beforeExt - questions.length}`);
-    }
+  const savedLayout = userBlueprintActive || savedLayoutActive({ plan: guidedPlan as any });
+  if (!savedLayout) {
+    const capped = applyMarkCap(questions);
+    questions = capped.rows;
+    if (capped.droppedEssays) console.log(`[markcap] dropped ${capped.droppedEssays} extra essay(s) (15+ marks)`);
+    if (capped.droppedExtended) console.log(`[markcap] capped extended responses (9-14 marks) at 3 — dropped ${capped.droppedExtended}`);
     const totalMarks = questions.reduce((s: number, q: any) => s + (Number(q.marks) || 0), 0);
     console.log(`[markcap] paper totals: ${questions.length} questions, ${totalMarks} marks`);
   } else {
-    console.log('[markcap] skipped — user paper blueprint is authoritative');
+    console.log('[markcap] skipped — saved paper layout is authoritative');
   }
 
   // Blueprint completeness alarm — a swallowed question must never hide
