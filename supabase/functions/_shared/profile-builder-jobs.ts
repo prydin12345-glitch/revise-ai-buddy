@@ -41,6 +41,19 @@ import {
 } from "./profile-version-context.ts";
 import { completeOwnedAssessmentEvidence } from "./profile-evidence-ingestion.ts";
 import { sourceTextIncludes } from "./source-text-match.ts";
+
+// A page is often supplied as several selected passages with the same page
+// number. A quote may span adjacent passages on that page, so check each
+// passage first, then the page's passages joined in their supplied order.
+export function locationMatchesSuppliedPage(
+  pages: ReadonlyArray<{ page: number; text: string }>,
+  location: { page: number; text: string },
+): boolean {
+  const samePage = pages.filter((p) => p.page === location.page);
+  if (samePage.some((p) => sourceTextIncludes(p.text, location.text))) return true;
+  return samePage.length > 1 &&
+    sourceTextIncludes(samePage.map((p) => p.text).join("\n"), location.text);
+}
 import { sourceResponseFormatQuotes } from "./profile-response-format-evidence.ts";
 import { canonicaliseOwnedSourceIdentity } from "./profile-source-identity.ts";
 import {
@@ -1455,9 +1468,7 @@ function checkExtracted(
       throw Error("Source identity or ownership changed during reading.");
     for (const l of document.locations) {
       if (
-        !suppliedPages.some(
-          (p) => p.page === l.page && sourceTextIncludes(p.text, l.text),
-        )
+        !locationMatchesSuppliedPage(suppliedPages, l)
       )
         throw Error(
           "A source reference could not be matched to its supplied page.",
