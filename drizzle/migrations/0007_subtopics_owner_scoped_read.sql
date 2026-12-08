@@ -1,0 +1,2 @@
+DROP POLICY IF EXISTS "Signed-in users can view subtopics" ON public.subject_subtopics;
+CREATE POLICY "View shared or own subtopics" ON public.subject_subtopics FOR SELECT TO authenticated USING (user_id IS NULL OR (select auth.uid()) = user_id);
