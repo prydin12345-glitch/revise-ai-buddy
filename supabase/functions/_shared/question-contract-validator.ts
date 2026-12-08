@@ -106,6 +106,10 @@ const COMMAND_VERBS = [
   "show that", "write", "select", "choose", "tick", "circle", "match",
   "deduce", "analyse", "analyze", "interpret", "comment on", "find",
   "use", "use the", "using the", "using", "add to", "annotate", "convert", "balance",
+  // Essay and extended-response command words (Business, Economics, humanities).
+  "assess", "examine", "recommend", "advise", "to what extent", "argue", "appraise",
+  "summarise", "summarize", "propose", "classify", "rank", "prioritise", "prioritize",
+  "critically", "consider whether", "weigh up",
 ];
 
 /** Interrogative openers ("Which of these…", "What is the…"). */
