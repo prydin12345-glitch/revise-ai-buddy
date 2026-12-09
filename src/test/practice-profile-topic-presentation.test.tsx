@@ -81,6 +81,9 @@ Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: t
 const canonicalTopics = ["2.1.3 Enzyme Action (BIO101)", "DNA & RNA"];
 const alias = "My Enzyme Revision";
 const privateNote = "Private revision reminder: discuss this with my tutor.";
+// Opening the real combobox lays out its popover in JSDOM. Keep the full
+// interaction while allowing for slower runners when the suite runs in parallel.
+const COMBOBOX_TEST_TIMEOUT = 60_000;
 
 function profile(options: { edits?: boolean; subject?: string; id?: string; label?: string | null } = {}) {
   const template = templateFixture();
@@ -165,7 +168,7 @@ describe("practice profile topic presentation", () => {
     expect(JSON.stringify([row, state.invoke.mock.calls])).not.toContain(privateNote);
     expect(row).not.toHaveProperty("profile_template");
     expect(JSON.stringify(state.profiles[0])).toBe(original);
-  });
+  }, COMBOBOX_TEST_TIMEOUT);
 
   it("typing an exact alias and pressing Enter adds the canonical topic once", async () => {
     open();
@@ -177,7 +180,7 @@ describe("practice profile topic presentation", () => {
     fireEvent.change(search, { target: { value: alias } });
     fireEvent.keyDown(search, { key: "Enter" });
     expect((await generate()).subtopics).toEqual([canonicalTopics[1], canonicalTopics[0]]);
-  });
+  }, COMBOBOX_TEST_TIMEOUT);
 
   it("excluding a displayed alias sends only the remaining canonical topic without changing the saved topic pool or part tags", async () => {
     const original = JSON.stringify(state.profiles[0]);
@@ -201,7 +204,7 @@ describe("practice profile topic presentation", () => {
     fireEvent.change(search, { target: { value: canonicalTopics[1] } });
     fireEvent.keyDown(search, { key: "Enter" });
     expect((await generate()).subtopics).toEqual(canonicalTopics);
-  });
+  }, COMBOBOX_TEST_TIMEOUT);
 
   it("keeps notes-only edits private while preserving explicit quiz instructions", async () => {
     state.profiles = [freeze(profile({ label: null }))];

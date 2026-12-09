@@ -29,6 +29,8 @@ export interface RepairRequest {
   previousDiagnostics?: RepairDiagnostic[];
   /** Public tasks/data already assessed elsewhere; no private answer keys. */
   coveredTasks?: string;
+  /** Approved public booklet material for this repair's planned parts. */
+  sharedStimulus?: string;
   /** Remaining shared request time, capped again by the transport. */
   timeoutMs?: number;
 }
@@ -101,6 +103,7 @@ export function buildQuestionRepairPrompt(input: RepairRequest): string {
     biologyScopeInstructions(input.scope),
     'Blocking defects: ' + input.defects,
     input.coveredTasks ?? '',
+    input.sharedStimulus ?? '',
     ...statisticalNotes,
     statisticalParts.length?ocrPaper3StatisticsInstructions(input.plan,statisticalParts,'diagram_config'):'',
     sharedNotes,

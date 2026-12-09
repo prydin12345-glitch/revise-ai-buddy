@@ -115,6 +115,8 @@ export function coerceChart(chart: unknown): { chart: unknown; changed: boolean 
   let changed = false;
   const datasets = c.datasets.map((ds: any) => {
     if (!ds || !Array.isArray(ds.data)) return ds;
+    const stockSeries = [c.title, c.caption, c.yLabel, c.yAxisLabel, ds.label].some(label =>
+      typeof label === 'string' && /^(?:stock|inventory)$|\b(?:stock[- ]control|stock[- ]levels?|buffer stock|inventory[- ]levels?|inventory[- ]control)\b/i.test(label.trim()));
     const seen = new Map<number, number>();
     const data: any[] = [];
     for (const pt of ds.data) {
@@ -125,15 +127,14 @@ export function coerceChart(chart: unknown): { chart: unknown; changed: boolean 
       // Conflicting y values at one x are evidence of a data defect. Keep them
       // so validation can reject them, rather than silently choosing a value.
       if (seen.has(x) && seen.get(x) === y) { changed = true; continue; }
-      // A vertical step (e.g. a stock delivery on a stock-control chart) is
-      // two consecutive readings at one x. Keep both by placing the second a
-      // hair to the right so the step still draws in order.
+      // An explicitly labelled stock chart may use a vertical delivery step.
+      // The renderer merges identical x values, so offset the second reading.
       const prev = data[data.length - 1];
       let px = x;
       const idx = ds.data.indexOf(pt);
       // Only an interior step (readings before and after it) counts; a bare
       // pair of conflicting readings is still a data defect.
-      if (seen.has(x) && prev && typeof prev === 'object' && prev.x === x && data.length >= 2 && idx < ds.data.length - 1) {
+      if (stockSeries && seen.has(x) && prev && typeof prev === 'object' && prev.x === x && data.length >= 2 && idx < ds.data.length - 1) {
         const xsNum = ds.data.map((q: any) => numeric(q?.x)).filter((n: number | null): n is number => n !== null);
         const span = Math.max(...xsNum) - Math.min(...xsNum) || 1;
         px = x + span * 0.001;

@@ -39,6 +39,7 @@ interface ExamQuestion {
 
 interface ExamData {
   generation_context?: unknown;
+  insert_figures?: unknown;
   title: string;
   subject?: string;
   exam_board?: string;

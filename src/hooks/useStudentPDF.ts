@@ -33,6 +33,7 @@ export const useStudentPDF = () => {
       const examData = {
         title: pdfData.title,
         subject: pdfData.subject,
+        insert_figures: pdfData.insert_figures,
         total_marks: pdfData.questions.reduce((sum: number, q: any) => sum + (q.marks || 1), 0),
         questions: pdfData.questions.map((q: any) => ({
           response_definition: q.response_definition,

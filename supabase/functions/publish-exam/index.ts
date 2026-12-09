@@ -17,10 +17,16 @@ const tidyTableNotation = (dc: any) => {
   };
 };
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { validateQuestionCandidates, describeDefects } from "../_shared/question-contract-validator.ts";
+import {
+  validateQuestionCandidates,
+  describeDefects,
+  type QuestionDefect,
+} from "../_shared/question-contract-validator.ts";
 import {usesPhysicsGenerationContract} from '../_shared/physics-generation-policy.ts';
 import {buildPhysicsPaperPlan} from '../_shared/physics-paper-plan.ts';
 import { resolveQuestionResources } from '../_shared/question-resources.ts';
+import { isGenericPlan } from '../_shared/profile-template.ts';
+import { guidedStimulusPaperIssues, readSavedGuidedStimulus } from '../_shared/guided-stimulus.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -163,15 +169,44 @@ serve(async (req) => {
     // key blocks completion instead of inventing a grade.
     validateGeneratedResponses(drafts,exam.generation_context);
     const plan = paperPlanForAttempt(exam.generation_context);
-    const gate = validateQuestionCandidates(drafts.map(legacyResponseCandidate) as any, {
+    const candidates = drafts.map(legacyResponseCandidate);
+    const gate = validateQuestionCandidates(candidates, {
       physicsGeneration:usesPhysicsGenerationContract(exam.generation_context),
       physicsPlan:usesPhysicsGenerationContract(exam.generation_context) && plan
         ? exam.generation_context.physics_paper_plan ?? buildPhysicsPaperPlan(plan, {subject:exam.subject_id}) : null,
       plan, ...(plan ? {expectedTotalMarks: plan.totalMarks, expectedPartCount: plan.partCount} : {}),
       scope: biologyScopeFromContext(exam.generation_context, {subject: exam.subject_id, educationalLevel: exam.qualification_level, examBoard: exam.exam_board}),
     });
-    if (!gate.ok) {
-      const detail = describeDefects(gate.defects);
+    let stimulusDefects: QuestionDefect[] = [];
+    if (plan && isGenericPlan(plan)) {
+      let hasSharedStimulus = false;
+      try {
+        const template = exam.generation_context?.profile_template?.context?.template;
+        const stimulus = readSavedGuidedStimulus(exam.insert_figures, plan, template);
+        hasSharedStimulus = stimulus.length > 0;
+        stimulusDefects = guidedStimulusPaperIssues(stimulus, plan, candidates);
+      } catch {
+        stimulusDefects = [{
+          code: 'invalid_resource',
+          partId: 'paper',
+          parentId: null,
+          detail: 'The saved shared stimulus could not be verified.',
+        }];
+      }
+      const extracting = exam.extraction_status === 'extracting';
+      if ((hasSharedStimulus || stimulusDefects.length) && (extracting || exam.extraction_status === 'failed')) {
+        const error = extracting
+          ? 'Wait for the shared stimulus and questions to finish generating before starting this paper.'
+          : 'This paper did not finish generating. Generate it again before starting it.';
+        return new Response(JSON.stringify({ error }), {
+          status: 409,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+    }
+    const defects = [...gate.defects, ...stimulusDefects];
+    if (defects.length) {
+      const detail = describeDefects(defects);
       console.error('Publish blocked by answerability gate:', detail);
       await supabase.from('exams').update({
         extraction_status: 'failed',
@@ -179,7 +214,7 @@ serve(async (req) => {
       }).eq('id', draftId);
       return new Response(JSON.stringify({
         error: 'This paper has blocking defects and cannot be started.',
-        defects: gate.defects,
+        defects,
       }), {
         status: 422,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
