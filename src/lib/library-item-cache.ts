@@ -49,3 +49,21 @@ export function sumLibraryMarks(rows: ReadonlyArray<{ marks: number | null }>): 
   const total = rows.reduce((sum, row) => sum + row.marks!, 0);
   return total > 0 ? total : null;
 }
+
+/** Bulk deletion has no retained per-item snapshot; reload both libraries from surviving rows. */
+export async function refreshDeletedContentCaches(store: WorkspaceStore, applicationClient: QueryClient) {
+  const reads = workspaceQueryClient(store);
+  await reads.cancelQueries({ queryKey: ["workspace-library"] });
+  reads.removeQueries({ queryKey: ["workspace-library"] });
+  for (const key of ["exams:loaded", "quizzes:loaded", "tutor-exams:loaded", "feedback:loaded"]) store.set(key, false, false);
+  for (const key of ["exams:exams", "tutor-exams:exams", "quizzes:practiceSets", "exams:completedExamIds", "exams:favouriteExamIds", "feedback:threads"]) store.set(key, [], []);
+  for (const key of ["exams:examProgress", "exams:examStates"]) store.set(key, new Map(), new Map());
+  for (const key of ["quizzes:progressMap", "quizzes:totalMarks"]) store.set(key, {}, {});
+  store.set("quizzes:favourites", new Set(), new Set());
+  store.set("navigation:exam-library", null, null);
+  store.set("navigation:quiz-library", null, null);
+  store.set<number>(LIBRARY_REVISION, revision => revision + 1, 0);
+  const home = { queryKey: ["student-dashboard", store.ownerId] };
+  await applicationClient.cancelQueries(home);
+  applicationClient.removeQueries(home);
+}

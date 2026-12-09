@@ -1,3 +1,7 @@
+import { useState } from "react";
+import { Trash2 } from "lucide-react";
+import { NamedDeleteDialog } from "@/components/shared/NamedDeleteDialog";
+import { useContentDeletion } from "@/hooks/useContentDeletion";
 import { useNavigate } from "react-router-dom";
 import { ChevronRight, TrendingUp, TrendingDown, Minus } from "lucide-react";
 import { useSubjectAverage } from "@/hooks/useSubjectAverage";
@@ -16,6 +20,8 @@ interface SubjectCardProps {
 
 export const SubjectCard = ({ subject, profileCount }: SubjectCardProps) => {
   const navigate = useNavigate();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const deleteContent = useContentDeletion();
   const { average, trend, loading, error, refetch } = useSubjectAverage(subject.subject_name);
 
   const displayName = subject.custom_name || subject.subject_name;
@@ -35,7 +41,7 @@ export const SubjectCard = ({ subject, profileCount }: SubjectCardProps) => {
     : "text-muted-foreground";
 
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 relative">
     <button
       onClick={() => navigate(`/my-subjects/${encodeURIComponent(subject.subject_name)}`)}
       className="group w-full text-left rounded-2xl border border-border bg-card transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-black/25 hover:border-border-strong overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -45,7 +51,7 @@ export const SubjectCard = ({ subject, profileCount }: SubjectCardProps) => {
         style={{ backgroundColor: color }}
       />
       <div className="p-5">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-3 pr-9">
           <div className="min-w-0 flex-1">
             <h3 className="text-15 font-semibold text-foreground truncate">{displayName}</h3>
             <p className="text-10 uppercase tracking-[0.12em] text-muted-foreground/80 mt-1">
@@ -56,7 +62,7 @@ export const SubjectCard = ({ subject, profileCount }: SubjectCardProps) => {
         </div>
 
         <div className="mt-5 flex items-end justify-between gap-3">
-          <div className="min-w-0">
+          <div className="min-w-0 relative">
             {loading ? (
               <div className="h-8 w-16 bg-muted rounded animate-pulse" />
             ) : (
@@ -92,6 +98,10 @@ export const SubjectCard = ({ subject, profileCount }: SubjectCardProps) => {
         </div>
       </div>
     </button>
+    <button type="button" aria-label={`Delete subject ${displayName}`} title={`Delete subject ${displayName}`} onClick={() => setDeleteOpen(true)} className="absolute right-3 top-4 flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 focus-visible:ring-2 focus-visible:ring-ring">
+      <Trash2 className="h-4 w-4" aria-hidden="true" />
+    </button>
+    <NamedDeleteDialog open={deleteOpen} onOpenChange={setDeleteOpen} kind="subject" name={displayName} onConfirm={name => deleteContent("subject", subject.id, name)} />
     {error && <button type="button" className="mt-2 min-h-11 rounded-md px-3 text-sm text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void refetch()}>Retry {displayName} score</button>}
     </div>
   );

@@ -1,3 +1,4 @@
+import { useContentDeletion } from "./useContentDeletion";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceQueryScope } from "./use-workspace-query-client";
 import { profilesQuery } from "@/lib/workspace-summary-queries";
@@ -109,6 +110,7 @@ export const persistAssessmentTier = async (
 
 export const useSubjectProfiles = () => {
   const { store, client } = useWorkspaceQueryScope();
+  const deleteContent = useContentDeletion();
   const query = useQuery(profilesQuery(store), client);
   const masterTopics = query.data?.masterTopics || [];
   const examProfiles = query.data?.examProfiles || [];
@@ -296,22 +298,8 @@ export const useSubjectProfiles = () => {
     }
   };
 
-  const deleteProfile = async (profileId: string) => {
-    try {
-      const { error } = await supabase
-        .from("subject_exam_profiles")
-        .delete()
-        .eq("id", profileId);
-
-      if (error) throw error;
-      await setExamProfiles((prev) => prev.filter((p) => p.id !== profileId));
-      toast.success("Profile deleted");
-      return true;
-    } catch (err) {
-      console.error("Error deleting profile:", err);
-      toast.error("Failed to delete profile");
-      return false;
-    }
+  const deleteProfile = async (profileId: string, confirmationName: string) => {
+    return deleteContent("profile", profileId, confirmationName);
   };
 
   return {

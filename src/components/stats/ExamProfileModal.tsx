@@ -1,3 +1,4 @@
+import { NamedDeleteDialog } from "@/components/shared/NamedDeleteDialog";
 import {ExamProfileBuilder} from "@/components/profiles/ExamProfileBuilder";
 import {ProfileApprovalBadge} from "@/components/profiles/ExamlyApprovalBadge";
 import {evaluateApproval,approvedPreset} from "../../../supabase/functions/_shared/preset-approval";
@@ -244,7 +245,7 @@ interface ExamProfileModalProps {
   availableTopics: string[];
   onSave: (...args: ProfileSaveArgs) => void | ProfileSaveResult | Promise<void | ProfileSaveResult>;
   /** Shown only when editing a saved profile. Resolves after the delete finishes. */
-  onDelete?: (profileId: string) => Promise<boolean>;
+  onDelete?: (profileId: string, confirmationName: string) => Promise<boolean>;
   initialData?: {
     id?: string;
     profile_template?: unknown;
@@ -288,7 +289,7 @@ export const ExamProfileModal = ({
   initialData,
 }: ExamProfileModalProps) => {
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+
   const { preferences } = useUserPreferences();
   const { ownerId } = useWorkspaceSession();
   const [builderOpen, setBuilderOpen] = useState(false);
@@ -309,7 +310,6 @@ export const ExamProfileModal = ({
   const openingPayload = useRef<Record<string, unknown> | null>(null);
   const pendingAction = useRef<"close" | "builder">("close");
   const afterDiscard = useRef<"close" | "builder" | null>(null);
-  const closeAfterDelete = useRef(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [profileName, setProfileName] = useState("");
@@ -1503,10 +1503,6 @@ export const ExamProfileModal = ({
       event.preventDefault(); const action = afterDiscard.current; afterDiscard.current = null;
       discardChanges(); if (action === "builder") setBuilderOpen(true); else onOpenChange(false);
     }}><AlertDialogHeader><AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle><AlertDialogDescription>Your saved profile stays unchanged. Your edits in this window will be discarded.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep editing</AlertDialogCancel><AlertDialogAction onClick={() => { afterDiscard.current = pendingAction.current; setDiscardOpen(false); }}>Discard and continue</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-    <AlertDialog open={confirmDelete} onOpenChange={value => { if (!deleting) setConfirmDelete(value); }}><AlertDialogContent onCloseAutoFocus={event => { if (closeAfterDelete.current) { event.preventDefault(); closeAfterDelete.current = false; onOpenChange(false); } }}><AlertDialogHeader><AlertDialogTitle>Delete "{initialData?.profile_name}"?</AlertDialogTitle><AlertDialogDescription>This removes the exam profile. Exams and practice you already made from it are kept.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel><AlertDialogAction disabled={deleting} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={async event => {
-      event.preventDefault(); if (!initialData?.id || !onDelete) return; setDeleting(true);
-      try { const ok = await onDelete(initialData.id); if (ok) { closeAfterDelete.current = true; setConfirmDelete(false); } else setStepError("Could not delete this profile. Try again."); }
-      catch { setStepError("Could not delete this profile. Try again."); } finally { setDeleting(false); }
-    }}>{deleting ? "Deleting…" : "Delete profile"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <NamedDeleteDialog open={confirmDelete} onOpenChange={setConfirmDelete} kind="profile" name={initialData?.profile_name || ""} onConfirm={name => initialData?.id && onDelete ? onDelete(initialData.id, name) : Promise.resolve(false)} onDeleted={() => onOpenChange(false)} />
   </>;
 };

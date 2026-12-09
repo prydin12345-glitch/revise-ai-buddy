@@ -252,3 +252,9 @@ export function useBuilderAttachments({
     clearError,
   };
 }
+
+/** Deletion invalidates pending reads as well as the retained upload bytes. */
+export function clearSubjectBuilderAttachments(store: import("./use-workspace-session").WorkspaceStore, subjectName: string) {
+  if (!store.ownerId) return;
+  store.get(`profile-builder:attachments:v1:${store.ownerId}:${subjectName.trim().toLowerCase()}`, () => new AttachmentMemory()).clear();
+}

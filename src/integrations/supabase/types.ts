@@ -1251,6 +1251,28 @@ export type Database = {
         }
         Relationships: []
       }
+      pending_content_file_deletions: {
+        Row: {
+          created_at: string
+          file_url: string
+          id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          file_url: string
+          id?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          file_url?: string
+          id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       practice_question_answers: {
         Row: {
           accuracy_marks: number | null
@@ -3613,6 +3635,15 @@ export type Database = {
           p_type: string
         }
         Returns: string
+      }
+      delete_subject_or_profile: {
+        Args: {
+          p_delete_linked?: boolean
+          p_id: string
+          p_kind: string
+          p_name: string
+        }
+        Returns: Json
       }
       ensure_school: {
         Args: { p_domain?: string; p_name: string }

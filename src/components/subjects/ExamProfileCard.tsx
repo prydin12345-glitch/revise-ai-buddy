@@ -1,3 +1,4 @@
+import { DeleteProfileButton } from "./DeleteProfileButton";
 import {ProfileApprovalBadge} from "@/components/profiles/ExamlyApprovalBadge";
 import { useNavigate } from "react-router-dom";
 import { ArrowUpRight, Pencil } from "lucide-react";
@@ -70,7 +71,7 @@ export const ExamProfileCard = ({
           View exams
           <ArrowUpRight className="h-3.5 w-3.5" />
         </button>
-        <button
+        <div className="flex items-center gap-1"><DeleteProfileButton profile={profile} /><button
           type="button"
           onClick={onEdit}
           aria-label={`Edit ${profile.profile_name}`}
@@ -78,7 +79,7 @@ export const ExamProfileCard = ({
         >
           <Pencil className="h-3.5 w-3.5" />
           Edit
-        </button>
+        </button></div>
       </div>
     </div>
   );

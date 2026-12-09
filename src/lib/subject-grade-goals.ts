@@ -126,3 +126,13 @@ export function goalForScale(goal: SubjectGradeGoal, scaleId: GradeScaleId, tier
     boundaries: goal.scaleId === scaleId ? goal.boundaries : undefined,
   });
 }
+
+/** Remove the deleted subject's personal baseline and goals without touching other subjects. */
+export function clearSubjectGradeGoal(ownerId: string | null, subjectId: string) {
+  if (!ownerId || !subjectId) return;
+  const key = subjectGradeGoalKey(ownerId, subjectId);
+  try { localStorage.removeItem(key); } catch { /* Session override still removes the old value. */ }
+  memory.set(key, EMPTY);
+  snapshots.delete(key);
+  listeners.forEach(listener => listener());
+}

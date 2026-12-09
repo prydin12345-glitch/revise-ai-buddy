@@ -1,3 +1,4 @@
+import { useContentDeletion } from "./useContentDeletion";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceQueryScope } from "./use-workspace-query-client";
 import { subjectsQuery } from "@/lib/workspace-summary-queries";
@@ -15,6 +16,7 @@ interface UserSubject {
 
 export const useUserSubjects = () => {
   const { store, client } = useWorkspaceQueryScope();
+  const deleteContent = useContentDeletion();
   const query = useQuery(subjectsQuery(store), client);
   const subjects: UserSubject[] = query.data || [];
   const isLoading = query.isPending;
@@ -165,6 +167,7 @@ export const useUserSubjects = () => {
 
   return {
     subjects,
+    deleteSubject: (id: string, name: string) => deleteContent("subject", id, name),
     isLoading,
     error: query.error,
     refetch: fetchSubjects,

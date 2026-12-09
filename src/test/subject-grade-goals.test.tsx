@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { GradeGoalCard, GoalFields } from "@/components/stats/GradeGoalCard";
-import { availableGoalGrades, goalForScale, readSubjectGradeGoal, sanitiseSubjectGradeGoal, saveSubjectGradeGoal, subjectGradeGoalError, subjectGradeGoalKey, type SubjectGradeGoal } from "@/lib/subject-grade-goals";
+import { clearSubjectGradeGoal, availableGoalGrades, goalForScale, readSubjectGradeGoal, sanitiseSubjectGradeGoal, saveSubjectGradeGoal, subjectGradeGoalError, subjectGradeGoalKey, type SubjectGradeGoal } from "@/lib/subject-grade-goals";
 
 const legacy = vi.hoisted(() => ({ value: {} as SubjectGradeGoal }));
 vi.mock("@/hooks/useGradeSettings", () => ({ useGradeSettings: () => ({ get: () => legacy.value }) }));
@@ -124,4 +124,16 @@ it("refreshes this account's snapshot from a storage event and never overwrites 
   expect(view.container.querySelector(".stats-grade-summary > div:first-child strong")).toHaveTextContent("E");
   expect(screen.getByRole("meter")).toHaveAttribute("aria-valuenow", "68");
   expect(screen.getByLabelText("Target at 80%")).toBeVisible();
+});
+
+it("clears the deleted subject’s baseline without changing another subject or owner", () => {
+  const {owner,subjectId}=ids();
+  saveSubjectGradeGoal(owner,subjectId,{targetPercentage:80});
+  saveSubjectGradeGoal(owner,`${subjectId}-other`,{targetPercentage:90});
+  saveSubjectGradeGoal(`${owner}-other`,subjectId,{targetPercentage:70});
+  clearSubjectGradeGoal(owner,subjectId);
+  expect(readSubjectGradeGoal(owner,subjectId)).toEqual({});
+  expect(localStorage.getItem(subjectGradeGoalKey(owner,subjectId))).toBeNull();
+  expect(readSubjectGradeGoal(owner,`${subjectId}-other`)).toEqual({targetPercentage:90});
+  expect(readSubjectGradeGoal(`${owner}-other`,subjectId)).toEqual({targetPercentage:70});
 });

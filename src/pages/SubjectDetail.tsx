@@ -1,3 +1,5 @@
+import { NamedDeleteDialog } from "@/components/shared/NamedDeleteDialog";
+import { Trash2 } from "lucide-react";
 import { useState, useMemo, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
@@ -23,7 +25,8 @@ const SubjectDetail = () => {
   const subjectNameParam = raw ? decodeURIComponent(raw) : "";
   const navigate = useNavigate();
 
-  const { subjects, isLoading: subjectsLoading, refetch: refetchSubjects } = useUserSubjects();
+  const { subjects, isLoading: subjectsLoading, refetch: refetchSubjects, deleteSubject } = useUserSubjects();
+  const [deleteSubjectOpen, setDeleteSubjectOpen] = useState(false);
   const [editSubjectOpen, setEditSubjectOpen] = useState(false);
   const {
     getTopicsForSubject,
@@ -147,6 +150,7 @@ const SubjectDetail = () => {
             >
               <Pencil className="w-4 h-4" />
             </button>
+            <Button type="button" variant="ghost" size="icon" aria-label={`Delete subject ${displayName}`} title={`Delete subject ${displayName}`} onClick={() => setDeleteSubjectOpen(true)} className="text-muted-foreground hover:text-destructive h-11 w-11"><Trash2 className="h-4 w-4" aria-hidden="true" /></Button>
             {boardLabel && (
               <span className="text-11 font-medium px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 shrink-0">
                 {boardLabel}
@@ -290,6 +294,7 @@ const SubjectDetail = () => {
         </aside>
         </div>
 
+        <NamedDeleteDialog open={deleteSubjectOpen} onOpenChange={setDeleteSubjectOpen} kind="subject" name={displayName} onConfirm={async name => { const ok = await deleteSubject(subject.id, name); if (ok) navigate("/my-subjects"); return ok; }} onDeleted={() => navigate("/my-subjects")} />
         <EditSubjectModal
           open={editSubjectOpen}
           onOpenChange={setEditSubjectOpen}
@@ -309,8 +314,8 @@ const SubjectDetail = () => {
           initialBuilder
           availableTopics={topicNames}
           onSave={handleSaveProfile}
-          onDelete={async (id) => {
-            const ok = await deleteProfile(id);
+          onDelete={async (id, name) => {
+            const ok = await deleteProfile(id, name);
             if (ok) setEditingProfile(null);
             return ok;
           }}

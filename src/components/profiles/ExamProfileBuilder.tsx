@@ -1,3 +1,4 @@
+import { NamedDeleteDialog } from "@/components/shared/NamedDeleteDialog";
 import { useEffect, useRef, useState } from "react";
 import { useBuilderAttachments } from "@/hooks/useBuilderAttachments";
 import { BuilderAttachments } from "./BuilderAttachments";
@@ -104,7 +105,7 @@ interface Props {
   examBoard?: string | null;
   educationalLevel?: string | null;
   onManual: () => void;
-  onDelete?: (profileId: string) => Promise<boolean>;
+  onDelete?: (profileId: string, confirmationName: string) => Promise<boolean>;
   curriculumRegion?: string | null;
   courseId?: string | null;
   paperId?: string | null;
@@ -178,7 +179,7 @@ export function ExamProfileBuilder({
   api = invokeProfileBuilder,
 }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+
   const catalogue = approvalCatalogue();
   const [step, setStep] = useState<"details" | "confirm" | "review">("details");
   const [identity, setIdentity] = useState<TemplateIdentity>(() =>
@@ -3180,34 +3181,7 @@ export function ExamProfileBuilder({
           )}
         </DialogContent>
       </Dialog>
-                <AlertDialog open={confirmDelete} onOpenChange={(o) => !deleting && setConfirmDelete(o)}>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Delete "{initialProfile?.profile_name}"?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        This removes the exam profile. Exams and practice you already made from it are kept.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
-                      <AlertDialogAction
-                        disabled={deleting}
-                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                        onClick={async (ev) => {
-                          ev.preventDefault();
-                          if (!initialProfile?.id || !onDelete) return;
-                          setDeleting(true);
-                          const ok = await onDelete(initialProfile.id);
-                          setDeleting(false);
-                          setConfirmDelete(false);
-                          if (ok) onOpenChange(false);
-                        }}
-                      >
-                        {deleting ? "Deleting..." : "Delete profile"}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                <NamedDeleteDialog open={confirmDelete} onOpenChange={setConfirmDelete} kind="profile" name={initialProfile?.profile_name || ""} onConfirm={name => initialProfile?.id && onDelete ? onDelete(initialProfile.id, name) : Promise.resolve(false)} onDeleted={() => onOpenChange(false)} />
       <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
         <AlertDialogContent onCloseAutoFocus={event => {
           if (!closeAfterDiscard.current) return;

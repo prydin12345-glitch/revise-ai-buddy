@@ -56,7 +56,7 @@ vi.mock("@/integrations/supabase/client", () => ({
     },
   },
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 vi.mock("@/hooks/useUserPreferences", () => ({ useUserPreferences: () => ({ updatePreference: fixture.updatePreference }) }));
 vi.mock("@/hooks/useUserRole", () => ({ useUserRole: () => ({ primaryRole: "student" }) }));
 vi.mock("@/components/settings/DangerZone", () => ({ DangerZone: () => null }));
@@ -367,12 +367,17 @@ describe("account-scoped workspace reads", () => {
     let refresh!: Promise<unknown>;
     act(() => { refresh = result.current.refetch(); });
     await waitFor(() => expect(fixture.calls.filter(call => call.table === "subject_exam_profiles" && !isWrite(call))).toHaveLength(2));
-    await act(async () => { await result.current.deleteProfile(profile.id); });
+    fixture.rpc.mockResolvedValue({ data: { deleted: true }, error: null });
+    fixture.invoke.mockResolvedValue({ data: { pending: 0 }, error: null });
+    await act(async () => { await result.current.deleteProfile(profile.id, profile.profile_name); });
     await waitFor(() => expect(result.current.examProfiles).toHaveLength(0));
     await act(async () => { oldRows.resolve({ data: [profile], error: null }); await refresh; });
     expect(result.current.examProfiles).toHaveLength(0);
     expect(result.current.masterTopics).toEqual([topic]);
-    expect(fixture.calls.some(call => call.table === "subject_exam_profiles" && isWrite(call) && hasFilter(call, "id", profile.id))).toBe(true);
+    expect(store.get("library:revision", 0)).toBe(1);
+    expect(store.get("exams:loaded", true)).toBe(false);
+    expect(store.get("quizzes:loaded", true)).toBe(false);
+    expect(fixture.rpc).toHaveBeenCalledWith("delete_subject_or_profile", {p_kind:"profile",p_id:profile.id,p_name:profile.profile_name,p_delete_linked:true});
   });
 
   it.each([

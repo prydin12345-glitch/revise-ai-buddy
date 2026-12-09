@@ -1,3 +1,4 @@
+import { DeleteProfileButton } from "./DeleteProfileButton";
 import {ProfileApprovalBadge} from "@/components/profiles/ExamlyApprovalBadge";
 import { useNavigate } from "react-router-dom";
 import { Pencil } from "lucide-react";
@@ -65,6 +66,7 @@ export const ExamProfileRow = ({
       >
         <Pencil className="h-4 w-4" />
       </button>
+      <DeleteProfileButton profile={profile} />
     </div>
   );
 };
