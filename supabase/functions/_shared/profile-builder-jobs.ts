@@ -2751,7 +2751,7 @@ export async function advanceSourceJob(
     } catch (error) {
       rememberValidation(error, "draft");
       if (r.callIntents + 1 < 3 && data.invalidDraft === undefined) {
-        data.invalidDraft = boundedInvalid(call.result.value);
+        data.invalidDraft = boundedInvalid(call.result?.value);
         data.draftError = (error as Error).message.slice(0, 500);
         return view(
           await deps.store.finishCall(
