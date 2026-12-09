@@ -19,7 +19,7 @@ describe("stock-control step charts", () => {
     expect(chartIssues(chart)).toEqual([]);
   });
   it("still rejects non-consecutive conflicting readings", () => {
-    const chart = { type: "line_chart", datasets: [{ label: "S", data: [
+    const chart = { type: "line_chart", datasets: [{ label: "Stock", data: [
       { x: 0, y: 5 }, { x: 4, y: 1 }, { x: 8, y: 2 }, { x: 4, y: 9 } ] }] };
     expect(chartIssues(chart)).not.toEqual([]);
   });

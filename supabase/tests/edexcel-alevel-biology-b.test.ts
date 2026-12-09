@@ -84,10 +84,11 @@ it.each(['missing_task','missing_table','bad_row','missing_graph','categorical_g
   if(fault==='model_only')rows.at(-1)!.correct_answer='A useful treatment has some benefits.';
   expect(validateQuestionCandidates(rows,{plan:f.plan,scope:biologyScopeFromContext(f.snapshot)}).ok).toBe(false);
 });
-it('recognises Pearson additional imperatives only in the new scope, retaining context-only failures',()=>{
+it('recognises general and Biology B command words while retaining context-only failures',()=>{
   for(const verb of ['Assess','Devise','Criticise']){
     const row={...edexcelBFixture().rows[2],question_text:`${verb} the experimental proposal.`};
-    expect(hasAssessedTask(row.question_text)).toBe(false);expect(pearsonAdditionalAssessedTask(row.question_text)).toBe(true);
+    expect(hasAssessedTask(row.question_text)).toBe(verb==='Assess');
+    expect(pearsonAdditionalAssessedTask(row.question_text)).toBe(true);
     expect(validateQuestionCandidates([row],{scope:biologyScopeFromContext(edexcelBSnapshot())}).ok).toBe(true);
     expect(validateQuestionCandidates([{...row,question_text:`Researchers ${verb.toLowerCase()} the experimental proposal.`}],{scope:biologyScopeFromContext(edexcelBSnapshot())}).ok).toBe(false);
   }

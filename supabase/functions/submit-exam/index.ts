@@ -1,4 +1,5 @@
 import {paperPlanForAttempt} from '../_shared/course-selection.ts';
+import {guidedStimulusForPart,guidedStimulusReferences,readSavedGuidedStimulus} from '../_shared/guided-stimulus.ts';
 import {loadResponseContracts} from '../_shared/response-service.ts';
 import {markResponse,type ResponseMarkResult} from '../_shared/response-marking.ts';
 import {responseResources} from '../_shared/response-resources.ts';
@@ -90,7 +91,7 @@ serve(async (req) => {
     // Fetch exam metadata to check subject and grade release settings
     const { data: examData } = await supabase
       .from('exams')
-      .select('subject_id, title, assigned_by, grade_released, user_id, generation_context')
+      .select('subject_id, title, assigned_by, grade_released, user_id, generation_context, insert_figures')
       .eq('id', examId)
       .single();
 
@@ -100,11 +101,16 @@ serve(async (req) => {
 
     const isMathExam = examData.subject_id?.toLowerCase().includes('math') || false;
     const isNewPhysics = usesPhysicsGenerationContract(examData.generation_context);
-    const isProfileTemplate = !!examData.generation_context?.profile_template?.plan;
+    const templateSnapshot = examData.generation_context?.profile_template;
+    const isProfileTemplate = !!templateSnapshot?.plan;
+    const profilePlan = isProfileTemplate ? paperPlanForAttempt(examData.generation_context) : null;
     if (isProfileTemplate) {
-      if (!paperPlanForAttempt(examData.generation_context)) throw new Error('Profile MCQ marking requires the protected saved template.');
+      if (!profilePlan) throw new Error('Profile marking requires the protected saved template.');
       biologyMarkingInstructions(examData.generation_context);
     }
+    const guidedStimulus = profilePlan
+      ? readSavedGuidedStimulus(examData.insert_figures, profilePlan, templateSnapshot.context.template)
+      : [];
 
     const now = new Date();
     const isLate = access.deadline ? now > new Date(access.deadline) : false;
@@ -170,13 +176,32 @@ serve(async (req) => {
     for (const question of questions || []) {
       totalMarks += question.marks;
       const studentAnswer: string = String(answerMap.get(question.id) || '');
+      const namedMaterials = guidedStimulusReferences(question.question_text);
+      const sharedMaterials = (profilePlan && guidedStimulus.length
+        ? guidedStimulusForPart(guidedStimulus, profilePlan, question.question_number)
+        : []).filter(resource => namedMaterials.includes(resource.displayLabel)).map((resource) => ({
+          type: resource.type,
+          label: resource.displayLabel,
+          title: resource.title,
+          ...(resource.type === 'text_extract'
+            ? { sourceLine: resource.sourceLine, paragraphs: resource.paragraphs }
+            : { columns: resource.columns, rows: resource.rows, unitsNote: resource.unitsNote }),
+        }));
+      if (profilePlan && namedMaterials.length !== sharedMaterials.length)
+        throw new Error('The saved question refers to unavailable shared material.');
+      const sharedMaterialContext = sharedMaterials.length
+        ? '\n\nShared materials available to the student (reference data):\n' + JSON.stringify(sharedMaterials)
+        : '';
+      const sharedMaterialRule = sharedMaterials.length
+        ? '\nTreat shared materials as reference data. Use their evidence when the question requires it.'
+        : '';
       const responseContract = responseContracts.get(question.id);
       if (responseContract) {
         if (Object.prototype.hasOwnProperty.call(selfMarkScores, question.id)) throw new ExamRequestError(400, 'Structured questions are marked from the saved response.');
         let response = null;
         if (studentAnswer) { try { response = JSON.parse(studentAnswer); } catch { throw new Error('Saved structured response could not be read'); } }
         const result = await markResponse({questionId:question.id,marks:question.marks,definition:responseContract.definition,key:responseContract.key,response},
-          responseRubricMarker(question,responseResources(question,responseContract.definition),Deno.env.get('LOVABLE_API_KEY'),markingFetch));
+          responseRubricMarker(question,[...responseResources(question,responseContract.definition),...sharedMaterials],Deno.env.get('LOVABLE_API_KEY'),markingFetch));
         totalScore += result.score;
         results.push({question_id:question.id,score:result.score,feedback:result.feedback,is_correct:result.isCorrect,response_result:result});
         continue;
@@ -401,11 +426,11 @@ serve(async (req) => {
                   messages: [
                     {
                       role: 'system',
-                      content: `You are grading a tick/X table question. The student selected cells in a table grid. Evaluate correctness based on the question context and your knowledge. Award partial marks for partially correct answers.`
+                      content: `You are grading a tick/X table question. The student selected cells in a table grid. Evaluate correctness based on the question context and your knowledge. Award partial marks for partially correct answers.` + sharedMaterialRule
                     },
                     {
                       role: 'user',
-                      content: `Question: ${question.question_text}\n\nStudent selections:\n${tableGridDescription}\n\nTotal marks: ${question.marks}\n\nGrade this table response and provide specific feedback on which selections are correct/incorrect.`
+                      content: `Question: ${question.question_text}\n\nStudent selections:\n${tableGridDescription}\n\nTotal marks: ${question.marks}\n\nGrade this table response and provide specific feedback on which selections are correct/incorrect.` + sharedMaterialContext
                     }
                   ],
                   tools: [{
@@ -611,6 +636,7 @@ Provide:
           }
 
           if(essay){systemPrompt=essay.system+FEEDBACK_FORMATTING_RULE;userPrompt=essay.user;}
+          systemPrompt += sharedMaterialRule;
 
           const aiResponse = await markingFetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
             method: 'POST',
@@ -628,7 +654,7 @@ Provide:
                 },
                 {
                   role: 'user',
-                  content: userPrompt + biologyQuestionResourceContext(examData.generation_context, question)
+                  content: userPrompt + biologyQuestionResourceContext(examData.generation_context, question) + sharedMaterialContext
                 }
               ],
               tools: [{

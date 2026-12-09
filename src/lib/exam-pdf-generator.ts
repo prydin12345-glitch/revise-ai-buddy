@@ -15,8 +15,9 @@ import { requireConsistentResources, formatHeaderUnit } from '@/lib/question-res
 import { isBiologyDiagram, savedBiologyDiagram } from '@/lib/biology-assessment-resources';
 import { resolveAssessmentPhysicsFigure, rawPhysicsFigure } from '@/lib/physics-assessment-figure';
 import { isPhysicsDiagramType } from '../../supabase/functions/_shared/physics-diagram-contract';
+import { readPublicGuidedStimulus } from '../../supabase/functions/_shared/guided-stimulus';
 import { normalisePlainNotation } from '../../supabase/functions/_shared/plain-notation';
-import { drawPDFNotation, measurePDFNotation } from './pdf-notation';
+import { drawPDFNotation, measurePDFNotation, wrapPDFNotation } from './pdf-notation';
 
 // ============= Type Definitions =============
 interface ExamQuestion extends ResponseQuestionView {
@@ -45,6 +46,7 @@ interface ExamQuestion extends ResponseQuestionView {
 
 interface ExamData {
   generation_context?: unknown;
+  insert_figures?: unknown;
   title: string;
   subject?: string;
   exam_board?: string;
@@ -649,6 +651,8 @@ export async function generateExamPDF(
     includeDiagrams = true,
   } = options;
 
+  const booklet = readPublicGuidedStimulus(examData.insert_figures);
+
   // The screen and PDF share a validated source. Never export conflicting data.
   examData = { ...examData, questions: examData.questions.map(question => {
     const rawDiagram = rawPhysicsFigure(question) as any;
@@ -856,6 +860,7 @@ export async function generateExamPDF(
     drawSection("Instructions", [
       "Use black ink or ball-point pen.",
       examData.questions.some(q => readBiologyEssay(q).essay) ? "Answer all structured questions and ONE essay title (A or B)." : "Answer all questions.",
+      ...(booklet.length ? ["Use the resource insert when a question directs you to it."] : []),
       "Answer the questions in the spaces provided — there may be more space than you need.",
       "Show all stages of your working clearly.",
       "Diagrams are NOT accurately drawn, unless otherwise indicated.",
@@ -887,7 +892,13 @@ export async function generateExamPDF(
   };
 
   // ============= Render Table =============
-  const renderTable = (tableData: string, x: number, y: number, caption?: string | null): number => {
+  const renderTable = (
+    tableData: string,
+    x: number,
+    y: number,
+    caption?: string | null,
+    { inBooklet = false } = {},
+  ): number => {
     if (!tableData) return y;
     let currentY = y + 10;
 
@@ -904,22 +915,39 @@ export async function generateExamPDF(
     }
     if (rows.length === 0) return y;
 
-    rows = rows.map(row => row.map(cleanLatexForPDF));
+    rows = rows.map(row => row.map(cell => inBooklet ? cell.replace(/[\r\n]+/g, ' ') : cleanLatexForPDF(cell)));
 
     const maxCols = Math.max(...rows.map(r => r.length));
-    const cellPadding = 4, minimumRowHeight = 12;
+    const minimumRowHeight = 12;
+    const cellPadding = inBooklet ? 2 : 4;
+    const fontSize = inBooklet ? 8 : 9;
+    const rowLineHeight = inBooklet ? 3.5 : 5;
     const colWidths: number[] = [];
     for (let j = 0; j < maxCols; j++) {
       let maxW = 25;
-      for (const [index, row] of rows.entries()) { doc.setFont('helvetica', index === 0 ? 'bold' : 'normal'); doc.setFontSize(9); maxW = Math.max(maxW, measureMathText(doc, row[j] || '', 9) + cellPadding * 2); }
+      for (const [index, row] of rows.entries()) {
+        doc.setFont('helvetica', index === 0 ? 'bold' : 'normal');
+        doc.setFontSize(fontSize);
+        const text = row[j] ?? '';
+        const width = inBooklet ? measurePDFNotation(doc, text) : measureMathText(doc, text, fontSize);
+        maxW = Math.max(maxW, width + cellPadding * 2);
+      }
       colWidths.push(maxW);
     }
     const total = colWidths.reduce((a, b) => a + b, 0);
-    const maxTW = CONTENT_WIDTH - 20;
-    if (total > maxTW) { const s = maxTW / total; for (let j = 0; j < colWidths.length; j++) colWidths[j] *= s; }
+    const maxTW = inBooklet ? CONTENT_WIDTH : CONTENT_WIDTH - 20;
+    if (total > maxTW) {
+      for (let j = 0; j < colWidths.length; j++) {
+        // Wide booklet tables still need room to read every column. Scaling
+        // by content alone can shrink a narrow column below its own padding.
+        colWidths[j] = inBooklet ? maxTW / maxCols : colWidths[j] * maxTW / total;
+      }
+    }
 
     const totalH = (rows.length * minimumRowHeight) + (caption ? 18 : 0) + 24;
-    if (currentY + totalH > A4_HEIGHT - FOOTER_HEIGHT - 20) { addNewPage(); drawPageHeader(); currentY = yPosition + 10; }
+    if (!inBooklet && currentY + totalH > A4_HEIGHT - FOOTER_HEIGHT - 20) {
+      addNewPage(); drawPageHeader(); currentY = yPosition + 10;
+    }
 
     if (caption) {
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10); setColor(COLORS.primary);
@@ -929,27 +957,49 @@ export async function generateExamPDF(
       currentY += 4;
     }
 
-    for (let i = 0; i < rows.length; i++) {
-      const isH = i === 0;
-      doc.setFont('helvetica', isH ? 'bold' : 'normal'); doc.setFontSize(9);
-      const cellLines = colWidths.map((width, j) => wrapMathText(doc, rows[i][j] || '', width - cellPadding * 2, 9));
-      const rowHeight = Math.max(minimumRowHeight, Math.max(...cellLines.map(lines => lines.length)) * 5 + 8);
-      if (currentY + rowHeight > A4_HEIGHT - FOOTER_HEIGHT - 20) { addNewPage(); drawPageHeader(); currentY = yPosition + 10; }
+    const measureRow = (row: string[], isHeader: boolean) => {
+      doc.setFont('helvetica', isHeader ? 'bold' : 'normal');
+      doc.setFontSize(fontSize);
+      const cellLines = colWidths.map((width, j) => inBooklet
+        ? wrapPDFNotation(doc, row[j] ?? '', width - cellPadding * 2)
+        : wrapMathText(doc, row[j] ?? '', width - cellPadding * 2, fontSize));
+      return { cellLines, rowHeight: Math.max(minimumRowHeight, ...cellLines.map(lines => lines.length * rowLineHeight + 2 * cellPadding)) };
+    };
+    const drawRow = ({ cellLines, rowHeight }: ReturnType<typeof measureRow>, isHeader: boolean) => {
       const rowY = currentY;
       let cellX = x;
       for (let j = 0; j < maxCols; j++) {
         const cw = colWidths[j];
-        setColor(isH ? [230, 235, 245] : [255, 255, 255], "fill");
+        setColor(isHeader ? [230, 235, 245] : [255, 255, 255], "fill");
         doc.rect(cellX, rowY, cw, rowHeight, "F");
         setColor(COLORS.border, "draw");
-        doc.setLineWidth(isH ? 0.5 : 0.3);
+        doc.setLineWidth(isHeader ? 0.5 : 0.3);
         doc.rect(cellX, rowY, cw, rowHeight, "D");
-        doc.setFont("helvetica", isH ? "bold" : "normal");
-        doc.setFontSize(9);
-        cellLines[j].forEach((line, index) => renderMathText(doc, line, cellX + cellPadding, rowY + cellPadding + 3 + index * 5, 9, COLORS.primary));
+        doc.setFont("helvetica", isHeader ? "bold" : "normal");
+        doc.setFontSize(fontSize);
+        cellLines[j].forEach((line, index) => {
+          const baseline = rowY + cellPadding + 3 + index * rowLineHeight;
+          if (inBooklet) {
+            setColor(COLORS.primary);
+            drawPDFNotation(doc, line, cellX + cellPadding, baseline);
+          } else renderMathText(doc, line, cellX + cellPadding, baseline, fontSize, COLORS.primary);
+        });
         cellX += cw;
       }
       currentY += rowHeight;
+    };
+    const header = measureRow(rows[0], true);
+    const bottom = A4_HEIGHT - FOOTER_HEIGHT - 20;
+    for (let i = 0; i < rows.length; i++) {
+      const row = i === 0 ? header : measureRow(rows[i], false);
+      const needed = row.rowHeight + (inBooklet && i === 0 && rows[1] ? measureRow(rows[1], false).rowHeight : 0);
+      if (currentY + needed > bottom) {
+        addNewPage(); drawPageHeader(); currentY = yPosition + 10;
+        if (inBooklet && i > 0) drawRow(header, true);
+        if (inBooklet && currentY + needed > bottom)
+          throw new Error('A resource insert table row is too long to print.');
+      }
+      drawRow(row, i === 0);
     }
 
     return currentY + 12;
@@ -1033,6 +1083,47 @@ export async function generateExamPDF(
       curY += LINE_HEIGHT;
     }
     return curY;
+  };
+
+  const drawResourceInsert = () => {
+    if (!booklet.length) return;
+    const nextPage = () => { addNewPage(); drawPageHeader(); };
+    const print = (text: string, size = 10, style = 'normal') => {
+      doc.setFont('helvetica', style);
+      doc.setFontSize(size);
+      for (const line of wrapPDFNotation(doc, text, CONTENT_WIDTH)) {
+        if (getRemainingSpace() < LINE_HEIGHT + 4) nextPage();
+        doc.setFont('helvetica', style);
+        doc.setFontSize(size);
+        setColor(COLORS.primary);
+        drawPDFNotation(doc, line, MARGIN, yPosition);
+        yPosition += LINE_HEIGHT;
+      }
+    };
+    nextPage();
+    print('Resource insert', 15, 'bold');
+    yPosition += 6;
+    for (const [index, figure] of booklet.entries()) {
+      if (getRemainingSpace() < 60) nextPage();
+      const previous = booklet[index - 1]?.stimulusScope;
+      if (previous?.kind !== figure.stimulusScope.kind || previous?.id !== figure.stimulusScope.id) {
+        print(figure.stimulusScope.title, 12, 'bold');
+        yPosition += 2;
+      }
+      print(`${figure.displayLabel} — ${figure.title}`, 11, 'bold');
+      yPosition += 2;
+      if (figure.type === 'text_extract') {
+        for (const paragraph of figure.paragraphs) {
+          print(paragraph);
+          yPosition += 2;
+        }
+        print(figure.sourceLine, 9, 'italic');
+      } else {
+        yPosition = renderTable(JSON.stringify([figure.columns, ...figure.rows]), MARGIN, yPosition - 4, null, { inBooklet: true });
+        if (figure.unitsNote) print(figure.unitsNote, 9, 'italic');
+      }
+      yPosition += 8;
+    }
   };
 
   // ============= Fill-in-blank rendering =============
@@ -1368,6 +1459,7 @@ export async function generateExamPDF(
   // ============= GENERATE PDF =============
   // Page 1: Cover
   drawCoverPage();
+  drawResourceInsert();
 
   // Question pages
   const subjectType = getSubjectType(examData.subject);

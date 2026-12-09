@@ -1,0 +1,122 @@
+// @vitest-environment node
+import { build } from 'esbuild';
+import { runInNewContext } from 'node:vm';
+import { beforeAll, expect, it } from 'vitest';
+import { compileTemplate } from '../functions/_shared/profile-template';
+import { parseGuidedStimulus, planGuidedStimulus } from '../functions/_shared/guided-stimulus';
+import { templateFixture } from './profile-builder-fixtures';
+
+let code: string;
+beforeAll(async () => {
+  const bundle = await build({
+    entryPoints: ['supabase/functions/regenerate-question/index.ts'],
+    bundle: true, write: false, platform: 'node', format: 'cjs',
+    plugins: [{ name: 'test-runtime', setup(plugin) {
+      plugin.onResolve({ filter: /^https:\/\// }, (args) => ({ path: args.path, namespace: 'test' }));
+      plugin.onLoad({ filter: /.*/, namespace: 'test' }, (args) => ({
+        loader: 'js',
+        contents: args.path.includes('supabase-js') ? 'export const createClient = () => globalThis.client;'
+          : 'export const serve = (handler) => { globalThis.handler = handler; };',
+      }));
+    } }],
+  });
+  code = bundle.outputFiles[0].text;
+});
+
+function setup(owned: boolean, output: Record<string, unknown>) {
+  const template = templateFixture();
+  template.identity = { ...template.identity, subject: 'Geography', course: 'GEO', component: 'Practical geography' };
+  template.mode = 'short_practice';
+  template.marks = 4;
+  template.topics = ['Fieldwork'];
+  template.sections = [{ id: 'fieldwork', title: 'Fieldwork investigation', groups: [{ id: 'sample', parts: [
+    { id: 'first', topic: 'Fieldwork', marks: 2, response: 'short_answer', demand: 'AO2', resource: 'none' },
+    { id: 'second', topic: 'Fieldwork', marks: 2, response: 'short_answer', demand: 'AO2', resource: 'none' },
+  ] }] }];
+  const plan = compileTemplate(template);
+  const slots = planGuidedStimulus(plan, template);
+  const booklet = parseGuidedStimulus({ stimuli: [{
+    slotId: slots[0].slotId, type: 'data_table', title: 'North Beck field readings',
+    columns: ['Site', 'Depth (cm)'], rows: [['North', 34], ['Centre', 42], ['South', 19]],
+  }] }, slots);
+  const draft = {
+    id: 'draft-question', exam_id: 'exam', question_number: '1(a)', parent_question_number: '1',
+    marks: 2, topic_tag: 'Fieldwork', question_type: 'short_answer',
+    question_text: 'Using Booklet Investigation A, describe how the depth varies across the three sites.',
+    correct_answer: 'The centre is deepest and the south is shallowest.',
+  };
+  const exam = {
+    id: 'exam', owner: owned ? 'owner' : 'other', extraction_status: 'completed',
+    insert_figures: booklet, subject_id: 'Geography',
+    generation_context: {
+      context_version: 2, resolved_by: 'server',
+      profile_template: { version: 1, plan, context: { resolved_by: 'server', origin: 'model_knowledge_ai', template } },
+    },
+  };
+  const writes: unknown[] = [];
+  const calls: any[] = [];
+  const client = {
+    auth: { getUser: async () => ({ data: { user: { id: 'owner' } } }) },
+    rpc: async () => ({ data: { allowed: true } }),
+    from(table: string) {
+      const filters = new Map<string, string>();
+      let update: unknown;
+      return {
+        select() { return this; },
+        eq(column: string, value: string) { filters.set(column, value); return this; },
+        update(value: unknown) { update = value; return this; },
+        async maybeSingle() {
+          if (table === 'exams') return { data: filters.get('user_id') === exam.owner ? exam : null };
+          if (!update) return { data: draft };
+          if (filters.get('exam_id') !== draft.exam_id || filters.get('question_text') !== draft.question_text)
+            return { data: null };
+          writes.push(update);
+          return { data: { id: draft.id } };
+        },
+      };
+    },
+  };
+  const runtime: any = {
+    client, Request, Response, AbortSignal, Deno: { env: { get: () => 'test-only' } },
+    console: { log() {}, error() {} },
+    fetch: async (_url: string, request: RequestInit) => {
+      calls.push(JSON.parse(String(request.body)));
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(output) } }] });
+    },
+  };
+  runInNewContext(code, runtime);
+  const run = () => runtime.handler(new Request('https://example.test', {
+    method: 'POST', headers: { Authorization: 'Bearer test' },
+    body: JSON.stringify({ questionId: draft.id, originalText: 'Client text should stay out of the prompt.' }),
+  })) as Promise<Response>;
+  return { run, calls, writes };
+}
+
+const good = {
+  question_text: 'Using Booklet Investigation A, compare the depth of the centre with the southern site.',
+  correct_answer: 'The centre is deeper than the south (42 cm compared to 19 cm).',
+};
+
+it('regenerates a shared-booklet question with its saved material and matching private key', async () => {
+  const { run, calls, writes } = setup(true, good);
+  expect((await run()).status).toBe(200);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].messages[1].content).toContain('North Beck field readings');
+  expect(calls[0].messages[1].content).not.toContain('Client text should stay out');
+  expect(writes).toEqual([{ ...good, question_latex: null, generation_status: 'ai_generated' }]);
+});
+
+it('keeps the owned draft when a replacement loses or invents its booklet citation', async () => {
+  for (const question_text of ['Describe how the depth varies.', 'Using Booklet Investigation B, describe how the depth varies.']) {
+    const { run, writes } = setup(true, { ...good, question_text });
+    expect((await run()).status).toBe(422);
+    expect(writes).toEqual([]);
+  }
+});
+
+it('requires exam ownership before sending any question material to the model', async () => {
+  const { run, calls, writes } = setup(false, good);
+  expect((await run()).status).toBe(404);
+  expect(calls).toEqual([]);
+  expect(writes).toEqual([]);
+});

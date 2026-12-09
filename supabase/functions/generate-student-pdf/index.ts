@@ -1,5 +1,6 @@
 import {projectResponseQuestions} from '../_shared/response-service.ts';
 import {studentQuestion} from '../_shared/exam-access.ts';
+import {readPublicGuidedStimulus} from '../_shared/guided-stimulus.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -96,6 +97,7 @@ serve(async (req) => {
         type: "student_exam",
         title: exam.title,
         subject: exam.subject_id,
+        insert_figures: readPublicGuidedStimulus(exam.insert_figures),
         difficulty: exam.qualification_level || "Standard",
         totalQuestions: 0,
         dateGenerated: new Date().toISOString(),

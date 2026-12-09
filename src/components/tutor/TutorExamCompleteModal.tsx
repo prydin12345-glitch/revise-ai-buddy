@@ -47,6 +47,7 @@ export function TutorExamCompleteModal({
     subject?: string;
     exam_board?: string;
     qualification_level?: string;
+    insert_figures?: unknown;
     questions: ExamQuestion[];
   } | null>(null);
   const [loadingPDF, setLoadingPDF] = useState(false);
@@ -65,16 +66,15 @@ export function TutorExamCompleteModal({
   const handleDownloadPDF = async () => {
     setLoadingPDF(true);
     try {
-      // Fetch exam data from drafts
-      const { data: questions, error } = await supabase
-        .from("exam_question_drafts")
-        .select("*")
-        .eq("exam_id", draftId)
-        .order("question_number");
+      const [draft, exam] = await Promise.all([
+        supabase.from("exam_question_drafts").select("*").eq("exam_id", draftId).order("question_number"),
+        supabase.from("exams").select("insert_figures").eq("id", draftId).single(),
+      ]);
 
-      if (error) throw error;
+      if (draft.error) throw draft.error;
+      if (exam.error) throw exam.error;
 
-      const formattedQuestions: ExamQuestion[] = questions.map(q => ({
+      const formattedQuestions: ExamQuestion[] = draft.data.map(q => ({
         id: q.id,
         question_number: q.question_number,
         question_text: q.question_text,
@@ -88,6 +88,7 @@ export function TutorExamCompleteModal({
 
       setExamData({
         title: examName,
+        insert_figures: exam.data.insert_figures,
         questions: formattedQuestions,
       });
       setShowPDFModal(true);

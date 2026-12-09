@@ -4,6 +4,7 @@
 // here from the Questions tab and back.
 
 import { MapFigure } from "./MapFigure";
+import { parsePublicGuidedStimulus } from "../../../supabase/functions/_shared/guided-stimulus";
 
 interface InsertPanelProps {
   figures: any[];
@@ -11,7 +12,11 @@ interface InsertPanelProps {
 }
 
 export function InsertPanel({ figures, subjectColor }: InsertPanelProps) {
-  if (!figures || figures.length === 0) {
+  const resources = (figures ?? []).map(figure => (
+    figure?.stimulusVersion === undefined ? figure : parsePublicGuidedStimulus(figure)
+  )).filter(Boolean);
+
+  if (resources.length === 0) {
     return (
       <div className="max-w-3xl mx-auto p-6 sm:p-10">
         <div className="rounded-token-lg border border-dashed border-border bg-surface-elevated/40 px-6 py-10 text-center">
@@ -19,25 +24,38 @@ export function InsertPanel({ figures, subjectColor }: InsertPanelProps) {
             Resource insert
           </p>
           <p className="mt-2 text-sm text-muted-foreground">
-            No reference figures required for this paper.
+            {figures?.length ? "The saved resource insert is unavailable." : "No reference figures required for this paper."}
           </p>
         </div>
       </div>
     );
   }
+  const entries = resources.map((figure, index) => {
+    const scope = figure.stimulusScope;
+    const previousScope = resources[index - 1]?.stimulusScope;
+    const startsScope = scope && (scope.kind !== previousScope?.kind || scope.id !== previousScope?.id);
+    return {
+      figure,
+      key: figure.stimulusVersion === 1 ? figure.displayLabel : index,
+      label: figure.displayLabel ?? `Figure ${figure.figureNumber ?? index + 1}`,
+      scopeHeading: startsScope ? scope.title : undefined,
+    };
+  });
+
   return (
     <div className="max-w-3xl mx-auto p-3 sm:p-6 space-y-10">
       <div className="text-center border-b border-border pb-4">
         <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">Resource insert</p>
         <p className="text-sm text-muted-foreground mt-1">
-          Some questions refer to the figures below. You can switch back to the questions at any time.
+          Use these resources when a question directs you to them.
         </p>
       </div>
-      {figures.map((fig, i) => (
-        <section key={i} className="space-y-3">
+      {entries.map(({ figure: fig, key, label, scopeHeading }) => (
+        <section key={key} className="min-w-0 space-y-3">
+          {scopeHeading && <h2 className="border-b border-border pb-2 text-base font-semibold">{scopeHeading}</h2>}
           <div className="text-center">
             <h3 className="font-serif font-bold text-lg">
-              Figure {fig.figureNumber ?? i + 1}
+              {label}
             </h3>
             <p className="text-sm text-muted-foreground">{fig.title}</p>
           </div>
@@ -151,19 +169,19 @@ export function InsertPanel({ figures, subjectColor }: InsertPanelProps) {
             <div className="rounded-xl border border-border bg-card p-5">
               <div className="border-l-2 border-primary/40 pl-4 space-y-3">
                 {fig.paragraphs.map((para: string, pi: number) => (
-                  <p key={pi} className="text-sm leading-relaxed font-serif">{fig.numberParagraphs && <strong className="mr-2">{pi + 1}</strong>}{para}</p>
+                  <p key={pi} className="break-words text-sm leading-relaxed font-serif">{fig.numberParagraphs && <strong className="mr-2">{pi + 1}</strong>}{para}</p>
                 ))}
               </div>
               <p className="text-[11px] text-muted-foreground mt-3 italic text-right">— {fig.sourceLine}</p>
             </div>
           )}
           {fig.type === "data_table" && (
-            <div className="rounded-xl border border-border bg-card p-3 overflow-x-auto">
+            <div className="max-w-full rounded-xl border border-border bg-card p-3 overflow-x-auto" tabIndex={0} role="region" aria-label={`${label} data table`}>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border">
                     {fig.columns.map((col: string) => (
-                      <th key={col} className="text-left font-semibold px-3 py-2">{col}</th>
+                      <th key={col} scope="col" className="text-left font-semibold px-3 py-2">{col}</th>
                     ))}
                   </tr>
                 </thead>

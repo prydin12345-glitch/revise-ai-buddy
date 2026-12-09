@@ -17,6 +17,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { MathRenderer } from "@/components/MathRenderer";
+import { InsertPanel } from "@/components/insert/InsertPanel";
+import { parsePublicGuidedStimulus, type GuidedStimulus } from "../../supabase/functions/_shared/guided-stimulus";
 
 interface QuestionDraft {
   id: string;
@@ -47,6 +49,7 @@ export default function ReviewQuestions() {
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [drafts, setDrafts] = useState<QuestionDraft[]>([]);
+  const [booklet, setBooklet] = useState<GuidedStimulus[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<QuestionDraft>>({});
   const [showOnlyAI, setShowOnlyAI] = useState(false);
@@ -62,11 +65,12 @@ export default function ReviewQuestions() {
 
   const fetchDrafts = async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from('exam_question_drafts')
-      .select('*')
-      .eq('exam_id', draftId)
-      .order('question_number');
+    const [{ data, error }, { data: exam }] = await Promise.all([
+      supabase.from('exam_question_drafts').select('*').eq('exam_id', draftId).order('question_number'),
+      supabase.from('exams').select('insert_figures').eq('id', draftId).maybeSingle(),
+    ]);
+    const figures = Array.isArray(exam?.insert_figures) ? exam.insert_figures : [];
+    setBooklet(figures.map(parsePublicGuidedStimulus).filter((figure) => figure !== null));
 
     if (error) {
       toast({
@@ -337,6 +341,13 @@ export default function ReviewQuestions() {
             backTo={`/upload/${draftId}/settings`}
           />
         </div>
+
+        {booklet.length > 0 && (
+          <details className="mb-6 rounded-token-lg border border-border p-4">
+            <summary className="cursor-pointer font-medium">Shared booklet</summary>
+            <InsertPanel figures={booklet} />
+          </details>
+        )}
 
         {/* Filters */}
         <Card className="p-4 mb-6">

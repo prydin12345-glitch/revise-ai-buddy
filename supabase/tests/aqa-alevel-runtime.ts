@@ -10,7 +10,7 @@ import {alevelFixture,alevelSnapshot,pointScheme} from './aqa-alevel-fixtures';
 import {alevelPaper2Fixture,alevelPaper2Snapshot} from './aqa-alevel-paper2-fixtures';
 import {plannedPartKey} from '../functions/_shared/guided-batching';
 
-export interface RuntimeFixture { rows:any[]; snapshot:any; }
+export interface RuntimeFixture { rows:any[]; snapshot:any; subject?:string; }
 interface ExtractionScenario {
   snapshotPatch?: Record<string,unknown>;
   visualFixtures?: boolean;
@@ -23,6 +23,7 @@ interface ExtractionScenario {
   truncateReadingBatch?: boolean;
   truncateEssayBatch?: boolean;
   dropSecondBatch?: boolean;
+  stimulusResponse?: (request: any) => Response;
   generationResponse?: (request: any, questions: any[], call: number) => Response;
 }
 export async function extract(scenario: boolean | ExtractionScenario = false, mode: 'full_mock'|'short_practice' = 'full_mock', paper: 'paper_1'|'paper_2'|'paper_3' = 'paper_1', fixture?:RuntimeFixture) {
@@ -32,7 +33,7 @@ export async function extract(scenario: boolean | ExtractionScenario = false, mo
   if(paper==='paper_2')for(const q of questions)if(q.chart_data?.type==='biology_comprehension'&&!q.question_number.endsWith('(a)'))q.chart_data={type:'biology_comprehension_ref',resourceId:q.chart_data.resourceId};
   config.mutate?.(questions);
   const snapshot={...(fixture?.snapshot??(paper==='paper_3'?alevelPaper3Snapshot:paper==='paper_2'?alevelPaper2Snapshot:alevelSnapshot)(mode)),...config.snapshotPatch};
-  const exam:any={id:'exam',user_id:'owner',subject_id:'Biology Higher',exam_board:snapshot.exam_board,qualification_level:'level3',generation_context:snapshot,
+  const exam:any={id:'exam',user_id:'owner',subject_id:fixture?.subject??'Biology Higher',exam_board:snapshot.exam_board,qualification_level:'level3',generation_context:snapshot,
     exam_specifications:[{topic_name:'Infection and response'}],exam_format:[{use_original_structure:false,mcq_count:0,short_answer_count:8,profile_metadata:{paperBlueprint:{paperContract:{courseId:'aqa_gcse_biology_8461',paperId:'paper_1',mode:'full_mock'}}}}]};
   let drafts:any[]=[];
   let responseDrafts:any[]=[];
@@ -41,6 +42,7 @@ export async function extract(scenario: boolean | ExtractionScenario = false, mo
   const aiCalls:any[]=[];
   const generationCalls:any[]=[];
   const repairCalls:any[]=[];
+  const stimulusCalls:any[]=[];
   const client={from(table:string) {
     let op='select',value:any,single=false; const filters:Record<string,unknown>={};
     const q:any={};
@@ -81,6 +83,10 @@ export async function extract(scenario: boolean | ExtractionScenario = false, mo
     fetch:async(_url:any,options:any)=>{
       const request=JSON.parse(options.body); aiCalls.push(request);
       const prompt=request.messages.map((m:any)=>m.content).join('\n');
+      if(config.stimulusResponse && request.messages[0]?.content.startsWith('Author original public stimulus for the supplied exam plan.')) {
+        stimulusCalls.push(request);
+        return config.stimulusResponse(request);
+      }
       if(prompt.includes('Design validated answer inputs'))return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify(config.responseProposal?.(request)??{skip:'Not suitable for structured response.'})}}]}));
       const isGeneration=prompt.includes('Return {"questions":[...]} only.') || prompt.includes('## OUTPUT FORMAT');
       if(isGeneration) generationCalls.push(request); else repairCalls.push(request);
@@ -113,9 +119,9 @@ export async function extract(scenario: boolean | ExtractionScenario = false, mo
   vm.runInNewContext(result.outputFiles[0].text,context);
   let error:unknown;
   try {await context.module.exports.processExamExtraction('exam','owner',client,'test-key',false,null);} catch(e){error=e;}
-  return {drafts,responseDrafts,exam,aiCalls,generationCalls,repairCalls,error};
+  return {drafts,responseDrafts,exam,aiCalls,generationCalls,repairCalls,stimulusCalls,error};
 }
-export async function boundaryHandler(name: string, rows: any[], mode: 'full_mock'|'short_practice' = 'full_mock', paper: 'paper_1'|'paper_2'|'paper_3' = 'paper_1', savedContext?:any, responseDrafts:any[] = [], visualFixtures=false) {
+export async function boundaryHandler(name: string, rows: any[], mode: 'full_mock'|'short_practice' = 'full_mock', paper: 'paper_1'|'paper_2'|'paper_3' = 'paper_1', savedContext?:any, responseDrafts:any[] = [], visualFixtures=false, examOverrides: Record<string, unknown> = {}) {
   const writes: Array<{table:string; value:any}>=[];
   const contextSnapshot=savedContext??(paper==='paper_3'?alevelPaper3Snapshot:paper==='paper_2'?alevelPaper2Snapshot:alevelSnapshot)(mode);
   const client={rpc:async(name:string,args:any)=>{if(name!=='commit_generated_responses')throw new Error('Unexpected RPC');writes.push({table:'commit_generated_responses',value:args});return {data:{count:args.p_rows.length,replayed:false},error:null};},auth:{getUser:async()=>({data:{user:{id:'owner'}}})},from(table:string){
@@ -123,7 +129,7 @@ export async function boundaryHandler(name: string, rows: any[], mode: 'full_moc
     for(const method of ['select','eq','in','order','single','maybeSingle','upsert','update','insert','delete'])q[method]=(value:any)=>{
       if(['upsert','update','insert'].includes(method)) writes.push({table,value});return q;
     };
-    q.then=(resolve:any,reject:any)=>Promise.resolve({data:table==='exams'?{id:'exam',subject_id:'Biology',exam_board:contextSnapshot.exam_board,qualification_level:'level3',extraction_status:'completed',generation_context:contextSnapshot}:table==='question_response_generation_drafts'?responseDrafts:rows,error:null}).then(resolve,reject);
+    q.then=(resolve:any,reject:any)=>Promise.resolve({data:table==='exams'?{id:'exam',subject_id:'Biology',exam_board:contextSnapshot.exam_board,qualification_level:'level3',extraction_status:'completed',generation_context:contextSnapshot,...examOverrides}:table==='question_response_generation_drafts'?responseDrafts:table==='question_response_contracts'?[]:rows,error:null}).then(resolve,reject);
     return q;
   }};
   const bundle=await build({entryPoints:[`supabase/functions/${name}/index.ts`],bundle:true,write:false,platform:'node',format:'cjs',logLevel:'silent',plugins:[{name:'boundary-runtime',setup(b){

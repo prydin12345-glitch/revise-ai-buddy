@@ -67,6 +67,7 @@ export function PrintExamButton({
     exam_board?: string;
     qualification_level?: string;
     generation_context?: unknown;
+    insert_figures?: unknown;
     time_allowed?: number;
     questions: ExamQuestion[];
   } | null>(null);
@@ -76,7 +77,7 @@ export function PrintExamButton({
     try {
       const { data: exam, error: examError } = await supabase
         .from("exams")
-        .select("title, exam_board, qualification_level, detected_subject, generation_context")
+        .select("title, exam_board, qualification_level, detected_subject, generation_context, insert_figures")
         .eq("id", examId)
         .single();
 
@@ -122,6 +123,7 @@ export function PrintExamButton({
         exam_board: exam.exam_board || undefined,
         qualification_level: paper?.plan.courseId===EDEXCEL_ALEVEL_BIOLOGY_B_ID ? 'A Level · Untiered · 9BI0/01' : paper ? `GCSE · ${paper.plan.tier} · ${paper.plan.componentCode}` : exam.qualification_level || undefined,
         generation_context: exam.generation_context,
+        insert_figures: exam.insert_figures,
         time_allowed: paper?.plan.durationMinutes,
         questions: formattedQuestions,
       });
