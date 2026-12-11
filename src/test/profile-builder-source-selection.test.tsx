@@ -83,76 +83,86 @@ function runtime() {
   return { ...r, memory };
 }
 
-async function upload(subject = "Business", courseId?: string) {
+const attachedFileName = "synthetic-business.txt";
+const buildSummary = () => within(screen.getByRole("complementary", { name: "Build summary" }));
+
+async function upload(subject = "Business") {
   const r = runtime(), store = new WorkspaceStore(owner);
   render(<WorkspaceContext.Provider value={{ ownerId: owner, ready: true, store }}>
     <ExamProfileBuilder open onOpenChange={vi.fn()} onManual={vi.fn()} accountId={owner}
-      subjectName={subject} examBoard="Edexcel" educationalLevel="level3" curriculumRegion="GB" courseId={courseId} />
+      subjectName={subject} examBoard="Edexcel" educationalLevel="level3" curriculumRegion="GB" />
   </WorkspaceContext.Provider>);
-  expect(screen.getByLabelText("Course / specification code")).toHaveValue(courseId ?? "9BS0");
-  expect(screen.getByText("Full paper profile.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Add your syllabus" })).toBeVisible();
+  expect(buildSummary().getByText("A-level")).toBeVisible();
   expect(invoke).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Upload syllabus" }));
   const bytes = new TextEncoder().encode(text);
   fireEvent.change(screen.getByLabelText("Syllabus or assessment brief"), { target: { files: [{
-    name: "synthetic-business.txt", type: "text/plain", size: bytes.length, arrayBuffer: async () => bytes.buffer,
+    name: attachedFileName, type: "text/plain", size: bytes.length, arrayBuffer: async () => bytes.buffer,
   }] } });
-  await screen.findByRole("option", { name: `Paper 1 — ${titles[0]}` });
+  await buildSummary().findByText(attachedFileName);
   return r;
 }
 
-it.each([0, 1, 2])("the actual form submits reviewed paper %s and binds its owned source, retaining upload and known tier", async index => {
+it.each([1, 2, 3])("the actual form confirms Paper %s before binding and reading its owned source", async number => {
+  const index = number - 1;
   const r = await upload(index === 1 ? "Business Studies" : "Business");
-  const option = screen.getByRole("option", { name: `Paper ${index + 1} — ${titles[index]}` }) as HTMLOptionElement;
-  const selectedId = option.value;
-  expect(selectedId).toBe(`paper_${index + 1}`);
-  fireEvent.change(screen.getByRole("combobox", { name: "Paper" }), { target: { value: selectedId } });
-  await waitFor(() => expect(screen.getByLabelText("Course / specification code")).toHaveValue("9BS0"));
-  await waitFor(() => expect(screen.queryByText("Finding assessment names in your attached files…")).not.toBeInTheDocument());
-  expect(screen.getByRole("combobox", { name: "Paper" })).toHaveValue(selectedId);
-  expect(screen.getByLabelText("Paper / component code")).toHaveValue(`9BS0/0${index + 1}`);
-  // A disabled placeholder must also be a no-op if a scripted event reaches it.
-  const placeholder = within(screen.getByRole("combobox", { name: "Paper" })).getByRole("option", { name: "Choose your paper" });
-  expect(placeholder).toBeDisabled();
-  fireEvent.change(screen.getByRole("combobox", { name: "Paper" }), { target: { value: "" } });
-  expect(screen.getByRole("combobox", { name: "Paper" })).toHaveValue(selectedId);
-  await waitFor(() => expect(screen.getByRole("button", { name: "Read syllabus" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Find assessments" }));
+  const option = await screen.findByRole("radio", { name: new RegExp(titles[index], "i") });
+  fireEvent.click(option);
+  expect(option).toBeChecked();
+  expect(buildSummary().getByText(attachedFileName)).toBeVisible();
+  expect(r.provider).toHaveLength(0);
+  expect(r.memory.reservations).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  await screen.findByRole("button", { name: "Read assessment" });
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("radio", { name: new RegExp(titles[index], "i") })).toBeChecked();
+  expect(buildSummary().getByText(attachedFileName)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  const read = await screen.findByRole("button", { name: "Read assessment" });
+  expect(invoke.mock.calls.map(call => call[1].body.action)).toEqual(["prepare_source", "answer_source"]);
+  expect(r.provider).toHaveLength(0);
+  expect(r.memory.reservations).toBe(0);
+  fireEvent.click(read);
   await waitFor(() => expect([...r.memory.records.values()][0]?.stage).toMatch(/ready|failed|needs_details/));
   const record = [...r.memory.records.values()][0];
   expect(record.stage, JSON.stringify({ needs: record.data.needs, issues: record.data.validationIssues })).toBe("ready");
-  await screen.findByRole("button", { name: "Yes, build it" });
-  const prepare = invoke.mock.calls.map(call => call[1].body).find(body => body.action === "prepare_source");
-  expect(prepare).toMatchObject({ mode: "full_mock", identity: { course: "9BS0", component: `9BS0/0${index + 1}`, tier: "not_tiered" } });
+  await screen.findByRole("button", { name: "Review profile" });
+  const [prepare, answer, advance] = invoke.mock.calls.map(call => call[1].body);
+  expect([prepare.action, answer.action, advance.action]).toEqual(["prepare_source", "answer_source", "advance_source"]);
+  expect(prepare).toMatchObject({ reviewAssessment: true, mode: "full_mock", identity: { course: "9BS0", tier: "not_tiered" } });
+  expect(answer).toMatchObject({ jobId: prepare.requestId, answers: { assessment: record.data.selectedAssessmentId } });
+  expect(answer).not.toHaveProperty("uploads");
+  expect(advance).toMatchObject({ jobId: prepare.requestId });
   // The catalogue option is a UI choice. Only the owned upload may supply a
   // source assessment ID; the handler binds it from the exact component code.
   expect(prepare).not.toHaveProperty("selectedAssessmentId");
   expect(record.data.selectedAssessmentId).toBe(record.data.sourceAssessment?.id);
   expect(record.data.selectedAssessmentId).toEqual(expect.any(String));
-  expect(record.data.selectedAssessmentId).not.toBe(selectedId);
-  expect(record.data.sourceAssessment).toMatchObject({ componentCode: `9BS0/0${index + 1}` });
+  expect(record.data.selectedAssessmentId).not.toBe(`paper_${number}`);
+  expect(record.data.sourceAssessment).toMatchObject({ componentCode: `9BS0/0${number}` });
   expect(record.data.sourceAssessment?.references).toEqual(expect.arrayContaining([
     expect.objectContaining({ documentId: record.data.documents[0].id, checksum: record.data.documents[0].checksum }),
   ]));
   expect(prepare.uploads).toHaveLength(1);
   expect(atob(prepare.uploads[0].base64)).toBe(text);
-  expect(screen.getByText("synthetic-business.txt")).toBeVisible();
+  expect(buildSummary().getByText(attachedFileName)).toBeVisible();
   expect(screen.queryByText(/The selected assessment could not be verified/)).not.toBeInTheDocument();
-  expect([...r.memory.records.values()][0]).toMatchObject({ stage: "ready", data: { mode: "full_mock", identity: { course: "9BS0", component: `9BS0/0${index + 1}`, tier: "not_tiered" } } });
+  expect([...r.memory.records.values()][0]).toMatchObject({ stage: "ready", data: { mode: "full_mock", identity: { course: "9BS0", component: `9BS0/0${number}`, tier: "not_tiered" } } });
   expect(r.provider).toHaveLength(1);
 });
 
-it("keeps an explicitly entered course constraint and does not turn a manual reference into a source course", async () => {
-  await upload();
-  fireEvent.change(screen.getByLabelText("Course / specification code"), { target: { value: "CUSTOM123" } });
-  await waitFor(() => expect(screen.queryByText("Finding assessment names in your attached files…")).not.toBeInTheDocument());
-  // An unsupported explicit course may yield no options. It must not be silently
-  // overwritten with the uploaded course or trigger a backend/model request.
-  expect(screen.getByLabelText("Course / specification code")).toHaveValue("CUSTOM123");
-  expect(invoke).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByRole("combobox", { name: /^(Assessment|Paper)$/ }), { target: { value: "__manual" } });
-  fireEvent.change(screen.getByLabelText("Assessment name (manual)"), { target: { value: "Manual paper" } });
-  fireEvent.change(screen.getByLabelText("Paper / component code"), { target: { value: "9BS0/01" } });
-  expect(screen.getByLabelText("Course / specification code")).toHaveValue("CUSTOM123");
-  expect(invoke).not.toHaveBeenCalled();
+it("keeps a conflicting manual course code visible and blocks the paid read", async () => {
+  const r = await upload();
+  fireEvent.click(screen.getByRole("button", { name: "Find assessments" }));
+  fireEvent.click(await screen.findByRole("radio", { name: new RegExp(titles[0], "i") }));
+  fireEvent.click(screen.getByText("Edit assessment details", { exact: true }));
+  const course = screen.getByLabelText(/Course.*code/i);
+  fireEvent.change(course, { target: { value: "CUSTOM123" } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/course|specification/i);
+  expect(course).toHaveValue("CUSTOM123");
+  expect(screen.queryByRole("button", { name: "Read assessment" })).not.toBeInTheDocument();
+  expect(invoke.mock.calls.map(call => call[1].body.action)).toEqual(["prepare_source", "answer_source"]);
+  expect(r.provider).toHaveLength(0);
 });

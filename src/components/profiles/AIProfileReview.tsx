@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Pencil, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ interface Props {
   template: ProfileTemplate;
   evidence: ProfileEvidence | null;
   name: string;
+  focusHeadingOnMount?: boolean;
   onNameChange: (name: string) => void;
   onClose: () => void;
   disabled: boolean;
@@ -27,9 +28,13 @@ interface Props {
 /** A view over the complete validated draft; tabs never reconstruct its data. */
 export function AIProfileReview({ template, evidence, name, onNameChange, onClose,
   disabled, settings, source, canUndo, onUndo, onRestoreTopics, onRenameTopic,
-  onRemoveTopics, onAddTopic }: Props) {
+  onRemoveTopics, onAddTopic, focusHeadingOnMount }: Props) {
   const [editingName, setEditingName] = useState(false);
   const [tab, setTab] = useState("topics");
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (focusHeadingOnMount) heading.current?.focus({ preventScroll: true });
+  }, [focusHeadingOnMount]);
   const sourceChanged = !!evidence && (template.addedTopics?.length ||
     evidence.facts.topics.some(topic => !template.topics.includes(topic)));
   const identity = template.identity;
@@ -45,7 +50,7 @@ export function AIProfileReview({ template, evidence, name, onNameChange, onClos
               className="min-h-11 min-w-0 text-base" value={name} disabled={disabled}
               onChange={event => onNameChange(event.target.value)}
               onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); setEditingName(false); } }}
-              onBlur={() => setEditingName(false)} /> : <h2 className="min-w-0 break-words font-sans text-[23px] font-semibold leading-snug tracking-tight sm:text-[25px]">
+              onBlur={() => setEditingName(false)} /> : <h2 ref={heading} tabIndex={-1} className="min-w-0 break-words font-sans text-[23px] font-semibold leading-snug tracking-tight sm:text-[25px]">
                 {name || identity.subject + " · " + identity.component}
               </h2>}
             <Button type="button" size="icon" variant="ghost" className="h-11 w-11 shrink-0"

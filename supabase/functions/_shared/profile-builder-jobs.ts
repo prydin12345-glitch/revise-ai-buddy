@@ -56,6 +56,8 @@ export function locationMatchesSuppliedPage(
 }
 import { sourceResponseFormatQuotes } from "./profile-response-format-evidence.ts";
 import { canonicaliseOwnedSourceIdentity } from "./profile-source-identity.ts";
+import { isSourceCoursePlaceholder } from "./profile-builder-identity.ts";
+import { ASSESSMENT_ASSIST_CALL_MS, prepareAssessmentAssist } from "./profile-assessment-assist.ts";
 import {
   coverSpecificationIssue,
   coverSpecificationIssueConflict,
@@ -88,6 +90,12 @@ const uploadSchema = z
     base64: z.string().min(1).max(4_000_000),
   })
   .strict();
+const manualComponentCodeSchema = z.object({
+  value: z.string().min(1).max(48).regex(/^[^\u0000-\u001f\u007f]*$/, "Enter a code without control characters.")
+    .transform((value) => value.replace(/\s/g, "").toUpperCase())
+    .refine((value) => /^[A-Z0-9][A-Z0-9/_.-]{1,47}$/.test(value) && /\d/.test(value), "Enter a valid assessment code."),
+  confirmed: z.literal(true),
+}).strict();
 export const sourceJobRequestSchema = z.discriminatedUnion("action", [
   z
     .object({
@@ -97,23 +105,23 @@ export const sourceJobRequestSchema = z.discriminatedUnion("action", [
       /** Omitted legacy requests preserve their explicit version constraint. */
       specificationVersionIntent: z.enum(["source", "explicit"]).optional(),
       selectedAssessmentId: z.string().trim().min(1).max(120).optional(),
-      manualComponentCode: z.object({
-        value: z.string().min(1).max(48).regex(/^[^\u0000-\u001f\u007f]*$/, "Enter a code without control characters.")
-          .transform((value) => value.replace(/\s/g, "").toUpperCase())
-          .refine((value) => /^[A-Z0-9][A-Z0-9/_.-]{1,47}$/.test(value) && /\d/.test(value), "Enter a valid assessment code."),
-        confirmed: z.literal(true),
-      }).strict().optional(),
+      manualComponentCode: manualComponentCodeSchema.optional(),
+      reviewAssessment: z.literal(true).optional(),
       mode: modeSchema,
       uploads: z.array(uploadSchema).min(1).max(3),
     })
     .strict(),
   z.object({ action: z.literal("advance_source"), jobId: uuid }).strict(),
   z.object({ action: z.literal("source_status"), jobId: uuid }).strict(),
+  z.object({ action: z.literal("identify_source"), jobId: uuid, revision: z.number().int().min(0) }).strict(),
   z
     .object({
       action: z.literal("answer_source"),
       jobId: uuid,
       revision: z.number().int().min(0),
+      assessmentName: z.string().trim().min(1).max(180).regex(/^[^\u0000-\u001f\u007f]*$/).optional(),
+      courseCode: z.string().trim().min(1).max(48).regex(/^[A-Za-z0-9][A-Za-z0-9 /_.-]{0,47}$/).optional(),
+      manualComponentCode: manualComponentCodeSchema.optional(),
       answers: z
         .partialRecord(
           z.enum(["assessment", "module", "source_pages", "source", "tier"]),
@@ -149,6 +157,7 @@ export interface SourceAssessmentChoice {
   kind: "paper" | "unit" | "component" | "assessment";
   componentCode?: string;
   canonicalComponent?: string;
+  courseCode?: string;
 }
 export interface SourceMissingItem {
   field: "assessment" | "module" | "source_pages" | "source" | "tier";
@@ -167,6 +176,14 @@ export interface SourceJobView {
   needs?: string[];
   assessmentChoices?: SourceAssessmentChoice[];
   manualComponentCode?: { value: string; status: "user_provided" | "source_verified" };
+  manualCourseCode?: { value: string; status: "user_provided" | "source_verified" };
+  guidedAssessment?: true;
+  assessmentReview?: true;
+  suggestedAssessmentId?: string;
+  confirmedAssessmentId?: string;
+  canIdentifyAssessment?: true;
+  assessmentName?: string;
+  assessmentFacts?: { marks: number | null; durationMinutes: number | null; topicCount: number };
   validationIssues?: SourceValidationIssue[];
   /** Selection and physical pages from the owned checkpoint, never rejected output. */
   validationContext?: {
@@ -229,6 +246,17 @@ export interface SourceJobData {
   /** Reconstructed from owned source text, never accepted client aliases. */
   sourceAssessment?: DiscoveredAssessment;
   manualComponentCode?: SourceJobView["manualComponentCode"];
+  manualCourseCode?: SourceJobView["manualCourseCode"];
+  guidedAssessment?: true;
+  assessmentReview?: true;
+  suggestedAssessmentId?: string;
+  confirmedAssessmentId?: string;
+  reviewedAssessmentChoices?: SourceAssessmentChoice[];
+  guidedSourceKey?: string;
+  assessmentName?: string;
+  identityAssist?: "available" | "pending" | "used";
+  identityAssistCallStarted?: true;
+  assistedAssessments?: DiscoveredAssessment[];
   identity: TemplateIdentity;
   /** Private bounded parsed text retained for deterministic same-job re-indexing. */
   retainedDocuments?: SourceDocument[];
@@ -318,6 +346,11 @@ export function sourceCallBudgetMs(stage: string, activeMs: number): number {
   }
   return Math.min(SOURCE_READ_CALL_MS, remaining);
 }
+function canRequestIdentityHelp(r: SourceJobRecord) {
+  return r.stage === "ready" && r.data.assessmentReview && r.data.identityAssist === "available" &&
+    r.callIntents === 0 &&
+    r.activeMs + ASSESSMENT_ASSIST_CALL_MS + SOURCE_READ_CALL_MS + SOURCE_DRAFT_MIN_MS <= SOURCE_TOTAL_BUDGET_MS;
+}
 export interface SourceJobDeps {
   store: SourceJobStore;
   parsePdf(bytes: Uint8Array): Promise<string[]>;
@@ -325,7 +358,7 @@ export interface SourceJobDeps {
     system: string,
     payload: unknown,
     timeoutMs: number,
-    sourceStage?: SourceValidationIssue["stage"],
+    sourceStage?: SourceValidationIssue["stage"] | "identification",
   ): Promise<{
     value: unknown;
     promptTokens: number;
@@ -402,6 +435,10 @@ export function sourceJobView(r: SourceJobRecord): SourceJobView {
   // substate, exposed as needs_details; legacy terminal records are not revived.
   const awaiting = r.stage === "ready" && !!r.data.missingItems?.length;
   const publicStage = awaiting ? "needs_details" : r.stage;
+  const assessmentChoices =
+    publicStage === "needs_details" && r.data.assessmentChoices?.length
+      ? r.data.assessmentChoices
+      : r.data.reviewedAssessmentChoices;
   const messages: Record<SourceJobStage, string> = {
     reading: "Reading your syllabus…",
     identifying: "Finding your assessment rules…",
@@ -433,18 +470,33 @@ export function sourceJobView(r: SourceJobRecord): SourceJobView {
     revision: r.revision,
     ...(awaiting ? { missingItems: r.data.missingItems } : {}),
     identity: r.data.identity,
-    ...(r.data.sourceAssessment ? { assessmentConfirmed: true } : {}),
+    ...(r.data.sourceAssessment || r.data.guidedAssessment && r.data.assessmentName
+      ? { assessmentConfirmed: true } : {}),
     ...(r.data.manualComponentCode ? { manualComponentCode: r.data.manualComponentCode } : {}),
     mode: r.data.mode,
     progress: {
       completed: r.data.cursor + (r.stage === "complete" ? 1 : 0),
       total: r.data.chunks.length + 1,
     },
-    message: messages[publicStage],
+    message: r.data.identityAssist === "pending" ? "Looking for the assessment name in your source…"
+      : awaiting && r.data.assessmentReview ? "Confirm which assessment you want to read."
+      : messages[publicStage],
     canAdvance:
       !r.data.intakePending &&
       ["reading", "identifying", "drafting"].includes(r.stage),
     ...(r.data.needs.length ? { needs: r.data.needs } : {}),
+    ...(r.data.guidedAssessment ? { guidedAssessment: true } : {}),
+    ...(r.data.assessmentReview ? { assessmentReview: true } : {}),
+    ...(r.data.suggestedAssessmentId ? { suggestedAssessmentId: r.data.suggestedAssessmentId } : {}),
+    ...(r.data.confirmedAssessmentId ? { confirmedAssessmentId: r.data.confirmedAssessmentId } : {}),
+    ...(r.data.assessmentName ? { assessmentName: r.data.assessmentName } : {}),
+    ...(canRequestIdentityHelp(r) ? { canIdentifyAssessment: true } : {}),
+    ...(r.data.manualCourseCode ? { manualCourseCode: r.data.manualCourseCode } : {}),
+    ...(r.data.guidedAssessment && evidence ? { assessmentFacts: {
+      marks: evidence.facts.marks,
+      durationMinutes: evidence.facts.durationMinutes,
+      topicCount: evidence.facts.topics.filter(topic => !isSectionReferenceTopic(topic)).length,
+    } } : {}),
     ...(r.data.pageReview
       ? { pageReview: structuredClone(r.data.pageReview) }
       : {}),
@@ -497,8 +549,8 @@ export function sourceJobView(r: SourceJobRecord): SourceJobView {
           },
         }
       : {}),
-    ...(publicStage === "needs_details" && r.data.assessmentChoices?.length
-      ? { assessmentChoices: r.data.assessmentChoices }
+    ...(assessmentChoices?.length
+      ? { assessmentChoices }
       : {}),
     ...(r.stage === "complete" && r.data.proposal
       ? { proposalId: r.id, proposal: r.data.proposal }
@@ -1024,21 +1076,88 @@ function sameSelectedModule(
 
 class SourceAssessmentSelectionError extends Error {}
 
+const REQUESTED_ASSESSMENT = "source-requested-assessment";
+const codeKey = (value: string) => value.replace(/\s/g, "").toUpperCase();
+const discoveryDocuments = (documents: SourceDocument[]) => documents.map((document) => ({
+  id: document.id,
+  checksum: document.checksum,
+  pages: document.pages.map((page) => page.text),
+}));
+const assessmentChoice = (assessment: DiscoveredAssessment): SourceAssessmentChoice => ({
+  id: assessment.id,
+  label: assessment.label,
+  kind: assessment.kind,
+  canonicalComponent: assessment.canonicalComponent,
+  ...(assessment.componentCode ? { componentCode: assessment.componentCode } : {}),
+  ...(assessment.courseCodeReference && assessment.courseCode ? { courseCode: assessment.courseCode } : {}),
+});
+function reviewableAssessments(candidates: readonly DiscoveredAssessment[]) {
+  return candidates.filter((candidate) =>
+    resolveSourceAssessment(candidates, candidate.canonicalComponent)?.id === candidate.id &&
+    (!candidate.componentCode || resolveSourceAssessment(candidates, candidate.componentCode)?.id === candidate.id));
+}
+
+function assessmentReviewQuestion(choices: SourceAssessmentChoice[]): SourceMissingItem {
+  return {
+    field: "assessment",
+    question: choices.length ? "Which assessment are you taking?" : "What is the assessment name shown in your syllabus?",
+    ...(choices.length ? { choices: choices.map(({ id, label }) => ({ value: id, label })) } : {}),
+  };
+}
+
+async function prepareAssessmentReview(data: SourceJobData, documents: SourceDocument[]) {
+  retainReadDocuments(data, documents);
+  if (!data.retainedDocuments) {
+    data.missingItems = [sourceQuestion(data, "Can you add a smaller assessment overview? This source is too large to keep while you choose an assessment.")];
+    return;
+  }
+  const coverConflict = documents.map((document) =>
+    coverSpecificationIssueConflict(data.identity.specificationVersion, document.pages)).find(Boolean);
+  if (coverConflict) {
+    data.missingItems = [sourceQuestion(data, coverConflict)];
+    return;
+  }
+  const sources = discoveryDocuments(documents);
+  const discovery = await discoverSourceAssessments(sources, data.identity);
+  const candidates = reviewableAssessments(discovery.candidates);
+  const suggested = resolveSourceAssessment(candidates, data.selectedAssessmentId ?? data.identity.component);
+  const choices = candidates.map(assessmentChoice);
+  // A concise, already scoped brief may have no numbered heading to discover.
+  // Keep the existing identity only when the same deterministic index accepts it.
+  if (!choices.length && !discovery.ambiguous &&
+    !/^not verified$/i.test(data.identity.component.trim()) &&
+    documents.every((document) => indexDocumentPages(
+      document.pages.map((page) => page.text), ownedDocumentSelection(data),
+    ).coverage.complete)) {
+    choices.push({
+      id: REQUESTED_ASSESSMENT,
+      label: data.identity.component,
+      kind: "assessment",
+      canonicalComponent: data.identity.component,
+    });
+  }
+  data.assessmentReview = true;
+  data.assessmentChoices = choices;
+  data.suggestedAssessmentId = suggested?.id ?? (choices.length === 1 ? choices[0].id : undefined);
+  data.missingItems = [assessmentReviewQuestion(choices)];
+  if (!choices.length && prepareAssessmentAssist(sources, data.identity))
+    data.identityAssist = "available";
+}
+
 /** Resolve presentation aliases from this owner's actual upload, not client claims. */
 async function bindSourceAssessment(data: SourceJobData, documents: SourceDocument[]) {
-  const discovery = await discoverSourceAssessments(documents.map((document) => ({
-    id: document.id, checksum: document.checksum, pages: document.pages.map((page) => page.text),
-  })), data.identity);
-  const selected = resolveSourceAssessment(discovery.candidates, data.selectedAssessmentId ?? data.identity.component);
+  const discovery = await discoverSourceAssessments(discoveryDocuments(documents), data.identity);
+  const candidates = [...discovery.candidates, ...(data.assistedAssessments ?? [])];
+  const selected = resolveSourceAssessment(candidates, data.selectedAssessmentId ?? data.identity.component);
   if (data.selectedAssessmentId && (!selected ||
-      resolveSourceAssessment(discovery.candidates, data.identity.component)?.id !== selected.id))
+      resolveSourceAssessment(candidates, data.identity.component)?.id !== selected.id))
     throw new SourceAssessmentSelectionError("The selected assessment could not be verified in these files. Choose its matching assessment again.");
   if (selected) {
-    if (selected.componentCode && !resolveSourceAssessment(discovery.candidates, selected.componentCode))
+    if (selected.componentCode && !resolveSourceAssessment(candidates, selected.componentCode))
       throw new SourceAssessmentSelectionError("These sources give conflicting details for the selected assessment code. Add its focused assessment overview.");
     data.sourceAssessment = {
       ...selected,
-      aliases: selected.aliases.filter((alias) => resolveSourceAssessment(discovery.candidates, alias)?.id === selected.id),
+      aliases: selected.aliases.filter((alias) => resolveSourceAssessment(candidates, alias)?.id === selected.id),
     };
     data.selectedAssessmentId = selected.id;
     data.identity.component = selected.canonicalComponent ?? selected.componentCode ?? selected.label;
@@ -1046,20 +1165,43 @@ async function bindSourceAssessment(data: SourceJobData, documents: SourceDocume
   }
   const manual = data.manualComponentCode;
   if (!manual) return;
-  const code = (value: string) => value.replace(/\s/g, "").toUpperCase();
   const detected = selected?.componentCode;
-  const other = resolveSourceAssessment(discovery.candidates, manual.value);
-  if ((detected && code(detected) !== code(manual.value)) || (other && other.id !== selected?.id))
+  const other = resolveSourceAssessment(candidates, manual.value);
+  if ((detected && codeKey(detected) !== codeKey(manual.value)) || (other && other.id !== selected?.id))
     throw new SourceAssessmentSelectionError("The entered code belongs to a different assessment in your source. Choose that assessment or correct the code.");
-  manual.status = detected && code(detected) === code(manual.value) ? "source_verified" : "user_provided";
+  manual.status = detected && codeKey(detected) === codeKey(manual.value) ? "source_verified" : "user_provided";
 }
 
-function ownedDocumentSelection(data: SourceJobData): DocumentSelection {
+function applyReviewedCourseCode(data: SourceJobData, supplied?: string) {
+  const assessment = data.sourceAssessment;
+  const sourceCode = assessment?.courseCodeReference ? assessment.courseCode : undefined;
+  if (supplied && sourceCode && codeKey(supplied) !== codeKey(sourceCode))
+    throw new SourceAssessmentSelectionError("The course code differs from the one shown for this assessment. Check the optional code or remove it.");
+  if (sourceCode && (isSourceCoursePlaceholder(data.identity) || /^not verified$/i.test(data.identity.course.trim()))) {
+    data.identity.course = sourceCode;
+    data.selectionIdentity = { ...data.identity };
+  }
+  if (supplied) data.manualCourseCode = {
+    value: codeKey(supplied),
+    status: sourceCode ? "source_verified" : "user_provided",
+  };
+}
+
+function ownedDocumentSelection(data: SourceJobData, document?: SourceDocument): DocumentSelection {
   const selection = trustedDocumentSelection(data.identity);
   const source = data.sourceAssessment;
   if (source) selection.componentAliases = [...new Set([
     ...(selection.componentAliases ?? []), source.canonicalComponent ?? source.label, ...source.aliases,
   ])];
+  if (document && data.assistedAssessments?.length)
+    selection.assessmentHeadings = data.assistedAssessments.flatMap(assessment =>
+      assessment.references.filter(reference =>
+        reference.documentId === document.id && reference.checksum === document.checksum)
+        .map(reference => ({
+          page: reference.page,
+          text: reference.quote,
+          selected: assessment.id === source?.id,
+        })));
   return selection;
 }
 
@@ -1118,6 +1260,7 @@ export async function prepareSourceJob(
       followupPolicyVersion: 1,
       sourceEditionPolicyVersion: 1,
       assessmentSelectionPolicyVersion: 1,
+      assessmentReviewPolicyVersion: input.reviewAssessment ? 1 : undefined,
       topicDetailPolicyVersion: 1,
       selectedAssessmentId: input.selectedAssessmentId,
       specificationVersionIntent: input.specificationVersionIntent ?? "explicit",
@@ -1144,6 +1287,7 @@ export async function prepareSourceJob(
   const data: SourceJobData = {
     version: 1,
     requestedIdentity: input.identity,
+    ...(input.reviewAssessment ? { guidedAssessment: true, guidedSourceKey: sourceKey } : {}),
     ...(input.selectedAssessmentId ? { selectedAssessmentId: input.selectedAssessmentId } : {}),
     ...(parsedInput.manualComponentCode ? {
       manualComponentCode: { value: parsedInput.manualComponentCode.value, status: "user_provided" as const },
@@ -1231,6 +1375,18 @@ export async function prepareSourceJob(
       }
       documentsRead = true;
     };
+    if (data.guidedAssessment) {
+      await readDocuments();
+      await prepareAssessmentReview(data, documents);
+      data.documents = documents.map((document) => ({ ...document, pages: [] }));
+      delete data.intakePending;
+      checkedCheckpoint(data);
+      return view(await deps.store.commit(leased, {
+        stage: "ready",
+        data,
+        elapsedMs: Date.now() - processingStarted,
+      }));
+    }
     const candidateCache = await deps.store.cached(owner, sourceKey);
     // The new selection is always checked against the actual owned upload,
     // even on a cache hit. A user reference is not a new assessment fact and
@@ -1704,7 +1860,7 @@ function checkExtracted(
       next = e.identity[key];
     if (previous === next) continue;
     if (key === "tier" && tierFromFact) continue;
-    if (key === "component" && data.sourceAssessment?.componentCode)
+    if (key === "component" && (data.guidedAssessment || data.sourceAssessment?.componentCode))
       throw new SourceIdentityValidationError("component");
     if (
       key === "tier" &&
@@ -2167,14 +2323,17 @@ export async function answerSourceJob(
   input: {
     revision: number;
     answers: Partial<Record<SourceMissingItem["field"], string>>;
+    assessmentName?: string;
+    courseCode?: string;
+    manualComponentCode?: { value: string; confirmed: true };
   },
   deps: SourceJobDeps,
 ): Promise<SourceJobView> {
-  sourceJobRequestSchema.parse({
+  const parsed = sourceJobRequestSchema.parse({
     action: "answer_source",
     jobId: id,
     ...input,
-  });
+  }) as Extract<SourceJobRequest, { action: "answer_source" }>;
   const snapshot = await owned(owner, id, deps);
   // A late/repeated answer retrieves the newer state. It cannot run paid work.
   if (snapshot.revision !== input.revision) return view(snapshot);
@@ -2184,13 +2343,16 @@ export async function answerSourceJob(
     );
   const item = snapshot.data.missingItems[0],
     entries = Object.entries(input.answers);
+  const reviewingAssessment = item.field === "assessment" && snapshot.data.assessmentReview;
+  if (!reviewingAssessment && (parsed.assessmentName || parsed.courseCode || parsed.manualComponentCode))
+    throw Error("Technical assessment details can be entered while confirming your assessment.");
   if (entries.length !== 1 || entries[0][0] !== item.field)
     throw Error("Answer the current assessment question only.");
   const answer = entries[0][1]?.trim() ?? "";
   if (
     !answer ||
     // Page answers may be ranges/lists; selectedSourcePages validates them.
-    (item.field !== "source_pages" &&
+    (item.field !== "source_pages" && !reviewingAssessment &&
       item.choices?.length &&
       !item.choices.some((choice) => choice.value === answer))
   )
@@ -2229,14 +2391,22 @@ export async function answerSourceJob(
     throw Error(
       "This older build cannot resume reading. Keep your files attached and read the focused assessment source again.",
     );
+  const extractionStarted = snapshot.callIntents > (data.identityAssistCallStarted ? 1 : 0);
   if (item.field === "assessment") {
-    if (snapshot.callIntents)
+    if (extractionStarted)
       throw Error(
         "Changing the assessment after extraction needs a fresh source check.",
       );
-    const chosen = data.assessmentChoices?.find(
+    let chosen = data.assessmentChoices?.find(
       (choice) => choice.id === answer,
     );
+    if (!chosen && reviewingAssessment) {
+      const discovery = await discoverSourceAssessments(discoveryDocuments(documents), data.identity);
+      const match = resolveSourceAssessment(reviewableAssessments([
+        ...discovery.candidates, ...(data.assistedAssessments ?? []),
+      ]), answer);
+      if (match) chosen = assessmentChoice(match);
+    }
     const component = chosen?.canonicalComponent ?? chosen?.componentCode ?? chosen?.label ?? answer;
     if (
       !chosen &&
@@ -2260,17 +2430,36 @@ export async function answerSourceJob(
         "This assessment heading was not found in your attached source. Add its assessment overview.",
       );
     // Refine intent only; source evidence still has to prove the actual identity.
+    const sameAssessment = chosen?.id && chosen.id === data.suggestedAssessmentId ||
+      normaliseAssessmentAlias(trustedDocumentSelection(data.identity).component) === normaliseAssessmentAlias(component);
     const old = data.identity.component;
     data.identity.component = component;
-    if (old !== component) {
+    if (reviewingAssessment ? !sameAssessment : old !== component) {
       delete data.identity.module;
       delete data.manualComponentCode;
     }
     delete data.selectedAssessmentId;
     delete data.sourceAssessment;
+    if (reviewingAssessment) {
+      data.reviewedAssessmentChoices = data.assessmentChoices ?? [];
+      if (chosen) {
+        data.confirmedAssessmentId = chosen.id;
+        if (!data.reviewedAssessmentChoices.some(choice => choice.id === chosen.id))
+          data.reviewedAssessmentChoices.push(chosen);
+        if (chosen.id !== REQUESTED_ASSESSMENT) data.selectedAssessmentId = chosen.id;
+      }
+      if (parsed.manualComponentCode) data.manualComponentCode = {
+        value: parsed.manualComponentCode.value,
+        status: "user_provided",
+      };
+      data.assessmentName = parsed.assessmentName ?? chosen?.label ?? component;
+      delete data.assessmentReview;
+      delete data.suggestedAssessmentId;
+      if (data.identityAssist === "available") delete data.identityAssist;
+    }
     data.selectionIdentity = { ...data.identity };
   } else if (item.field === "module") {
-    if (snapshot.callIntents)
+    if (extractionStarted)
       throw Error(
         "Changing the optional topic after extraction needs a fresh source check.",
       );
@@ -2308,11 +2497,12 @@ export async function answerSourceJob(
     delete data.assessmentChoices;
     data.needs = [];
     if (!data.sourceAssessment || item.field === "assessment") await bindSourceAssessment(data, documents);
+    if (reviewingAssessment) applyReviewedCourseCode(data, parsed.courseCode);
     const pendingChunks: SourceChunk[] = [];
     let componentMissing = false,
       qualificationAmbiguous = false;
     for (const document of documents) {
-      const selection = ownedDocumentSelection(data);
+      const selection = ownedDocumentSelection(data, document);
       if (pageSelection)
         selection.sourcePages = [...(pageSelection.get(document.id) ?? [])];
       // Full-document scope is established before optional page filtering. The
@@ -2428,6 +2618,36 @@ export async function answerSourceJob(
   }
 }
 
+/** Schedule identity assistance only after an explicit, revision-bound request. */
+export async function identifySourceJob(
+  owner: string,
+  id: string,
+  revision: number,
+  deps: SourceJobDeps,
+): Promise<SourceJobView> {
+  const snapshot = await owned(owner, id, deps);
+  if (snapshot.revision !== revision) return view(snapshot);
+  if (!canRequestIdentityHelp(snapshot))
+    throw Error("Use the current assessment choices or enter its source heading.");
+  const record = await deps.store.acquire(owner, id);
+  if (!record.leaseToken) return view(record);
+  if (record.revision !== revision || !canRequestIdentityHelp(record)) {
+    return view(await deps.store.commit(record, {
+      stage: record.stage,
+      data: record.data,
+      elapsedMs: 0,
+    }));
+  }
+  const queued = await deps.store.commit(record, {
+    stage: "identifying",
+    data: { ...record.data, identityAssist: "pending" },
+    elapsedMs: 0,
+  });
+  return queued.stage === "identifying"
+    ? advanceSourceJob(owner, id, deps, queued.revision)
+    : view(queued);
+}
+
 export async function confirmSourceJob(
   owner: string,
   id: string,
@@ -2479,13 +2699,17 @@ export async function advanceSourceJob(
   owner: string,
   id: string,
   deps: SourceJobDeps,
+  expectedIdentityRevision?: number,
 ): Promise<SourceJobView> {
+  const matchesIdentityRequest = (record: SourceJobRecord) =>
+    expectedIdentityRevision === undefined ||
+    (record.revision === expectedIdentityRevision && record.data.identityAssist === "pending");
   const snapshot = await owned(owner, id, deps);
-  if (terminal.has(snapshot.stage) || snapshot.stage === "ready")
+  if (!matchesIdentityRequest(snapshot) || terminal.has(snapshot.stage) || snapshot.stage === "ready")
     return view(snapshot);
   const r = await deps.store.acquire(owner, id);
   if (!r.leaseToken) return view(r);
-  if (terminal.has(r.stage) || r.stage === "ready")
+  if (!matchesIdentityRequest(r) || terminal.has(r.stage) || r.stage === "ready")
     return view(
       await deps.store.commit(r, {
         stage: r.stage,
@@ -2544,17 +2768,61 @@ export async function advanceSourceJob(
   const runModel = async (
     system: string,
     payload: unknown,
-    stage: SourceValidationIssue["stage"],
+    stage: SourceValidationIssue["stage"] | "identification",
+    timeoutMs = budget,
   ) => {
     deps.providerReady?.();
     await deps.store.reserve(r);
     await deps.store.beginCall(r);
     call.started = true;
-    call.result = await deps.model(system, payload, budget, stage);
+    call.result = await deps.model(system, payload, timeoutMs, stage);
     return call.result.value;
   };
   try {
+    if (data.identityAssist === "pending" && data.assessmentReview) {
+      data.identityAssist = "used";
+      const assist = data.retainedDocuments?.length
+        ? prepareAssessmentAssist(discoveryDocuments(data.retainedDocuments), data.identity)
+        : null;
+      try {
+        const value = assist && await runModel(
+          assist.system, assist.payload, "identification", Math.min(budget, ASSESSMENT_ASSIST_CALL_MS),
+        );
+        const candidates = assist ? reviewableAssessments(await assist.check(value)) : [];
+        data.assistedAssessments = candidates;
+        data.assessmentChoices = candidates.map(assessmentChoice);
+        data.suggestedAssessmentId = candidates.length === 1 ? candidates[0].id : undefined;
+        data.missingItems = [assessmentReviewQuestion(data.assessmentChoices)];
+        data.needs = candidates.length ? [] : [
+          "The extra check could not verify an assessment name. Enter the exact heading from your syllabus or add its assessment overview.",
+        ];
+      } catch (error) {
+        data.needs = [error instanceof SourceQuotaUnavailable ? SOURCE_QUOTA_MESSAGE
+          : call.started && !call.result
+            ? "The optional identification call did not finish and may have been charged. Enter the assessment heading to continue."
+            : "The optional identification call could not verify your assessment. Enter its heading or add the assessment overview."];
+      }
+      if (call.started) data.identityAssistCallStarted = true;
+      const change: Commit = { stage: "ready", data, elapsedMs: Date.now() - started };
+      return view(call.started
+        ? await deps.store.finishCall(r, change, call.result ? usage() :
+          { promptTokens: 0, completionTokens: 0, outcome: "unknown_provider_cost" })
+        : await deps.store.commit(r, change));
+    }
     if (r.stage === "identifying" || r.stage === "reading") {
+      if (data.guidedSourceKey && data.sourceAssessment && !data.assistedAssessments?.length &&
+        r.callIntents === 0 && !data.answeredPages?.length) {
+        const cached = await deps.store.cached(owner, data.guidedSourceKey);
+        if (cached && cachedSelectionMatches(data.identity, cached.identity)) {
+          const reviewed = { ...data, identity: cached.identity, evidence: validateEvidence(cached) };
+          if (!missingRequirements(reviewed).length) {
+            reviewed.cursor = reviewed.chunks.length;
+            return view(await deps.store.commit(r, {
+              stage: "ready", data: reviewed, elapsedMs: Date.now() - started,
+            }));
+          }
+        }
+      }
       const chunk = data.chunks[data.cursor];
       let evidence: ProfileEvidence | undefined;
       let locationFailure: UnmatchedSourceLocations | undefined;
@@ -2589,6 +2857,9 @@ export async function advanceSourceJob(
                     aliases: data.sourceAssessment.aliases,
                     instruction: "Copy the confirmed identity. Read this paper only; a sibling's presence on a shared page is not a conflict. Shared qualification information does not establish paper-specific topics or assessment rules.",
                   } : undefined,
+                  ...(data.guidedAssessment ? {
+                    confirmedAssessmentInstruction: "The assessment choice was confirmed before this read. Use the supplied component exactly; do not infer a different assessment or replace it with a display label or code.",
+                  } : {}),
                   reviewedContext: {
                     tier: resolveCatalogueTier(data.identity),
                     assessmentRules: (() => {
@@ -2729,7 +3000,7 @@ export async function advanceSourceJob(
         template.warnings = [...new Set([...template.warnings,
           "Assessment tier remains unverified; this profile is practice, not a verified full mock."] )];
       // A model may not impersonate a user's explicit code confirmation.
-      template.designDecisions = template.designDecisions.filter((decision) => !/^User-entered component code:/i.test(decision.trim()));
+      template.designDecisions = template.designDecisions.filter((decision) => !/^User-entered (?:component|course) code:/i.test(decision.trim()));
       if (data.specificationVersionIntent === "source")
         template.identity.specificationVersion =
           data.identity.specificationVersion;
@@ -2742,6 +3013,10 @@ export async function advanceSourceJob(
       if (data.manualComponentCode?.status === "user_provided") {
         if (template.designDecisions.length >= 20) template.designDecisions.pop();
         template.designDecisions.push(`User-entered component code: ${data.manualComponentCode.value} (not verified from the source).`);
+      }
+      if (data.manualCourseCode?.status === "user_provided") {
+        if (template.designDecisions.length >= 20) template.designDecisions.pop();
+        template.designDecisions.push(`User-entered course code: ${data.manualCourseCode.value} (not verified from the source).`);
       }
       const gaps = structureGaps(data.evidence).map((g) => g.warning);
       if (gaps.length && template.warnings.length < 20)
@@ -2775,6 +3050,7 @@ export async function advanceSourceJob(
     };
     data.proposal = proposal;
     delete data.retainedDocuments;
+    delete data.assistedAssessments;
     delete data.missingItems;
     return view(
       await deps.store.finishCall(

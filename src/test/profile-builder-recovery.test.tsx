@@ -28,6 +28,7 @@ const props = {
   examBoard: "Edexcel",
   educationalLevel: "level3",
   curriculumRegion: "GB",
+  paperId: "paper_1",
 };
 const assessment = "Paper 1 — Marketing, people and global businesses";
 const pageQuestion = "Which physical PDF pages describe this assessment?";
@@ -58,19 +59,33 @@ function sourceJob(input: Record<string, unknown>, patch: Partial<SourceJobView>
   };
 }
 
-async function attachAndRead() {
-  fireEvent.click(screen.getByRole("button", { name: "Upload syllabus" }));
+function awaitingAssessment(input: Record<string, unknown>): SourceJobView {
+  return sourceJob(input, {
+    stage: "needs_details", guidedAssessment: true, assessmentReview: true, canAdvance: false,
+    progress: { completed: 0, total: 1 }, message: "Choose your assessment.",
+    assessmentChoices: [{ id: "doc-paper-1", kind: "paper", label: assessment, componentCode: "9BS0/01" }],
+    suggestedAssessmentId: "doc-paper-1",
+    missingItems: [{ field: "assessment", question: "Which assessment are you taking?" }],
+  });
+}
+
+async function attachAndFindAssessments() {
   const bytes = new TextEncoder().encode("A-level Business\nPaper 1\nMarketing, people and global businesses\n100 marks");
   fireEvent.change(screen.getByLabelText("Syllabus or assessment brief"), {
     target: { files: [{ name: "business.txt", type: "text/plain", size: bytes.length, arrayBuffer: async () => bytes.buffer }] },
   });
-  await screen.findByRole("option", { name: assessment });
-  fireEvent.change(screen.getByRole("combobox", { name: /^(Assessment|Paper)$/ }), {
-    target: { value: "paper_1" },
-  });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Read syllabus" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
-  await waitFor(() => expect(screen.getByRole("dialog")).toHaveAttribute("aria-describedby"));
+  const find = await screen.findByRole("button", { name: "Find assessments" });
+  await waitFor(() => expect(find).toBeEnabled());
+  await act(async () => { fireEvent.click(find); });
+}
+
+async function confirmThenRead() {
+  const confirm = await screen.findByRole("button", { name: "Confirm assessment" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  await act(async () => { fireEvent.click(confirm); });
+  const read = await screen.findByRole("button", { name: "Read assessment" });
+  await waitFor(() => expect(read).toBeEnabled());
+  await act(async () => { fireEvent.click(read); });
 }
 
 const recoveryVariants: Array<{ label: string; patch: Partial<SourceJobView> }> = [
@@ -96,7 +111,7 @@ const recoveryVariants: Array<{ label: string; patch: Partial<SourceJobView> }> 
 it.each(recoveryVariants)("offers usable recovery for $label without discarding the receipt or replaying it", async ({ patch }) => {
   const api = vi.fn<BuilderApi>(async input => ({ job: sourceJob(input, patch) }));
   render(<ExamProfileBuilder {...props} api={api} />);
-  await attachAndRead();
+  await attachAndFindAssessments();
   const change = await screen.findByRole("button", { name: "Change details or documents" });
   await waitFor(() => expect(change).toBeEnabled());
   expect(screen.getByRole("button", { name: "Start new build" })).toBeVisible();
@@ -117,7 +132,7 @@ it.each(recoveryVariants)("offers usable recovery for $label without discarding 
   fireEvent.click(screen.getByRole("button", { name: "Start new build" }));
   const dialog = screen.getByRole("alertdialog", { name: "Start a new build?" });
   expect(dialog).toHaveTextContent("A fresh build may use AI.");
-  expect(dialog).toHaveTextContent("Starting again makes no AI call");
+  expect(dialog).toHaveTextContent("Starting again opens the setup so you can review your choices.");
   fireEvent.click(within(dialog).getByRole("button", { name: "Keep current build" }));
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   expect(screen.getByText("business.txt")).toBeVisible();
@@ -125,13 +140,29 @@ it.each(recoveryVariants)("offers usable recovery for $label without discarding 
   expect(api).toHaveBeenCalledTimes(1);
 });
 
-it("restarts only after confirmation, retains the upload and selections, then prepares a fresh receipt only on Read syllabus", async () => {
-  const api = vi.fn<BuilderApi>(async input => ({ job: sourceJob(input) }));
+it("restarts only after confirmation, retains the upload and selections, then prepares a fresh receipt on Find assessments", async () => {
+  let preflight: SourceJobView;
+  const api = vi.fn<BuilderApi>(async input => {
+    switch (input.action) {
+      case "prepare_source":
+        preflight = awaitingAssessment(input);
+        return { job: preflight };
+      case "answer_source":
+        return { job: { ...preflight, assessmentReview: undefined, stage: "identifying", missingItems: undefined, canAdvance: true } };
+      case "advance_source":
+        return { job: { ...preflight, assessmentReview: undefined, stage: "failed", missingItems: undefined, canAdvance: false,
+          progress: { completed: 0, total: 2 }, message: stopped } };
+      default:
+        throw Error(`Unexpected action ${input.action}`);
+    }
+  });
   render(<ExamProfileBuilder {...props} initialMode="full_mock" api={api} />);
-  fireEvent.change(screen.getByLabelText("Specification version / teaching dates (optional)"), {
+  fireEvent.click(screen.getByText("Edit course details", { selector: "summary" }));
+  fireEvent.change(screen.getByLabelText("Specification edition (optional)"), {
     target: { value: "Issue 1 2026" },
   });
-  await attachAndRead();
+  await attachAndFindAssessments();
+  await confirmThenRead();
   const start = await screen.findByRole("button", { name: "Start new build" });
   await waitFor(() => expect(start).toBeEnabled());
   const first = api.mock.calls[0][0];
@@ -139,30 +170,29 @@ it("restarts only after confirmation, retains the upload and selections, then pr
   const otherReceipt = crypto.randomUUID();
   await rememberPendingBuilderJob("Biology", otherReceipt);
   fireEvent.click(start);
-  expect(api).toHaveBeenCalledTimes(1);
+  expect(api).toHaveBeenCalledTimes(3);
   const confirmation = screen.getByRole("alertdialog");
-  fireEvent.click(within(confirmation).getByRole("button", { name: "Start again" }));
+  await act(async () => { fireEvent.click(within(confirmation).getByRole("button", { name: "Start again" })); });
   await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
   expect(await readPendingBuilderJob("Business")).toBeNull();
   expect(await readPendingBuilderJob("Biology")).toEqual({ jobId: otherReceipt });
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.getByText("business.txt")).toBeVisible();
-  expect(screen.getByRole("combobox", { name: /^(Assessment|Paper)$/ })).toHaveValue("paper_1");
+  expect(within(screen.getByRole("list", { name: "Attached source files" })).getByText("business.txt")).toBeVisible();
   expect(screen.queryByLabelText("Assessment mode")).not.toBeInTheDocument();
-  expect(screen.getByText("Full paper profile.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Add your syllabus" })).toBeVisible();
   expect(first.mode).toBe("full_mock");
-  expect(screen.getByLabelText("Specification version / teaching dates (optional)")).toHaveValue("Issue 1 2026");
-  expect(api).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("Specification edition (optional)")).toHaveValue("Issue 1 2026");
+  expect(api).toHaveBeenCalledTimes(3);
   expect(props.onDelete).not.toHaveBeenCalled();
   expect(fixture.invoke).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
-  await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
-  const second = api.mock.calls[1][0];
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Find assessments" })); });
+  await waitFor(() => expect(api).toHaveBeenCalledTimes(4));
+  const second = api.mock.calls[3][0];
   expect(second).toEqual({ ...first, requestId: second.requestId });
   expect(second.requestId).not.toBe(first.requestId);
   expect(second.uploads).toEqual(first.uploads);
-  expect(api.mock.calls.map(([input]) => input.action)).toEqual(["prepare_source", "prepare_source"]);
+  expect(api.mock.calls.map(([input]) => input.action)).toEqual(["prepare_source", "answer_source", "advance_source", "prepare_source"]);
 });
 
 it("reopens a persisted failed receipt through a status check and restores its identity without another extraction", async () => {
@@ -175,7 +205,7 @@ it("reopens a persisted failed receipt through a status check and restores its i
     return { job: failed };
   });
   const view = render(<ExamProfileBuilder {...props} api={api} />);
-  await attachAndRead();
+  await attachAndFindAssessments();
   expect(await screen.findByLabelText("Profile validation details")).toHaveTextContent(sourceIssue);
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   view.rerender(<ExamProfileBuilder {...props} open={false} api={api} />);
@@ -208,7 +238,7 @@ it("continues a focused page followup once on the same receipt and disables reco
     return { job: original };
   });
   render(<ExamProfileBuilder {...props} api={api} />);
-  await attachAndRead();
+  await attachAndFindAssessments();
   const pages = await screen.findByLabelText(pageQuestion);
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   fireEvent.change(pages, { target: { value: "14-15" } });
@@ -233,12 +263,12 @@ it("continues a focused page followup once on the same receipt and disables reco
 it("keeps an uncertain preparation on its original receipt and checks status without replaying preparation", async () => {
   const api = vi.fn<BuilderApi>(async () => { throw Error("Connection interrupted"); });
   render(<ExamProfileBuilder {...props} api={api} />);
-  await attachAndRead();
+  await attachAndFindAssessments();
   await screen.findByText("Connection interrupted");
   const receipt = String(api.mock.calls[0][0].requestId);
   expect(screen.getByRole("button", { name: "Change details or documents" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Start new build" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Read syllabus" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Find assessments" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Resume request" }));
   await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
   expect(api.mock.calls[1][0]).toEqual({ action: "source_status", jobId: receipt });
@@ -248,27 +278,34 @@ it("keeps an uncertain preparation on its original receipt and checks status wit
 });
 
 it("checks a charged confirmation after a lost response instead of offering another build call", async () => {
+  let preflight: SourceJobView;
   let ready: SourceJobView;
   const api = vi.fn<BuilderApi>(async input => {
     if (input.action === "prepare_source") {
-      ready = sourceJob(input, { stage: "ready", message: "Ready to confirm." });
+      preflight = awaitingAssessment(input);
+      return { job: preflight };
+    }
+    if (input.action === "answer_source") return { job: { ...preflight, stage: "identifying", assessmentReview: undefined, missingItems: undefined, canAdvance: true } };
+    if (input.action === "advance_source") {
+      ready = { ...preflight, stage: "ready", assessmentReview: undefined, missingItems: undefined, canAdvance: false, message: "Ready to confirm." };
       return { job: ready };
     }
     if (input.action === "confirm_source") throw Error("Build response interrupted");
     return { job: ready };
   });
   render(<ExamProfileBuilder {...props} api={api} />);
-  await attachAndRead();
-  const build = await screen.findByRole("button", { name: "Yes, build it" });
+  await attachAndFindAssessments();
+  await confirmThenRead();
+  const build = await screen.findByRole("button", { name: "Review profile" });
   await waitFor(() => expect(build).toBeEnabled());
-  fireEvent.click(build);
+  await act(async () => { fireEvent.click(build); });
   await screen.findByText("Build response interrupted");
-  expect(screen.queryByRole("button", { name: "Yes, build it" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Review profile" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Start new build" })).toBeEnabled();
-  fireEvent.click(screen.getByRole("button", { name: "Check progress" }));
-  await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
-  expect(api.mock.calls.map(([input]) => input.action)).toEqual(["prepare_source", "confirm_source", "source_status"]);
-  expect(api.mock.calls[2][0]).toEqual({ action: "source_status", jobId: ready!.jobId });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Check progress" })); });
+  await waitFor(() => expect(api).toHaveBeenCalledTimes(5));
+  expect(api.mock.calls.map(([input]) => input.action)).toEqual(["prepare_source", "answer_source", "advance_source", "confirm_source", "source_status"]);
+  expect(api.mock.calls[4][0]).toEqual({ action: "source_status", jobId: ready!.jobId });
 });
 
 it("supports a legacy pending tier question only after its explicit clarification answer", async () => {
@@ -303,25 +340,33 @@ it("supports a legacy pending tier question only after its explicit clarificatio
 });
 it("keeps a new full-paper request while asking for an actionable source instead of a short-practice tier choice", async () => {
   const question = "We could not verify the assessment tier for this full-paper profile. Check the course code and qualification, or add an assessment source that identifies the tier or confirms the course is untiered.";
-  const api = vi.fn<BuilderApi>(async input => ({ job: sourceJob(input, {
-    stage: "needs_details", missingItems: [{ field: "source", question }],
-  }) }));
-  render(<ExamProfileBuilder {...props} api={api} />);
-  fireEvent.change(screen.getByLabelText("Course / specification code"), { target: { value: "UNREVIEWED101" } });
-  fireEvent.click(screen.getByRole("button", { name: "Upload syllabus" }));
-  const bytes = new TextEncoder().encode("UNREVIEWED101 Business\nPaper 1\n100 marks");
-  fireEvent.change(screen.getByLabelText("Syllabus or assessment brief"), {
-    target: { files: [{ name: "unreviewed.txt", type: "text/plain", size: bytes.length, arrayBuffer: async () => bytes.buffer }] },
+  let preflight: SourceJobView;
+  const api = vi.fn<BuilderApi>(async input => {
+    if (input.action === "prepare_source") {
+      preflight = awaitingAssessment(input);
+      return { job: preflight };
+    }
+    if (input.action === "answer_source") return {
+      job: { ...preflight, identity: { ...preflight.identity!, course: String(input.courseCode), tier: null },
+        assessmentReview: undefined, stage: "identifying", missingItems: undefined, canAdvance: true },
+    };
+    if (input.action === "advance_source") return {
+      job: { ...preflight, identity: { ...preflight.identity!, course: "UNREVIEWED101", tier: null },
+        assessmentReview: undefined, stage: "needs_details", missingItems: [{ field: "source", question }], canAdvance: false },
+    };
+    throw Error(`Unexpected action ${input.action}`);
   });
-  await screen.findByRole("option", { name: assessment });
-  fireEvent.change(screen.getByRole("combobox", { name: "Assessment" }), { target: { value: "business-paper-1" } });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Read syllabus" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
+  render(<ExamProfileBuilder {...props} api={api} />);
+  await attachAndFindAssessments();
+  fireEvent.click(await screen.findByText("Edit assessment details", { selector: "summary" }));
+  fireEvent.change(screen.getByLabelText("Course / specification code"), { target: { value: "UNREVIEWED101" } });
+  await confirmThenRead();
   expect(await screen.findByRole("heading", { name: question })).toBeVisible();
   expect(screen.getByText("Full mock", { selector: "dd" })).toBeVisible();
   expect(screen.queryByRole("option", { name: /short practice/i })).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Assessment mode")).not.toBeInTheDocument();
-  expect(screen.getByText("unreviewed.txt")).toBeVisible();
-  expect(api).toHaveBeenCalledTimes(1);
-  expect(api.mock.calls[0][0]).toMatchObject({ action: "prepare_source", mode: "full_mock", identity: { course: "UNREVIEWED101", tier: null } });
+  expect(screen.getByText("business.txt")).toBeVisible();
+  expect(api).toHaveBeenCalledTimes(3);
+  expect(api.mock.calls[0][0]).toMatchObject({ action: "prepare_source", mode: "full_mock" });
+  expect(api.mock.calls[1][0]).toMatchObject({ action: "answer_source", courseCode: "UNREVIEWED101", jobId: preflight!.jobId });
 });

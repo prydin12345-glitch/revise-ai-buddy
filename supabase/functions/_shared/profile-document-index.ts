@@ -32,6 +32,8 @@ export interface DocumentSelection {
   componentAliases?: string[];
   /** Server-derived codes for unselected options, never client-supplied aliases. */
   excludedComponentCodes?: string[];
+  /** Literal headings independently checked against this document. */
+  assessmentHeadings?: Array<{ page: number; text: string; selected: boolean }>;
   subject?: string;
   course?: string;
   qualification?: string;
@@ -1092,12 +1094,17 @@ export function indexDocumentPages(
       const inScope = (contextAllowed.get(page.page) ?? []).some(([start, end]) => offset < end && offset + line.length > start);
       const numbered = numberedAssessmentHeading(text);
       const named = namedAssessmentHeading(text);
+      const verified = selection.assessmentHeadings?.find(heading =>
+        heading.page === page.page && normalize(heading.text) === normalize(text));
       const codeOnly = /^[A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2}$/.test(text);
       // A code immediately following a numbered heading belongs to its block.
       // It is considered below when deciding which heading was requested.
       const followsHeading = codeOnly && boundaries.length > 0 && lineIndex > 0
         && /^(?:paper|unit|component)\s*\d/i.test(lines[lineIndex - 1].trim());
-      if (inScope && (numbered || named || (codeOnly && !followsHeading))) {
+      if (inScope && verified) {
+        boundaries.push({ start: offset, selected: verified.selected, ambiguous: false });
+        if (verified.selected) matchedAssessmentPages.add(page.page);
+      } else if (inScope && (numbered || named || (codeOnly && !followsHeading))) {
         const identifiers = new Set(componentsIn(normalize(text)));
         const following: string[] = [line];
         for (let next = lineIndex + 1; next < Math.min(lines.length, lineIndex + 5); next++) {

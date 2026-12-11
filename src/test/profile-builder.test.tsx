@@ -116,14 +116,21 @@ const enterManualAssessment = (value: string) => {
     target: { value },
   });
 };
-async function approvedReview(api: BuilderApi, initialMode?: "short_practice") {
-  render(<ExamProfileBuilder {...props} initialMode={initialMode} api={api} />);
+const openReviewedSource = () => {
+  fireEvent.click(screen.getByRole("button", { name: "Use course settings or a reviewed source" }));
+};
+const chooseOcrPaper3 = () => {
   fireEvent.change(screen.getByLabelText("Course variant"), {
     target: { value: "ocr_alevel_biology_a_h420" },
   });
   fireEvent.change(screen.getByLabelText("Paper"), {
     target: { value: "paper_3" },
   });
+};
+async function approvedReview(api: BuilderApi, initialMode?: "short_practice") {
+  render(<ExamProfileBuilder {...props} initialMode={initialMode} api={api} />);
+  openReviewedSource();
+  chooseOcrPaper3();
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   fireEvent.click(screen.getByRole("button", { name: "Yes, build it" }));
   await screen.findByRole("button", { name: "Edit profile" });
@@ -144,7 +151,7 @@ it("uses the existing editor container and keeps the manual route available", ()
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Build profile for me" }));
-  expect(screen.getByRole("dialog").className).toContain("sm:max-w-2xl");
+  expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "Add your syllabus" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Manual editor" }));
   expect(screen.getByRole("textbox", { name: "Profile name" })).toBeVisible();
   expect(screen.getByRole("combobox", { name: "Educational level" })).toBeVisible();
@@ -158,10 +165,11 @@ it.each([false, true])("new modal builder uses full paper when initialBuilder is
     subjectColor="#378b63" examBoard="OCR" availableTopics={[]} onSave={vi.fn()}
     initialBuilder={initialBuilder} />);
   if (!initialBuilder) fireEvent.click(screen.getByRole("button", { name: "Build profile for me" }));
+  expect(screen.getByRole("heading", { name: "Add your syllabus" })).toBeVisible();
+  openReviewedSource();
   expect(screen.getByText("Full paper profile.")).toBeVisible();
   expect(screen.queryByLabelText("Assessment mode")).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Course variant"), { target: { value: "ocr_alevel_biology_a_h420" } });
-  fireEvent.change(screen.getByLabelText("Paper"), { target: { value: "paper_3" } });
+  chooseOcrPaper3();
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(supabase.functions.invoke).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Yes, build it" }));
@@ -172,7 +180,9 @@ it.each([false, true])("new modal builder uses full paper when initialBuilder is
 });
 it.each(["full_mock", "short_practice", "custom"] as const)("only offers approved presets compatible with %s", mode => {
   render(<ExamProfileBuilder {...props} initialMode={mode} api={vi.fn()} />);
-  const options = within(screen.getByLabelText("Approved preset")).getAllByRole("option", { hidden: true });
+  openReviewedSource();
+  fireEvent.click(screen.getByText("Advanced details", { selector: "summary" }));
+  const options = within(screen.getByLabelText("Approved preset")).getAllByRole("option");
   const ids = options.slice(1).map(option => (option as HTMLOptionElement).value);
   if (mode === "custom") expect(ids).toEqual([]);
   else expect(ids.length).toBeGreaterThan(0);
@@ -290,6 +300,8 @@ it("invalid edited mark totals block confirmation rather than becoming generatio
 it("a source-backed unsupported course opens the subtopic editor with no approval star", async () => {
   const r = memoryApi();
   render(<ExamProfileBuilder {...props} api={r.api} />);
+  openReviewedSource();
+  fireEvent.click(screen.getByText("Advanced details", { selector: "summary" }));
   fireEvent.change(screen.getByLabelText("Registered source"), { target: { value: "pearson-9bi0-01-issue4" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   fireEvent.click(screen.getByRole("button", { name: "Yes, build it" }));
@@ -317,6 +329,10 @@ it("missing source requires explicit choice and never starts a model-backed prop
       api={r.api}
     />,
   );
+  expect(screen.getByRole("heading", { name: "Add your syllabus" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Find assessments" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "General practice without a syllabus" })).not.toBeInTheDocument();
+  openReviewedSource();
   enterManualAssessment("Final");
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(
@@ -343,10 +359,10 @@ it.each(["short_practice", "custom"] as const)("keeps explicit legacy %s general
       api={r.api}
     />,
   );
-  enterManualAssessment("Paper 1");
   fireEvent.click(
     screen.getByRole("button", { name: "General practice without a syllabus" }),
   );
+  enterManualAssessment("Paper 1");
   expect(
     screen.getByText(/may not match your real assessment/),
   ).toBeInTheDocument();
@@ -369,12 +385,8 @@ it("a cancelled in-flight response cannot reopen preview or save a profile", asy
   const view = render(
     <ExamProfileBuilder {...props} onOpenChange={closed} api={api} />,
   );
-  fireEvent.change(screen.getByLabelText("Course variant"), {
-    target: { value: "ocr_alevel_biology_a_h420" },
-  });
-  fireEvent.change(screen.getByLabelText("Paper"), {
-    target: { value: "paper_3" },
-  });
+  openReviewedSource();
+  chooseOcrPaper3();
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   fireEvent.click(screen.getByRole("button", { name: "Yes, build it" }));
   await waitFor(() => expect(typeof resolve).toBe("function"));
@@ -403,12 +415,8 @@ it("a transport interruption checks the original receipt without another proposa
       throw Error("Transport interrupted");
     };
   render(<ExamProfileBuilder {...props} api={api} />);
-  fireEvent.change(screen.getByLabelText("Course variant"), {
-    target: { value: "ocr_alevel_biology_a_h420" },
-  });
-  fireEvent.change(screen.getByLabelText("Paper"), {
-    target: { value: "paper_3" },
-  });
+  openReviewedSource();
+  chooseOcrPaper3();
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   fireEvent.click(screen.getByRole("button", { name: "Yes, build it" }));
   await screen.findByText("Transport interrupted");

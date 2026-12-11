@@ -111,18 +111,18 @@ const enterManualAssessment = (value: string) => {
     target: { value },
   });
 };
-const chooseSourceAssessment = async () => {
-  await waitFor(() =>
-    expect(
-      screen.getByRole("option", { name: "Final assessment" }),
-    ).toBeInTheDocument(),
-  );
-  fireEvent.change(screen.getByLabelText("Assessment"), {
-    target: { value: "doc-final" },
-  });
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Read syllabus" })).toBeEnabled(),
-  );
+const openCourseSettings = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Use course settings or a reviewed source" }));
+
+const openUpload = () => {
+  const button = screen.queryByRole("button", { name: "Upload syllabus" });
+  if (button) fireEvent.click(button);
+};
+
+const findAssessments = async () => {
+  const button = await screen.findByRole("button", { name: "Find assessments" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
 };
 it("GCSE Physics reuses saved level and asks for board, paper and tier without technical inputs", () => {
   render(
@@ -134,6 +134,7 @@ it("GCSE Physics reuses saved level and asks for board, paper and tier without t
       api={vi.fn()}
     />,
   );
+  openCourseSettings();
   expect(screen.getByLabelText("Exam board")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Exam board"), {
     target: { value: "AQA" },
@@ -233,6 +234,7 @@ it("ambiguous Edexcel Biology asks A versus B and never guesses", () => {
   render(
     <ExamProfileBuilder {...base} examBoard="Pearson Edexcel" api={api} />,
   );
+  openCourseSettings();
   expect(screen.getByLabelText("Course variant")).toHaveValue("");
   expect(
     screen.getByRole("option", { name: /Biology A \(Salters-Nuffield\)/ }),
@@ -250,6 +252,7 @@ it("explicit Biology A stays separate from Biology B and has no tier control", (
   render(
     <ExamProfileBuilder {...base} examBoard="Pearson Edexcel" api={vi.fn()} />,
   );
+  openCourseSettings();
   fireEvent.change(screen.getByLabelText("Course variant"), {
     target: { value: "pearson_edexcel_alevel_biology_a_9bn0" },
   });
@@ -269,6 +272,7 @@ it("Biology B resolves its reviewed source, code and version without technical t
   render(
     <ExamProfileBuilder {...base} examBoard="Pearson Edexcel" api={vi.fn()} />,
   );
+  openCourseSettings();
   fireEvent.change(screen.getByLabelText("Course variant"), {
     target: { value: "pearson_edexcel_alevel_biology_b_9bi0" },
   });
@@ -369,6 +373,7 @@ it("saved board and tier stay visible in the summary and can be changed delibera
       api={vi.fn()}
     />,
   );
+  openCourseSettings();
   expect(screen.queryByLabelText("Exam board")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Change details" }));
   expect(screen.getByLabelText("Exam board")).toHaveValue("AQA");
@@ -387,11 +392,10 @@ it("the existing editor passes saved Settings level, region and board into the b
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Build profile for me" }));
-  expect(
-    screen.getByText(/Using your saved GCSE settings/),
-  ).toBeInTheDocument();
-  expect(screen.getByText("AQA · Physics")).toBeInTheDocument();
-  expect(screen.queryByLabelText("Educational level")).not.toBeInTheDocument();
+  const summary = screen.getByRole("complementary", { name: "Build summary" });
+  expect(within(summary).getByText("GCSE")).toBeVisible();
+  expect(within(summary).getByText("Physics · AQA")).toBeVisible();
+  expect(screen.getByLabelText("Educational level")).not.toBeVisible();
 });
 it("an uploaded university syllabus discovers identity before confirmation and shows a simple editable preview", async () => {
   const calls: any[] = [];
@@ -422,21 +426,33 @@ it("an uploaded university syllabus discovers identity before confirmation and s
     presetId: null,
     profileSettings: null,
   };
-  let stage: "identifying" | "ready" | "drafting" | "complete" = "identifying";
+  let stage: "needs_details" | "identifying" | "ready" | "drafting" | "complete" = "needs_details";
   let jobId = "";
   const job = () => ({
     jobId,
     stage,
+    revision: 1,
+    guidedAssessment: true as const,
     identity: discovered,
     mode: "full_mock" as const,
     progress: { completed: stage === "identifying" ? 0 : 1, total: 2 },
     message: "Source processing",
+    ...(stage === "needs_details" ? {
+      assessmentReview: true as const,
+      assessmentChoices: [{ id: "doc-final", kind: "assessment" as const, label: "Final assessment" }],
+      suggestedAssessmentId: "doc-final",
+    } : {}),
     ...(stage === "complete" ? { proposalId: jobId, proposal } : {}),
   });
   const api: BuilderApi = async (input) => {
     calls.push(input);
     if (input.action === "prepare_source") {
       jobId = String(input.requestId);
+      return { job: job() };
+    }
+    if (input.action === "answer_source") {
+      expect(input).toMatchObject({ jobId, answers: { assessment: "doc-final" } });
+      stage = "identifying";
       return { job: job() };
     }
     if (input.action === "advance_source") {
@@ -462,7 +478,7 @@ it("an uploaded university syllabus discovers identity before confirmation and s
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Upload syllabus" }));
+  openUpload();
   expect(
     screen.queryByLabelText("Does everyone sit the same assessment?"),
   ).not.toBeInTheDocument();
@@ -479,11 +495,17 @@ it("an uploaded university syllabus discovers identity before confirmation and s
       ],
     },
   });
-  await chooseSourceAssessment();
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
-  await screen.findByRole("button", { name: "Yes, build it" });
+  await findAssessments();
+  fireEvent.click(await screen.findByRole("radio", { name: "Final assessment" }));
+  expect(calls.map(call => call.action)).toEqual(["prepare_source"]);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  const read = await screen.findByRole("button", { name: "Read assessment" });
+  expect(calls.map(call => call.action)).toEqual(["prepare_source", "answer_source"]);
+  fireEvent.click(read);
+  const review = await screen.findByRole("button", { name: "Review profile" });
   expect(calls.map((call) => call.action)).toEqual([
     "prepare_source",
+    "answer_source",
     "advance_source",
   ]);
   expect(calls[0].mode).toBe("full_mock");
@@ -493,10 +515,7 @@ it("an uploaded university syllabus discovers identity before confirmation and s
     "base64",
     "contentType",
   ]);
-  expect(
-    screen.queryByRole("navigation", { name: "Builder steps" }),
-  ).not.toBeInTheDocument();
-  build();
+  fireEvent.click(review);
   await screen.findByRole("region", { name: "AI exam profile editor" });
   fireEvent.click(screen.getByRole("tab", { name: "Syllabus & source" }));
   expect(screen.getByText("Source-backed AI draft")).toBeVisible();
@@ -624,7 +643,7 @@ it("rejects oversized bundles before creating a source job", async () => {
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Upload syllabus" }));
+  openUpload();
   const arrayBuffer = vi.fn();
   fireEvent.change(screen.getByLabelText("Syllabus or assessment brief"), {
     target: {
@@ -754,7 +773,7 @@ it("a lost source-preparation response keeps the same receipt for a free status 
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Upload syllabus" }));
+  openUpload();
   const bytes = new TextEncoder().encode(syllabus);
   fireEvent.change(screen.getByLabelText("Syllabus or assessment brief"), {
     target: {
@@ -768,8 +787,7 @@ it("a lost source-preparation response keeps the same receipt for a free status 
       ],
     },
   });
-  await chooseSourceAssessment();
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
+  await findAssessments();
   await screen.findByText("Connection interrupted");
   expect(pending.remember).toHaveBeenCalledWith("Biology", calls[0].requestId);
   fireEvent.click(screen.getByRole("button", { name: "Resume request" }));
@@ -908,6 +926,7 @@ it("keeps the selected A-level Physics paper visible when its separate Advanced 
       api={api}
     />,
   );
+  openCourseSettings();
   expect(screen.getByText("AQA · Physics")).toBeVisible();
   expect(screen.getByText(/Using your saved A-level settings/)).toBeVisible();
   const paper = screen.getByLabelText("Paper");
@@ -944,7 +963,7 @@ it("retains visible source files after cancelled or invalid replacement and afte
       api={api}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Upload syllabus" }));
+  openUpload();
   const input = screen.getByLabelText("Syllabus or assessment brief");
   const bytes = new TextEncoder().encode(syllabus);
   const file = {
@@ -954,11 +973,10 @@ it("retains visible source files after cancelled or invalid replacement and afte
     arrayBuffer: async () => bytes.buffer,
   };
   fireEvent.change(input, { target: { files: [file] } });
-  await screen.findByText("retained-brief.txt");
-  await chooseSourceAssessment();
+  expect(within(await screen.findByRole("list", { name: "Attached source files" })).getByText("retained-brief.txt")).toBeVisible();
   const inspected = localInspection.inspect.mock.calls.length;
   fireEvent.change(input, { target: { files: [] } });
-  expect(screen.getByText("retained-brief.txt")).toBeVisible();
+  expect(within(screen.getByRole("list", { name: "Attached source files" })).getByText("retained-brief.txt")).toBeVisible();
   fireEvent.change(input, {
     target: {
       files: [
@@ -971,16 +989,16 @@ it("retains visible source files after cancelled or invalid replacement and afte
       ],
     },
   });
-  expect(screen.getByText("retained-brief.txt")).toBeVisible();
+  expect(within(screen.getByRole("list", { name: "Attached source files" })).getByText("retained-brief.txt")).toBeVisible();
   expect(screen.getByText(/Your attached files are unchanged/)).toBeVisible();
   expect(screen.queryByLabelText("Assessment mode")).not.toBeInTheDocument();
+  openCourseSettings();
   expect(screen.getByText("Full paper profile.")).toBeVisible();
   fireEvent.change(screen.getByLabelText("Official specification URL"), {
     target: { value: "https://example.edu/brief.pdf" },
   });
-  expect(screen.getByText("retained-brief.txt")).toBeVisible();
+  expect(within(screen.getByRole("list", { name: "Attached source files" })).getByText("retained-brief.txt")).toBeVisible();
   expect(screen.getByText("Not used for this build")).toBeVisible();
-  await Promise.resolve();
   expect(localInspection.inspect).toHaveBeenCalledTimes(inspected);
   expect(api).not.toHaveBeenCalled();
   fireEvent.click(
@@ -1000,6 +1018,7 @@ it("requires the Physics Paper 3 option before a source request can start", () =
       api={api}
     />,
   );
+  openCourseSettings();
   fireEvent.change(screen.getByLabelText("Paper"), {
     target: { value: "paper_3" },
   });
@@ -1013,9 +1032,9 @@ it("requires the Physics Paper 3 option before a source request can start", () =
 });
 
 it.each([
-  { override: null, intent: "source", expected: "v1.4-july-2026" },
+  { override: null, intent: "source", expected: "Not verified" },
   { override: "Version 1.4 July 2026", intent: "explicit", expected: "Version 1.4 July 2026" },
-  { override: "", intent: "source", expected: "v1.4-july-2026" },
+  { override: "", intent: "source", expected: "Not verified" },
   { override: "First teaching 2015, first exams 2017", intent: "source", expected: "First teaching 2015, first exams 2017" },
 ])("distinguishes the catalogue edition from a deliberate upload override ($intent / $override)", async ({ override, intent, expected }) => {
   pending.read.mockResolvedValue(null);
@@ -1037,6 +1056,7 @@ it.each([
     };
   };
   render(<ExamProfileBuilder {...base} subjectName="Physics" examBoard="AQA" api={api} />);
+  openCourseSettings();
   fireEvent.change(screen.getByLabelText("Paper"), { target: { value: "paper_1" } });
   const version = screen.getByLabelText("Specification version / teaching dates (optional)");
   expect(version).toHaveValue("");
@@ -1046,14 +1066,13 @@ it.each([
     fireEvent.change(version, { target: { value: override } });
   }
   expect(screen.queryByLabelText("Assessment mode")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Upload syllabus" }));
+  openUpload();
   const bytes = new TextEncoder().encode("A-level Physics 7408 specification\nVersion 1.3 1 June 2017\nPaper 1 7408/1");
   fireEvent.change(screen.getByLabelText("Syllabus or assessment brief"), {
     target: { files: [{ name: "physics-2017.txt", type: "text/plain", size: bytes.length, arrayBuffer: async () => bytes.buffer }] },
   });
-  await screen.findByText("physics-2017.txt");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Read syllabus" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
+  expect(within(await screen.findByRole("list", { name: "Attached source files" })).getByText("physics-2017.txt")).toBeVisible();
+  await findAssessments();
   await screen.findByRole("button", { name: "Yes, build it" });
   expect(calls).toHaveLength(1);
   expect(calls[0]).toMatchObject({ action: "prepare_source", specificationVersionIntent: intent, identity: { specificationVersion: expected } });
@@ -1108,6 +1127,7 @@ it("keeps the upload, date context and mode while a targeted source choice corre
       api={api}
     />,
   );
+  openCourseSettings();
   fireEvent.change(screen.getByLabelText("Paper"), {
     target: { value: "paper_1" },
   });
@@ -1117,7 +1137,7 @@ it("keeps the upload, date context and mode while a targeted source choice corre
     screen.getByLabelText("Specification version / teaching dates (optional)"),
     { target: { value: dates } },
   );
-  fireEvent.click(screen.getByRole("button", { name: "Upload syllabus" }));
+  openUpload();
   const bytes = new TextEncoder().encode(
     "A-level\nPaper 2\n7408/2\n85 marks\nTime allowed 2 hours",
   );
@@ -1133,11 +1153,8 @@ it("keeps the upload, date context and mode while a targeted source choice corre
       ],
     },
   });
-  await screen.findByText("physics-spec.txt");
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Read syllabus" })).toBeEnabled(),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
+  expect(within(await screen.findByRole("list", { name: "Attached source files" })).getByText("physics-spec.txt")).toBeVisible();
+  await findAssessments();
   const recovery = await screen.findByLabelText(
     "Assessment found in your source",
   );
@@ -1154,7 +1171,7 @@ it("keeps the upload, date context and mode while a targeted source choice corre
     qualification: "A-level",
     organisation: "AQA",
     course: "7408",
-    component: "7408/1",
+    component: "paper_1",
     specificationVersion: dates,
   });
   fireEvent.change(recovery, { target: { value: "wrong-course" } });
@@ -1176,20 +1193,17 @@ it("keeps the upload, date context and mode while a targeted source choice corre
   expect(
     screen.queryByLabelText("Assessment found in your source"),
   ).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Paper")).toHaveValue("paper_2");
+  expect(screen.getByRole("heading", { name: "Add your syllabus" })).toBeVisible();
   expect(screen.queryByLabelText("Assessment mode")).not.toBeInTheDocument();
-  expect(screen.getByText("Full paper profile.")).toBeVisible();
-  expect(
-    screen.getByLabelText("Specification version / teaching dates (optional)"),
-  ).toHaveValue(dates);
-  expect(screen.getByText("physics-spec.txt")).toBeVisible();
+  expect(screen.getByLabelText("Specification edition (optional)")).toHaveValue(dates);
+  expect(within(screen.getByRole("list", { name: "Attached source files" })).getByText("physics-spec.txt")).toBeVisible();
   expect(calls).toHaveLength(1);
   expect(pending.clear).toHaveBeenCalledWith("Physics", calls[0].requestId);
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
+  await findAssessments();
   await screen.findByRole("button", { name: "Yes, build it" });
   expect(calls).toHaveLength(2);
   expect(calls[1].identity).toMatchObject({
-    component: "7408/2",
+    component: "paper_2",
     specificationVersion: dates,
   });
   expect(calls[1].mode).toBe("full_mock");
@@ -1247,13 +1261,14 @@ it("a named option source choice preserves Astrophysics and cannot silently swit
       api={api}
     />,
   );
+  openCourseSettings();
   fireEvent.change(screen.getByLabelText("Paper"), {
     target: { value: "paper_3" },
   });
   fireEvent.change(screen.getByLabelText("Paper option"), {
     target: { value: "astrophysics" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Upload syllabus" }));
+  openUpload();
   const bytes = new TextEncoder().encode(
     "A-level\nComponent: Astrophysics\n7408/3BA\n35 marks",
   );
@@ -1269,15 +1284,12 @@ it("a named option source choice preserves Astrophysics and cannot silently swit
       ],
     },
   });
-  await screen.findByText("astro.txt");
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Read syllabus" })).toBeEnabled(),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
+  expect(within(await screen.findByRole("list", { name: "Attached source files" })).getByText("astro.txt")).toBeVisible();
+  await findAssessments();
   const recovery = await screen.findByLabelText(
     "Assessment found in your source",
   );
-  expect(calls[0].identity.module).toBe("Astrophysics");
+  expect(calls[0].identity.module).toBe("astrophysics");
   fireEvent.change(recovery, { target: { value: "medical" } });
   expect(screen.getByRole("alert")).toHaveTextContent(
     /does not match your selected course/,
@@ -1285,16 +1297,15 @@ it("a named option source choice preserves Astrophysics and cannot silently swit
   expect(screen.getByLabelText("Paper option")).toHaveValue("astrophysics");
   expect(calls).toHaveLength(1);
   fireEvent.change(recovery, { target: { value: "astro" } });
-  expect(screen.getByLabelText("Paper")).toHaveValue("paper_3");
-  expect(screen.getByLabelText("Paper option")).toHaveValue("astrophysics");
-  expect(screen.getByText("astro.txt")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Add your syllabus" })).toBeVisible();
+  expect(within(screen.getByRole("list", { name: "Attached source files" })).getByText("astro.txt")).toBeVisible();
   expect(calls).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
+  await findAssessments();
   await screen.findByRole("button", { name: "Yes, build it" });
   expect(calls).toHaveLength(2);
   expect(calls[1].identity).toMatchObject({
-    component: "7408/3",
-    module: "Astrophysics",
+    component: "paper_3",
+    module: "astrophysics",
   });
   fireEvent.click(screen.getByRole("button", { name: "Change details" }));
   expect(screen.getByLabelText("Paper option")).toHaveValue("astrophysics");
@@ -1376,10 +1387,11 @@ it("shows one missing question, retains the upload and read, and continues the s
       api={api}
     />,
   );
+  openCourseSettings();
   fireEvent.change(screen.getByLabelText("Paper"), {
     target: { value: "paper_1" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Upload syllabus" }));
+  openUpload();
   const bytes = new TextEncoder().encode(
     "A-level\nPaper 2\n7408/2\n85 marks\n2 hours",
   );
@@ -1395,11 +1407,8 @@ it("shows one missing question, retains the upload and read, and continues the s
       ],
     },
   });
-  await screen.findByText("combined-spec.txt");
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Read syllabus" })).toBeEnabled(),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
+  expect(within(await screen.findByRole("list", { name: "Attached source files" })).getByText("combined-spec.txt")).toBeVisible();
+  await findAssessments();
   const question = await screen.findByLabelText(missing[0].question);
   const inspections = localInspection.inspect.mock.calls.length;
   expect(screen.getAllByRole("combobox")).toHaveLength(1);
@@ -1445,163 +1454,174 @@ it("shows one missing question, retains the upload and read, and continues the s
   expect(screen.getByText("combined-spec.txt")).toBeVisible();
 });
 
-async function manualCodeSource(code?: string, warnings: string[] = [], failed = false) {
+async function assessmentReviewFixture(options: { code?: string; identifiableByAi?: boolean; failedRead?: boolean } = {}) {
   pending.read.mockResolvedValue(null);
-  localInspection.inspect.mockResolvedValue({
-    version: 3,
-    candidates: [{
-      id: "source-business-paper-1",
-      label: "Paper 1 — Marketing, people and global businesses",
-      canonicalComponent: code ?? "Paper 1",
-      ...(code ? { componentCode: code } : {}),
-      kind: "paper", aliases: ["Paper 1"], references: [],
-    }], warnings, needsManualEntry: false, ambiguous: warnings.length > 0,
-  });
+  const assessment = {
+    id: "source-business-paper-1",
+    label: "Paper 1 — Marketing, people and global businesses",
+    canonicalComponent: options.code ?? "Paper 1",
+    ...(options.code ? { componentCode: options.code } : {}),
+    kind: "paper" as const,
+  };
   const calls: Record<string, any>[] = [];
+  let receipt = "";
+  let selectedIdentity: ReturnType<typeof identitySchema.parse>;
   const api: BuilderApi = async input => {
     calls.push(input);
-    return {job: {
-      jobId: String(input.requestId), stage: failed ? "failed" : "ready", mode: "full_mock",
-      assessmentConfirmed: true,
-      identity: identitySchema.parse(input.identity),
-      progress: {completed: 1, total: 1}, message: "Ready",
-      ...(input.manualComponentCode ? {manualComponentCode: {value: (input.manualComponentCode as any).value, status: "user_provided" as const}} : {}),
-    }};
+    const common = {
+      jobId: receipt, mode: "full_mock" as const, guidedAssessment: true as const,
+      progress: { completed: 0, total: 2 }, message: "Check the assessment details.",
+    };
+    if (input.action === "prepare_source") {
+      receipt = String(input.requestId);
+      selectedIdentity = identitySchema.parse(input.identity);
+      return { job: {
+        ...common, jobId: receipt, identity: selectedIdentity, stage: "needs_details",
+        revision: 1, assessmentReview: true,
+        ...(options.identifiableByAi
+          ? { assessmentChoices: [], canIdentifyAssessment: true as const }
+          : { assessmentChoices: [assessment] }),
+      } };
+    }
+    expect(input.jobId).toBe(receipt);
+    if (input.action === "identify_source") {
+      expect(input.revision).toBe(1);
+      return { job: {
+        ...common, identity: selectedIdentity!, stage: "needs_details", revision: 2,
+        assessmentReview: true, assessmentChoices: [assessment],
+      } };
+    }
+    if (input.action === "answer_source") {
+      const enteredCode = (input.manualComponentCode as { value: string } | undefined)?.value;
+      if (options.code && enteredCode && options.code !== enteredCode) {
+        throw new Error("This code does not match the selected assessment in your source.");
+      }
+      return { job: {
+        ...common, identity: { ...selectedIdentity!, component: assessment.canonicalComponent },
+        stage: "identifying", revision: 3, canAdvance: true,
+      } };
+    }
+    if (input.action === "advance_source" && options.failedRead) {
+      return { job: {
+        ...common, identity: selectedIdentity!, stage: "failed", revision: 4, canAdvance: false,
+        message: "This build stopped safely. Your saved profiles are unchanged.",
+      } };
+    }
+    throw Error("Unexpected request " + input.action);
   };
   const onOpenChange = vi.fn();
   render(<ExamProfileBuilder {...base} subjectName="Unreviewed Business" examBoard="Edexcel" api={api} onOpenChange={onOpenChange} />);
-  fireEvent.click(screen.getByRole("button", {name: "Upload syllabus"}));
+  openUpload();
   const bytes = new TextEncoder().encode("A-level Business\nPaper 1\nMarketing, people and global businesses\n100 marks");
-  fireEvent.change(screen.getByLabelText("Syllabus or assessment brief"), {target: {files: [{name: "business.txt", type: "text/plain", size: bytes.length, arrayBuffer: async () => bytes.buffer}]}});
-  await screen.findByRole("option", {name: "Paper 1 — Marketing, people and global businesses"});
-  fireEvent.change(screen.getByLabelText("Assessment"), {target: {value: "source-business-paper-1"}});
-  await waitFor(() => expect(screen.getByRole("button", {name: "Read syllabus"})).toBeEnabled());
-  return {calls, onOpenChange};
+  fireEvent.change(screen.getByLabelText("Syllabus or assessment brief"), { target: { files: [
+    { name: "business.txt", type: "text/plain", size: bytes.length, arrayBuffer: async () => bytes.buffer },
+  ] } });
+  await findAssessments();
+  if (!options.identifiableByAi) fireEvent.click(await screen.findByRole("radio", { name: /Paper 1 — Marketing/ }));
+  return { calls, onOpenChange, assessment };
 }
 
-const clickWithPointer = async (button: HTMLElement) => {
-  // Radix installs its document pointer listener on the next task after mounting.
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  fireEvent.pointerDown(button, {button: 0, pointerType: "mouse"});
-  fireEvent.mouseDown(button, {button: 0});
-  fireEvent.pointerUp(button, {button: 0, pointerType: "mouse"});
-  fireEvent.mouseUp(button, {button: 0});
-  fireEvent.click(button);
-};
+function editAssessmentDetails() {
+  fireEvent.click(screen.getByText("Edit assessment details", { exact: true }));
+}
 
-it("allows a discovered assessment with no code to keep that optional field blank", async () => {
-  const {calls} = await manualCodeSource();
-  expect(screen.getByLabelText("Paper / component code")).toHaveValue("");
-  fireEvent.click(screen.getByRole("button", {name: "Read syllabus"}));
-  await waitFor(() => expect(calls).toHaveLength(1));
-  expect(calls[0].identity.component).toBe("Paper 1");
-  expect(calls[0].selectedAssessmentId).toBe("source-business-paper-1");
-  expect(calls[0]).not.toHaveProperty("manualComponentCode");
+it("allows a detected assessment without a code to continue with the code left blank", async () => {
+  const { calls, assessment } = await assessmentReviewFixture();
+  editAssessmentDetails();
+  expect(screen.getByLabelText(/Paper.*code/i)).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  await screen.findByRole("button", { name: "Read assessment" });
+  expect(calls.map(call => call.action)).toEqual(["prepare_source", "answer_source"]);
+  expect(calls[1].answers).toEqual({ assessment: assessment.id });
+  expect(calls[1]).not.toHaveProperty("manualComponentCode");
+  expect(calls[1]).not.toHaveProperty("uploads");
 });
 
-it("suppresses obsolete local ambiguity warnings after the owned assessment is confirmed, including a failed extraction", async () => {
-  const warning = "These sources mix assessment identities. Choose the exact assessment.";
-  const { calls } = await manualCodeSource(undefined, [warning], true);
-  expect(screen.getByText(warning)).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
-  await waitFor(() => expect(calls).toHaveLength(1));
-  await waitFor(() => expect(screen.queryByText(warning)).not.toBeInTheDocument());
-  expect(screen.getByText("business.txt")).toBeVisible();
-  expect(calls[0].identity).toMatchObject({ course: "A-level Unreviewed Business", tier: null, specificationVersion: "Not verified" });
+it("keeps the attachment and receipt when going back to the syllabus before confirming", async () => {
+  const { calls, assessment } = await assessmentReviewFixture();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  expect(within(screen.getByRole("list", { name: "Attached source files" })).getByText("business.txt")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByRole("radio", { name: /Paper 1 — Marketing/ })).toBeChecked();
+  expect(calls).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  await screen.findByRole("button", { name: "Read assessment" });
+  expect(calls[1]).toMatchObject({ jobId: calls[0].requestId, answers: { assessment: assessment.id } });
 });
 
-it("retains an upload when course identity is cleared and accepts an optional blank component code", async () => {
-  const { calls } = await manualCodeSource();
-  fireEvent.change(screen.getByLabelText("Course / specification code"), { target: { value: "9BS0" } });
-  await waitFor(() => expect(localInspection.inspect).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(screen.queryByText("Finding assessment names in your attached files…")).not.toBeInTheDocument());
-  fireEvent.change(screen.getByLabelText("Course / specification code"), { target: { value: "" } });
-  await waitFor(() => expect(localInspection.inspect).toHaveBeenCalledTimes(3));
-  await waitFor(() => expect(screen.queryByText("Finding assessment names in your attached files…")).not.toBeInTheDocument());
-  const option = await screen.findByRole("option", { name: "Paper 1 — Marketing, people and global businesses" });
-  fireEvent.change(screen.getByRole("combobox", { name: /^(Assessment|Paper)$/ }), { target: { value: option.getAttribute("value") } });
-  expect(screen.getByRole("combobox", { name: /^(Assessment|Paper)$/ })).toHaveValue(option.getAttribute("value"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Read syllabus" })).toBeEnabled());
-  expect(screen.getByText("business.txt")).toBeVisible();
-  expect(screen.getByLabelText("Paper / component code")).toHaveValue("");
-  fireEvent.click(screen.getByRole("button", { name: "Read syllabus" }));
-  await waitFor(() => expect(calls).toHaveLength(1));
-  expect(calls[0].uploads).toHaveLength(1);
-  expect(calls[0].identity).toMatchObject({ course: "A-level Unreviewed Business", tier: null, component: "Paper 1" });
+it("clears a display name without reopening the confirmed source receipt", async () => {
+  const { calls, assessment } = await assessmentReviewFixture({ code: "9BS0/01" });
+  editAssessmentDetails();
+  fireEvent.change(screen.getByLabelText("Assessment display name"), { target: { value: "Business revision" } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  await screen.findByRole("button", { name: "Read assessment" });
+  expect(within(screen.getByRole("complementary", { name: "Build summary" })).getByText("Business revision")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  editAssessmentDetails();
+  fireEvent.change(screen.getByLabelText("Assessment display name"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  expect(await screen.findByRole("button", { name: "Read assessment" })).toBeEnabled();
+  expect(within(screen.getByRole("complementary", { name: "Build summary" })).getByText(assessment.label)).toBeVisible();
+  expect(calls.map(call => call.action)).toEqual(["prepare_source", "answer_source"]);
 });
 
-it("confirms a manual code separately without replacing the source assessment or clearing the upload", async () => {
-  const {calls, onOpenChange} = await manualCodeSource();
-  fireEvent.change(screen.getByLabelText("Paper / component code"), {target: {value: "9bs0/01"}});
-  expect(screen.getByText("business.txt")).toBeVisible();
-  expect(screen.getByLabelText("Paper")).toHaveValue("source-business-paper-1");
-  fireEvent.click(screen.getByRole("button", {name: "Read syllabus"}));
-  expect(calls).toHaveLength(0);
-  fireEvent.click(screen.getByRole("button", {name: "Confirm code"}));
-  const dialog = screen.getByRole("alertdialog", {name: "Use this component code?"});
-  expect(dialog).toHaveTextContent("9BS0/01");
-  expect(dialog).toHaveTextContent("has not been verified");
-  await clickWithPointer(within(dialog).getByRole("button", {name: "Use code"}));
+it("drops a cleared optional manual course code and keeps the same uploaded source", async () => {
+  const { calls } = await assessmentReviewFixture();
+  editAssessmentDetails();
+  const input = screen.getByLabelText(/Course.*code/i);
+  fireEvent.change(input, { target: { value: "9BS0" } });
+  fireEvent.change(input, { target: { value: "" } });
+  expect(calls).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  await screen.findByRole("button", { name: "Read assessment" });
+  expect(calls[1]).toMatchObject({ action: "answer_source", jobId: calls[0].requestId });
+  expect(calls[1]).not.toHaveProperty("courseCode");
+  expect(calls[1]).not.toHaveProperty("uploads");
+});
+
+it("confirms a manual paper code with the assessment without replacing the found source", async () => {
+  const { calls, assessment, onOpenChange } = await assessmentReviewFixture();
+  editAssessmentDetails();
+  fireEvent.change(screen.getByLabelText(/Paper.*code/i), { target: { value: "9bs0/01" } });
+  expect(calls).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  await screen.findByRole("button", { name: "Read assessment" });
+  expect(calls[1]).toMatchObject({
+    action: "answer_source", jobId: calls[0].requestId, answers: { assessment: assessment.id },
+    manualComponentCode: { value: "9BS0/01", confirmed: true },
+  });
+  expect(calls[1]).not.toHaveProperty("uploads");
   expect(onOpenChange).not.toHaveBeenCalledWith(false);
-  expect(screen.getByRole("dialog", {name: "Build your exam profile"})).toBeVisible();
-  expect(screen.getByLabelText("Paper / component code")).toHaveValue("9BS0/01");
-  expect(screen.getByText("business.txt")).toBeVisible();
-  expect(screen.getByLabelText("Paper")).toHaveValue("source-business-paper-1");
-  fireEvent.click(screen.getByRole("button", {name: "Read syllabus"}));
-  await waitFor(() => expect(calls).toHaveLength(1));
-  expect(calls[0].identity.component).toBe("Paper 1");
-  expect(calls[0].manualComponentCode).toEqual({value: "9BS0/01", confirmed: true});
-  expect(calls[0].uploads).toHaveLength(1);
 });
 
-it("cancelling a replacement manual code restores the previously confirmed reference without closing the builder", async () => {
-  const {calls, onOpenChange} = await manualCodeSource();
-  const input = screen.getByLabelText("Paper / component code");
-  fireEvent.change(input, {target: {value: "9BS0/01"}});
-  fireEvent.click(screen.getByRole("button", {name: "Confirm code"}));
-  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", {name: "Use code"}));
-  fireEvent.change(input, {target: {value: "9BS0/02"}});
-  fireEvent.click(screen.getByRole("button", {name: "Confirm code"}));
-  await clickWithPointer(within(screen.getByRole("alertdialog")).getByRole("button", {name: "Cancel"}));
-  expect(onOpenChange).not.toHaveBeenCalledWith(false);
-  expect(screen.getByRole("dialog", {name: "Build your exam profile"})).toBeVisible();
-  expect(input).toHaveValue("9BS0/01");
-  expect(screen.getByText("business.txt")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", {name: "Read syllabus"}));
-  await waitFor(() => expect(calls).toHaveLength(1));
-  expect(calls[0].manualComponentCode).toEqual({value: "9BS0/01", confirmed: true});
+it("shows a conflict early if a typed code contradicts the code found for this paper", async () => {
+  const { calls } = await assessmentReviewFixture({ code: "9BS0/01" });
+  editAssessmentDetails();
+  fireEvent.change(screen.getByLabelText(/Paper.*code/i), { target: { value: "9BS0/02" } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/does not match the selected assessment/i);
+  expect(screen.queryByRole("button", { name: "Read assessment" })).not.toBeInTheDocument();
+  expect(calls.every(call => call.action !== "advance_source")).toBe(true);
 });
 
-it("does not allow manual confirmation to override a different code found in the source", async () => {
-  const {calls} = await manualCodeSource("9BS0/01");
-  fireEvent.change(screen.getByLabelText("Paper / component code"), {target: {value: "9BS0/02"}});
-  expect(screen.queryByRole("button", {name: "Confirm code"})).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", {name: "Read syllabus"}));
-  expect(calls).toHaveLength(0);
-  expect(screen.getAllByRole("alert").some(node => /does not match the selected assessment/.test(node.textContent ?? ""))).toBe(true);
+it("keeps a failed content read on the original confirmed receipt", async () => {
+  const { calls } = await assessmentReviewFixture({ failedRead: true });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Read assessment" }));
+  await screen.findByRole("button", { name: "Start new build" });
+  expect(calls.map(call => call.action)).toEqual(["prepare_source", "answer_source", "advance_source"]);
+  expect(calls[2]).toMatchObject({ jobId: calls[0].requestId });
+  expect(within(screen.getByRole("complementary", { name: "Build summary" })).getByText("business.txt")).toBeVisible();
 });
 
-it("requires confirmation again after the source selection changes", async () => {
-  await manualCodeSource();
-  fireEvent.change(screen.getByLabelText("Paper / component code"), {target: {value: "9BS0/01"}});
-  fireEvent.click(screen.getByRole("button", {name: "Confirm code"}));
-  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", {name: "Use code"}));
-  fireEvent.change(screen.getByLabelText("Official specification URL"), {target: {value: "https://example.edu/other-spec.pdf"}});
-  expect(screen.queryByText("User-entered code. Your syllabus will still determine the assessment details.")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", {name: "Confirm code"})).not.toBeInTheDocument();
-  expect(screen.getByText("business.txt")).toBeVisible();
-});
-
-
-it("Escape dismisses only manual-code confirmation and restores its previous value", async () => {
-  const {onOpenChange} = await manualCodeSource();
-  fireEvent.change(screen.getByLabelText("Paper / component code"), {target: {value: "9BS0/01"}});
-  fireEvent.click(screen.getByRole("button", {name: "Confirm code"}));
-  expect(screen.getByRole("alertdialog")).toBeVisible();
-  fireEvent.keyDown(document, {key: "Escape", code: "Escape"});
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
-  expect(onOpenChange).not.toHaveBeenCalledWith(false);
-  expect(screen.getByRole("dialog", {name: "Build your exam profile"})).toBeVisible();
-  expect(screen.getByLabelText("Paper / component code")).toHaveValue("");
-  expect(screen.getByText("business.txt")).toBeVisible();
+it("waits for an explicit optional AI identification request when the parser finds no assessment", async () => {
+  const { calls } = await assessmentReviewFixture({ identifiableByAi: true });
+  const assist = await screen.findByRole("button", { name: /Find assessment with AI|Use AI to identify/i });
+  expect(calls.map(call => call.action)).toEqual(["prepare_source"]);
+  fireEvent.click(assist);
+  await screen.findByRole("radio", { name: /Paper 1 — Marketing/ });
+  expect(calls.map(call => call.action)).toEqual(["prepare_source", "identify_source"]);
+  expect(calls[1]).toMatchObject({ jobId: calls[0].requestId, revision: 1 });
+  expect(screen.queryByRole("button", { name: "Read assessment" })).not.toBeInTheDocument();
 });

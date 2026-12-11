@@ -26,6 +26,7 @@ import {
   advanceSourceJob,
   confirmSourceJob,
   answerSourceJob,
+  identifySourceJob,
   getSourceJob,
   type SourceJobDeps,
 } from "../_shared/profile-builder-jobs.ts";
@@ -40,7 +41,7 @@ const inputFields = new Set([
   "identity.country", "identity.educationSystem", "identity.stage", "identity.qualification",
   "identity.subject", "identity.organisation", "identity.course", "identity.component",
   "identity.specificationVersion", "identity.tier", "identity.module", "identity.institution",
-  "selectedAssessmentId", "manualComponentCode.value", "manualComponentCode.confirmed", "uploads", "mode", "requestId",
+  "selectedAssessmentId", "assessmentName", "courseCode", "manualComponentCode.value", "manualComponentCode.confirmed", "uploads", "mode", "requestId",
 ]);
 const invalidInput = (issues: Array<{ path: PropertyKey[] }>) => reply({
   error: "Invalid profile input. Check required fields and supported formats.",
@@ -113,7 +114,7 @@ Deno.serve(async (req) => {
             { role: "system", content: system },
             { role: "user", content: JSON.stringify(payload) },
           ],
-          max_tokens: 12000,
+          max_tokens: sourceStage === "identification" ? 1200 : 12000,
           temperature: 0.2,
           response_format: { type: "json_object" },
           ...(sourceStage ? { stream: true, stream_options: { include_usage: true } } : {}),
@@ -156,6 +157,7 @@ Deno.serve(async (req) => {
         "confirm_source",
         "source_status",
         "answer_source",
+        "identify_source",
       ].includes(raw?.action)
     ) {
       const parsed = sourceJobRequestSchema.safeParse(normaliseSourceRequest(raw));
@@ -247,7 +249,9 @@ Deno.serve(async (req) => {
             ? await advanceSourceJob(user.id, request.jobId, deps)
             : request.action === "answer_source"
               ? await answerSourceJob(user.id, request.jobId, request, deps)
-              : await confirmSourceJob(user.id, request.jobId, request, deps);
+              : request.action === "identify_source"
+                ? await identifySourceJob(user.id, request.jobId, request.revision, deps)
+                : await confirmSourceJob(user.id, request.jobId, request, deps);
       return reply({ job });
     }
     const parsed = builderRequestSchema.safeParse(raw);

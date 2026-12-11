@@ -88,7 +88,7 @@ const inputFieldLabels: Record<string, string> = {
   "identity.course": "course", "identity.component": "assessment",
   "identity.specificationVersion": "specification version", "identity.tier": "tier",
   "identity.module": "optional topic", "identity.institution": "institution",
-  selectedAssessmentId: "selected assessment", "manualComponentCode.value": "component code",
+  selectedAssessmentId: "selected assessment", assessmentName: "assessment display name", courseCode: "course code", "manualComponentCode.value": "component code",
   "manualComponentCode.confirmed": "component code confirmation", uploads: "attached files",
   mode: "assessment mode", requestId: "request receipt",
 };
