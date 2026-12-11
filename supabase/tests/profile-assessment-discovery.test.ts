@@ -51,6 +51,51 @@ describe("source assessment discovery without AI", () => {
     const otherSource = await discoverSourceAssessments([doc(["A-level Business\nPaper 1\n80 marks"], "upload-2", "b")], businessScope);
     expect(otherSource.candidates[0].id).not.toBe(short.candidates[0].id);
   });
+  it("binds a split paper reference and a wrapped title on a single-assessment cover", async () => {
+    const source = doc([
+      "Candidate surname   Other names\nExamination board\nAfternoon (Time: 1 hour 45 minutes)   AC19/01 Paper\nreference\nTotal Marks\nAncient History\nAdvanced\nPAPER 1: Sources, Interpretation\nand Evidence\nInstructions\nThe total mark for this paper is 90.",
+      "Answer all questions.",
+    ]);
+    const result = await discoverSourceAssessments([source], { qualification: "A-level", course: "AC19" });
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0]).toMatchObject({
+      label: "Paper 1 — Sources, Interpretation and Evidence",
+      componentCode: "AC19/01",
+      canonicalComponent: "AC19/01",
+      references: expect.arrayContaining([
+        expect.objectContaining({ page: 1, quote: "Afternoon (Time: 1 hour 45 minutes)   AC19/01 Paper" }),
+        expect.objectContaining({ page: 1, quote: "reference" }),
+        expect.objectContaining({ page: 1, quote: "and Evidence" }),
+      ]),
+    });
+  });
+  it("does not attach a loose cover reference when several papers could own it", async () => {
+    const result = await discoverSourceAssessments([doc([
+      "Paper reference: AC19/01\nAssessment overview\nPaper 1: Sources\n80 marks\nPaper 2: Evidence\n100 marks",
+    ])]);
+    expect(result.candidates.map(({ label, componentCode }) => [label, componentCode])).toEqual([
+      ["Paper 1 — Sources", undefined],
+      ["Paper 2 — Evidence", undefined],
+    ]);
+  });
+  it("attaches a cover reference only to its one heading inside the cover window", async () => {
+    const result = await discoverSourceAssessments([doc([
+      ["Paper reference: AC19/01", "Instructions", "Paper 1: Sources", "80 marks",
+        ...Array(40).fill("Answer all questions"), "Paper 2: Evidence", "100 marks"].join("\n"),
+    ])]);
+    expect(result.candidates.map(({ label, componentCode }) => [label, componentCode])).toEqual([
+      ["Paper 1 — Sources", "AC19/01"],
+      ["Paper 2 — Evidence", undefined],
+    ]);
+  });
+  it("leaves a distant cover code unresolved when several codes are printed before the only heading", async () => {
+    const result = await discoverSourceAssessments([doc([
+      "Paper reference: AC19/01 AC19/02\nInstructions\nPaper 1: Sources\n80 marks",
+    ])]);
+    expect(result.candidates.map(({ label, componentCode }) => [label, componentCode])).toEqual([
+      ["Paper 1 — Sources", undefined],
+    ]);
+  });
   it("merges uniquely coded and uncoded repeats without leaving the bare contents option", async () => {
     const result = await discoverSourceAssessments([doc([
       "A-level Business\nPaper 1\n80 marks",

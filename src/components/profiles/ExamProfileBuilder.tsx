@@ -160,15 +160,25 @@ const savedManualCode = (template: ProfileTemplate) => {
 };
 const uuid = () => crypto.randomUUID();
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
-const emptyAssessmentDraft = () => ({
-  jobId: "", selectedId: "", manual: false, heading: "", displayName: "", courseCode: "", paperCode: "",
-  choices: [] as NonNullable<SourceJobView["assessmentChoices"]>,
+type AssessmentDraft = {
+  jobId: string;
+  selectedId: string;
+  manual: boolean;
+  heading: string;
+  displayName: string | null;
+  courseCode: string | null;
+  paperCode: string | null;
+  choices: NonNullable<SourceJobView["assessmentChoices"]>;
+};
+const emptyAssessmentDraft = (): AssessmentDraft => ({
+  jobId: "", selectedId: "", manual: false, heading: "", displayName: null, courseCode: null, paperCode: null,
+  choices: [],
 });
-type AssessmentDraft = ReturnType<typeof emptyAssessmentDraft>;
+const usesManualAssessment = (draft: AssessmentDraft) => draft.manual || draft.choices.length === 0;
 const assessmentSelectionKey = (draft: AssessmentDraft) => canonical({
-  assessment: draft.manual ? draft.heading.trim() : draft.selectedId,
-  courseCode: draft.courseCode.trim(),
-  paperCode: draft.paperCode.trim(),
+  assessment: usesManualAssessment(draft) ? draft.heading.trim() : draft.selectedId,
+  courseCode: draft.courseCode?.trim() ?? "",
+  paperCode: draft.paperCode?.trim() ?? "",
 });
 const proposalFromContext = (ctx: SavedTemplateContext): BuilderProposal => ({
   proposalVersion: 1,
@@ -204,6 +214,7 @@ export function ExamProfileBuilder({
   const [step, setStep] = useState<"details" | "confirm" | "review">("details");
   const [uploadStep, setUploadStep] = useState<Exclude<AssessmentProfileStep, "review">>("syllabus");
   const [assessmentDraft, setAssessmentDraft] = useState(emptyAssessmentDraft);
+  const [editingSourceCourse, setEditingSourceCourse] = useState(false);
   const confirmedSelection = useRef("");
   const wizardHeading = useRef<string | null>(null);
   const [identity, setIdentity] = useState<TemplateIdentity>(() =>
@@ -329,6 +340,7 @@ export function ExamProfileBuilder({
     setVersionExplicit(false);
     setUploadStep("syllabus");
     setAssessmentDraft(emptyAssessmentDraft());
+    setEditingSourceCourse(false);
     confirmedSelection.current = "";
     wizardHeading.current = null;
     setPendingJobId(null);
@@ -752,23 +764,26 @@ export function ExamProfileBuilder({
         setAssessmentDraft(previous => {
           const current = previous.jobId === job.jobId ? previous : emptyAssessmentDraft();
           const selectedId = choices.some(choice => choice.id === current.selectedId)
-            ? current.selectedId : job.suggestedAssessmentId ?? "";
-          return { ...current, jobId: job.jobId, choices, selectedId, manual: choices.length === 0 || current.manual };
+            ? current.selectedId : job.suggestedAssessmentId ?? (choices.length === 1 ? choices[0].id : "");
+          return { ...current, jobId: job.jobId, choices, selectedId };
         });
         setUploadStep("assessment");
+        setEditingSourceCourse(false);
         attachments.setStatus("checked");
         setStep("details");
         return;
       }
-      if (!assessmentDraft.jobId && job.identity && job.assessmentConfirmed) {
+      const reboundChoice = !usesManualAssessment(assessmentDraft) && job.confirmedAssessmentId &&
+        job.confirmedAssessmentId !== assessmentDraft.selectedId;
+      if (job.identity && job.assessmentConfirmed && (!assessmentDraft.jobId || reboundChoice)) {
         const choices = job.assessmentChoices ?? [];
         const selected = choices.find(choice => choice.id === job.confirmedAssessmentId) ?? choices.find(choice =>
           [choice.componentCode, choice.canonicalComponent, choice.label].includes(job.identity!.component));
         const resumed = {
           ...emptyAssessmentDraft(), jobId: job.jobId, choices,
           selectedId: selected?.id ?? "", manual: !selected, heading: job.identity.component,
-          displayName: job.assessmentName ?? "", courseCode: job.manualCourseCode?.value ?? "",
-          paperCode: job.manualComponentCode?.value ?? "",
+          displayName: job.assessmentName ?? null, courseCode: job.manualCourseCode?.value ?? null,
+          paperCode: job.manualComponentCode?.value ?? null,
         };
         setAssessmentDraft(resumed);
         confirmedSelection.current = assessmentSelectionKey(resumed);
@@ -864,23 +879,25 @@ export function ExamProfileBuilder({
       );
   };
   const submitWizardAssessment = async (job: SourceJobView, draft: AssessmentDraft, generation: number) => {
-    const assessment = draft.manual ? draft.heading.trim() : draft.selectedId;
+    const assessment = usesManualAssessment(draft) ? draft.heading.trim() : draft.selectedId;
     if (typeof job.revision !== "number" || job.stage !== "needs_details" || !job.assessmentReview) return;
-    const code = normaliseComponentCode(draft.paperCode);
+    const displayName = draft.displayName?.trim() ?? "";
+    const courseCode = draft.courseCode?.trim() ?? "";
+    const code = normaliseComponentCode(draft.paperCode ?? "");
     const result = await api({
       action: "answer_source",
       jobId: job.jobId,
       revision: job.revision,
       answers: { assessment },
-      ...(draft.displayName.trim() ? { assessmentName: draft.displayName.trim() } : {}),
-      ...(draft.courseCode.trim() ? { courseCode: draft.courseCode.trim() } : {}),
+      ...(displayName ? { assessmentName: displayName } : {}),
+      ...(courseCode ? { courseCode } : {}),
       ...(code ? { manualComponentCode: { value: code, confirmed: true } } : {}),
     });
     if (generation !== run.current) return;
     if (!result.job) throw Error("No updated assessment was returned. Check progress for this request.");
     if (!result.job.assessmentReview) {
       confirmedSelection.current = assessmentSelectionKey(draft);
-      if (draft.displayName.trim() || !initialProfile?.id) setName(draft.displayName.trim());
+      if (displayName || !initialProfile?.id) setName(displayName);
       if (result.job.identity) setIdentity(result.job.identity);
     }
     acceptJob(result.job);
@@ -926,9 +943,9 @@ export function ExamProfileBuilder({
       setNotice("");
       if (reviewAssessment) {
         acceptJob(response.job);
-        if (previousChoice && response.job.assessmentReview &&
-          (previousChoice.manual || response.job.assessmentChoices?.some(choice => choice.id === previousChoice.selectedId))) {
-          const draft = { ...previousChoice, jobId: response.job.jobId, choices: response.job.assessmentChoices ?? [] };
+        if (previousChoice && response.job.assessmentReview && !response.job.assessmentScopeConflict &&
+          (usesManualAssessment(previousChoice) || response.job.assessmentChoices?.some(choice => choice.id === previousChoice.selectedId))) {
+          const draft = { ...previousChoice, manual: usesManualAssessment(previousChoice), jobId: response.job.jobId, choices: response.job.assessmentChoices ?? [] };
           setAssessmentDraft(draft);
           await submitWizardAssessment(response.job, draft, generation);
         } else if (!response.job.guidedAssessment && response.job.stage === "identifying") {
@@ -1044,7 +1061,10 @@ export function ExamProfileBuilder({
   const checkWizardSource = () => {
     if (!uploads.length) { setError("Add a syllabus or assessment brief first."); return; }
     if (!sourceChoicesReady) { setError("Complete the course details before finding assessments."); return; }
-    if (sourceJob?.assessmentReview) { setUploadStep("assessment"); return; }
+    if (sourceJob?.assessmentReview) {
+      if (!editingSourceCourse) { setUploadStep("assessment"); return; }
+      invalidatePreview();
+    }
     if (sourceJob?.guidedAssessment && ["identifying", "ready", "drafting", "complete"].includes(sourceJob.stage)) {
       setUploadStep("read");
       return;
@@ -1056,8 +1076,11 @@ export function ExamProfileBuilder({
     }, true);
   };
   const confirmWizardAssessment = async () => {
-    if (!sourceJob || busy) return;
-    const { manual, heading, selectedId, displayName, paperCode } = assessmentDraft;
+    if (!sourceJob || busy || sourceJob.assessmentScopeConflict) return;
+    const { heading, selectedId } = assessmentDraft;
+    const manual = usesManualAssessment(assessmentDraft);
+    const displayName = assessmentDraft.displayName?.trim() ?? "";
+    const paperCode = assessmentDraft.paperCode ?? "";
     const selected = assessmentDraft.choices.find(choice => choice.id === selectedId);
     const assessment = manual ? heading.trim() : selected?.id;
     if (!assessment) { setError("Choose an assessment or enter the name shown in your source."); return; }
@@ -1069,8 +1092,8 @@ export function ExamProfileBuilder({
     const selectionKey = assessmentSelectionKey(assessmentDraft);
     if (!sourceJob.assessmentReview) {
       if (selectionKey === confirmedSelection.current) {
-        if (displayName.trim() || !initialProfile?.id) {
-          setName(displayName.trim() || selected?.label || heading.trim() || builderAssessmentLabel(identity));
+        if (displayName || !initialProfile?.id) {
+          setName(displayName || selected?.label || heading.trim() || builderAssessmentLabel(identity));
         }
         setError("");
         setUploadStep("read");
@@ -1496,7 +1519,7 @@ export function ExamProfileBuilder({
     !!identity.qualification &&
     !!identity.country &&
     !!identity.organisation &&
-    (courses.length <= 1 || !!selectedCourse);
+    (editingSourceCourse || courses.length <= 1 || !!selectedCourse);
 
   let resolution: ReturnType<typeof resolveBuilderChoice> | null = null;
   try {
@@ -2085,10 +2108,15 @@ export function ExamProfileBuilder({
     (!sourceJob || !!sourceJob.guidedAssessment || uploadStep !== "syllabus");
   const showUploadStep = uploadWizard && step !== "review" && !focusedFollowup && !changingClarification;
   const wizardAssessment = assessmentDraft.choices.find(choice => choice.id === assessmentDraft.selectedId);
-  const wizardAssessmentLabel = assessmentDraft.displayName.trim() || wizardAssessment?.label ||
-    (assessmentDraft.manual && assessmentDraft.heading.trim()) ||
+  const showAssessmentInput = usesManualAssessment(assessmentDraft);
+  const wizardAssessmentLabel = assessmentDraft.displayName?.trim() || wizardAssessment?.label ||
+    (showAssessmentInput && assessmentDraft.heading.trim()) ||
     (identity.component !== "Not verified" && builderAssessmentLabel(identity)) || "";
-  const showAssessmentInput = assessmentDraft.manual || assessmentDraft.choices.length === 0;
+  const editSourceCourse = () => {
+    setError("");
+    setEditingSourceCourse(true);
+    setUploadStep("syllabus");
+  };
   const selectWizardAssessment = (id: string) => {
     setError("");
     setAssessmentDraft(previous => ({
@@ -2096,8 +2124,9 @@ export function ExamProfileBuilder({
       selectedId: id,
       manual: false,
       heading: "",
-      displayName: "",
-      paperCode: "",
+      displayName: null,
+      courseCode: null,
+      paperCode: null,
     }));
   };
   const assessmentField = (key: "heading" | "displayName" | "courseCode" | "paperCode", value: string) => {
@@ -2106,7 +2135,8 @@ export function ExamProfileBuilder({
   };
   const goBackInWizard = () => {
     setError("");
-    if (uploadStep === "assessment") setUploadStep("syllabus");
+    if (sourceJob?.assessmentScopeConflict) editSourceCourse();
+    else if (uploadStep === "assessment") setUploadStep("syllabus");
     else if (assessmentDraft.jobId === sourceJob?.jobId) setUploadStep("assessment");
     else setUploadStep("syllabus");
   };
@@ -2118,10 +2148,11 @@ export function ExamProfileBuilder({
   };
   const pendingIdentityCheck = !!sourceJob?.assessmentReview && sourceJob.stage === "identifying";
   const wizardAction = uploadStep === "syllabus"
-    ? { label: sourceJob?.guidedAssessment && sourceJob.stage !== "failed" ? "Continue" : "Find assessments", run: checkWizardSource,
+    ? { label: sourceJob?.guidedAssessment && sourceJob.stage !== "failed" && !editingSourceCourse ? "Continue" : "Find assessments", run: checkWizardSource,
         disabled: !uploads.length || attachments.busy || !sourceChoicesReady || (!!pendingJobId && !sourceJob) || sourceJob?.stage === "failed" }
     : uploadStep === "assessment"
-      ? pendingIdentityCheck ? { label: "Continue identification", run: () => resumeSource(true), disabled: false }
+      ? sourceJob?.assessmentScopeConflict ? { label: "Edit course details", run: editSourceCourse, disabled: false }
+      : pendingIdentityCheck ? { label: "Continue identification", run: () => resumeSource(true), disabled: false }
       : { label: "Confirm assessment", run: confirmWizardAssessment,
           disabled: !sourceJob || !(showAssessmentInput ? assessmentDraft.heading.trim() : wizardAssessment) }
       : error && sourceJob && sourceJob.stage !== "failed" ? { label: "Check progress", run: () => resumeSource(), disabled: false }
@@ -2143,10 +2174,17 @@ export function ExamProfileBuilder({
             description="Choose a syllabus or assessment brief so we can find the assessments it covers." />
           <BuilderAttachments files={attachments.files} busy={attachments.busy} error={attachments.readError}
             active showPicker disabled={busy} onSelect={readUpload} onRemove={removeAttachment} onClear={clearAttachments} />
-          {!sourceChoicesReady ? <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">{courseFields(false)}</fieldset> : null}
-          <AssessmentProfileOptionalDetails title="Edit course details">
+          {editingSourceCourse ? <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
+            {courseFields(true)}
+            <Field label="Course / specification code">
+              <Input value={isSourceCoursePlaceholder(identity) ? "" : identity.course} maxLength={48}
+                placeholder={selectedCourse?.specificationCode ?? "Resolve from your syllabus"}
+                onChange={event => changeIdentity("course", event.target.value)} />
+            </Field>
+          </fieldset> : !sourceChoicesReady && <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">{courseFields(false)}</fieldset>}
+          <AssessmentProfileOptionalDetails title={editingSourceCourse ? "Other course details" : "Edit course details"}>
             <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
-              {sourceChoicesReady && courseFields(true)}
+              {sourceChoicesReady && !editingSourceCourse && courseFields(true)}
               {tierField}
               <Field label="Specification edition (optional)">
                 <Input value={versionExplicit ? identity.specificationVersion : ""} maxLength={180}
@@ -2168,47 +2206,54 @@ export function ExamProfileBuilder({
           )}
         </> : uploadStep === "assessment" ? <>
           <AssessmentProfileStepHeading id="source-wizard-heading" title="Which assessment are you taking?"
-            description={assessmentDraft.choices.length
-              ? "Choose the assessment you want to build from your source."
-              : "Enter the assessment heading shown in your attached source."} />
-          {assessmentDraft.choices.length > 0 && <AssessmentProfileChoices
-            options={assessmentDraft.choices.map(choice => ({ id: choice.id, label: choice.label, code: choice.componentCode }))}
-            selectedId={showAssessmentInput ? "" : assessmentDraft.selectedId} onSelect={selectWizardAssessment} disabled={busy} />}
-          {assessmentDraft.choices.length > 0 && !showAssessmentInput && (
-            <Button type="button" variant="link" size="sm" className="h-auto px-0 py-1" disabled={busy} onClick={() => {
-              setError("");
-              setAssessmentDraft(previous => ({ ...previous, manual: true, selectedId: "", displayName: "", paperCode: "" }));
-            }}>Enter an assessment name</Button>
-          )}
-          {showAssessmentInput && <Field label="Assessment name (manual)">
-            <Input value={assessmentDraft.heading} maxLength={180} disabled={busy} placeholder="Assessment heading in your syllabus"
-              onChange={event => assessmentField("heading", event.target.value)} />
-          </Field>}
-          <AssessmentProfileOptionalDetails>
-            <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
-              <div className="sm:col-span-2"><Field label="Assessment display name">
-                <Input value={assessmentDraft.displayName} maxLength={120} placeholder={wizardAssessment?.label || "Use the assessment heading"}
-                  onChange={event => assessmentField("displayName", event.target.value)} />
-              </Field></div>
-              <Field label="Course / specification code">
-                <Input value={assessmentDraft.courseCode} maxLength={48}
-                  placeholder={wizardAssessment?.courseCode || (isSourceCoursePlaceholder(identity) ? "Optional" : identity.course)}
-                  onChange={event => assessmentField("courseCode", event.target.value)} />
-              </Field>
-              <Field label="Paper / component code">
-                <Input value={assessmentDraft.paperCode} maxLength={48} placeholder={wizardAssessment?.componentCode || "Optional"}
-                  onChange={event => assessmentField("paperCode", event.target.value)} />
-              </Field>
-            </fieldset>
-            <p className="text-xs text-muted-foreground">Leave a code blank if you’re unsure or it doesn’t apply.</p>
-          </AssessmentProfileOptionalDetails>
-          {sourceJob?.canIdentifyAssessment && <div className="space-y-1.5">
-            <p className="text-xs text-muted-foreground">If you can’t identify your assessment from the choices, AI can make a short check of the source.</p>
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void identifyWizardAssessment()}>Find assessment with AI</Button>
-          </div>}
-          {error && sourceJob && !pendingIdentityCheck && <Button type="button" variant="outline" size="sm" disabled={busy}
-            onClick={() => void resumeSource()}>Check progress</Button>}
-          {sourceJob?.needs?.map(need => <p key={need} className="text-xs text-muted-foreground">{need}</p>)}
+            description={sourceJob?.assessmentScopeConflict
+              ? "Check your course settings against the attached syllabus."
+              : assessmentDraft.choices.length
+                ? "Choose the assessment you want to build from your source."
+                : "We couldn’t find an assessment heading automatically. Enter it exactly as it appears in your source."} />
+          {sourceJob?.assessmentScopeConflict ? <p role="alert" className="rounded-md border border-danger-border bg-danger-muted p-3 text-sm">
+            {sourceJob.needs?.[0] ?? "The attached syllabus could not be matched to these course settings."}
+          </p> : <>
+            {assessmentDraft.choices.length > 0 && <AssessmentProfileChoices
+              options={assessmentDraft.choices.map(choice => ({ id: choice.id, label: choice.label, code: choice.componentCode }))}
+              selectedId={showAssessmentInput ? "" : assessmentDraft.selectedId} onSelect={selectWizardAssessment} disabled={busy} />}
+            {assessmentDraft.choices.length > 0 && !showAssessmentInput && (
+              <Button type="button" variant="link" size="sm" className="h-auto px-0 py-1" disabled={busy} onClick={() => {
+                setError("");
+                setAssessmentDraft(previous => ({ ...previous, manual: true, selectedId: "", displayName: null, courseCode: null, paperCode: null }));
+              }}>Enter an assessment name</Button>
+            )}
+            {showAssessmentInput && <Field label="Assessment name (manual)">
+              <Input value={assessmentDraft.heading} maxLength={180} disabled={busy} placeholder="Assessment heading in your syllabus"
+                onChange={event => assessmentField("heading", event.target.value)} />
+            </Field>}
+            <AssessmentProfileOptionalDetails>
+              <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2"><Field label="Assessment display name">
+                  <Input value={assessmentDraft.displayName ?? wizardAssessment?.label.slice(0, 120) ?? assessmentDraft.heading.slice(0, 120)}
+                    maxLength={120} placeholder="Use the assessment heading"
+                    onChange={event => assessmentField("displayName", event.target.value)} />
+                </Field></div>
+                <Field label="Course / specification code">
+                  <Input value={assessmentDraft.courseCode ?? wizardAssessment?.courseCode ?? selectedCourse?.specificationCode ?? ""}
+                    maxLength={48} placeholder="Optional"
+                    onChange={event => assessmentField("courseCode", event.target.value)} />
+                </Field>
+                <Field label="Paper / component code">
+                  <Input value={assessmentDraft.paperCode ?? wizardAssessment?.componentCode ?? ""} maxLength={48} placeholder="Optional"
+                    onChange={event => assessmentField("paperCode", event.target.value)} />
+                </Field>
+              </fieldset>
+              <p className="text-xs text-muted-foreground">Leave a code blank if you’re unsure or it doesn’t apply.</p>
+            </AssessmentProfileOptionalDetails>
+            {sourceJob?.canIdentifyAssessment && <Button type="button" variant="outline" size="sm" disabled={busy}
+              onClick={() => void identifyWizardAssessment()}>Find assessment with AI</Button>}
+            {sourceJob?.assessmentReview && !pendingIdentityCheck && assessmentDraft.choices.length === 0 && <Button type="button" variant="link" size="sm"
+              className="h-auto px-0 py-1" disabled={busy} onClick={editSourceCourse}>Edit course details</Button>}
+            {error && sourceJob && !pendingIdentityCheck && <Button type="button" variant="outline" size="sm" disabled={busy}
+              onClick={() => void resumeSource()}>Check progress</Button>}
+            {sourceJob?.needs?.map(need => <p key={need} className="text-xs text-muted-foreground">{need}</p>)}
+          </>}
         </> : <>
           <AssessmentProfileStepHeading id="source-wizard-heading" title="Read the selected assessment"
             description="Check the pages for marks, duration, question formats and topic coverage." />

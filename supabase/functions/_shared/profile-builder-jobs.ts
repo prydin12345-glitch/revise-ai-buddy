@@ -179,6 +179,7 @@ export interface SourceJobView {
   manualCourseCode?: { value: string; status: "user_provided" | "source_verified" };
   guidedAssessment?: true;
   assessmentReview?: true;
+  assessmentScopeConflict?: true;
   suggestedAssessmentId?: string;
   confirmedAssessmentId?: string;
   canIdentifyAssessment?: true;
@@ -249,6 +250,7 @@ export interface SourceJobData {
   manualCourseCode?: SourceJobView["manualCourseCode"];
   guidedAssessment?: true;
   assessmentReview?: true;
+  assessmentScopeConflict?: true;
   suggestedAssessmentId?: string;
   confirmedAssessmentId?: string;
   reviewedAssessmentChoices?: SourceAssessmentChoice[];
@@ -479,6 +481,7 @@ export function sourceJobView(r: SourceJobRecord): SourceJobView {
       total: r.data.chunks.length + 1,
     },
     message: r.data.identityAssist === "pending" ? "Looking for the assessment name in your source…"
+      : awaiting && r.data.assessmentScopeConflict ? r.data.missingItems![0].question
       : awaiting && r.data.assessmentReview ? "Confirm which assessment you want to read."
       : messages[publicStage],
     canAdvance:
@@ -487,6 +490,7 @@ export function sourceJobView(r: SourceJobRecord): SourceJobView {
     ...(r.data.needs.length ? { needs: r.data.needs } : {}),
     ...(r.data.guidedAssessment ? { guidedAssessment: true } : {}),
     ...(r.data.assessmentReview ? { assessmentReview: true } : {}),
+    ...(r.data.assessmentScopeConflict ? { assessmentScopeConflict: true } : {}),
     ...(r.data.suggestedAssessmentId ? { suggestedAssessmentId: r.data.suggestedAssessmentId } : {}),
     ...(r.data.confirmedAssessmentId ? { confirmedAssessmentId: r.data.confirmedAssessmentId } : {}),
     ...(r.data.assessmentName ? { assessmentName: r.data.assessmentName } : {}),
@@ -1097,10 +1101,11 @@ function reviewableAssessments(candidates: readonly DiscoveredAssessment[]) {
     (!candidate.componentCode || resolveSourceAssessment(candidates, candidate.componentCode)?.id === candidate.id));
 }
 
-function assessmentReviewQuestion(choices: SourceAssessmentChoice[]): SourceMissingItem {
+function assessmentReviewQuestion(choices: SourceAssessmentChoice[], scopeConflict?: true): SourceMissingItem {
   return {
     field: "assessment",
-    question: choices.length ? "Which assessment are you taking?" : "What is the assessment name shown in your syllabus?",
+    question: scopeConflict ? "Check your course details against the syllabus."
+      : choices.length ? "Which assessment are you taking?" : "What is the assessment name shown in your syllabus?",
     ...(choices.length ? { choices: choices.map(({ id, label }) => ({ value: id, label })) } : {}),
   };
 }
@@ -1119,7 +1124,8 @@ async function prepareAssessmentReview(data: SourceJobData, documents: SourceDoc
   }
   const sources = discoveryDocuments(documents);
   const discovery = await discoverSourceAssessments(sources, data.identity);
-  const candidates = reviewableAssessments(discovery.candidates);
+  const scopeConflict = discovery.scopeIssue?.conflict;
+  const candidates = scopeConflict ? [] : reviewableAssessments(discovery.candidates);
   const suggested = resolveSourceAssessment(candidates, data.selectedAssessmentId ?? data.identity.component);
   const choices = candidates.map(assessmentChoice);
   // A concise, already scoped brief may have no numbered heading to discover.
@@ -1139,8 +1145,10 @@ async function prepareAssessmentReview(data: SourceJobData, documents: SourceDoc
   data.assessmentReview = true;
   data.assessmentChoices = choices;
   data.suggestedAssessmentId = suggested?.id ?? (choices.length === 1 ? choices[0].id : undefined);
-  data.missingItems = [assessmentReviewQuestion(choices)];
-  if (!choices.length && prepareAssessmentAssist(sources, data.identity))
+  data.missingItems = [assessmentReviewQuestion(choices, scopeConflict)];
+  if (!choices.length && discovery.scopeIssue) data.needs = [discovery.scopeIssue.message];
+  if (scopeConflict) data.assessmentScopeConflict = true;
+  if (!scopeConflict && !choices.length && prepareAssessmentAssist(sources, data.identity))
     data.identityAssist = "available";
 }
 
@@ -1148,7 +1156,25 @@ async function prepareAssessmentReview(data: SourceJobData, documents: SourceDoc
 async function bindSourceAssessment(data: SourceJobData, documents: SourceDocument[]) {
   const discovery = await discoverSourceAssessments(discoveryDocuments(documents), data.identity);
   const candidates = [...discovery.candidates, ...(data.assistedAssessments ?? [])];
-  const selected = resolveSourceAssessment(candidates, data.selectedAssessmentId ?? data.identity.component);
+  let selected = resolveSourceAssessment(candidates, data.selectedAssessmentId ?? data.identity.component);
+  if (!selected && !discovery.scopeIssue?.conflict && data.guidedAssessment &&
+      data.selectedAssessmentId && data.selectedAssessmentId === data.confirmedAssessmentId) {
+    // A parser update can add an explicit code to a previously uncoded choice.
+    // Rebind only a choice offered on this owned checkpoint, using its exact
+    // previous identity and title against the same retained source text.
+    const previous = data.reviewedAssessmentChoices?.find(choice => choice.id === data.selectedAssessmentId);
+    const current = previous && resolveSourceAssessment(candidates, previous.canonicalComponent ?? previous.label);
+    if (previous && current && previous.kind === current.kind &&
+        (!previous.componentCode || codeKey(previous.componentCode) === codeKey(current.componentCode ?? "")) &&
+        resolveSourceAssessment(candidates, previous.label)?.id === current.id) {
+      selected = current;
+      data.confirmedAssessmentId = current.id;
+      if (data.assessmentName === previous.label) data.assessmentName = current.label;
+      data.reviewedAssessmentChoices = data.reviewedAssessmentChoices
+        ?.filter(choice => choice.id !== current.id)
+        .map(choice => choice.id === previous.id ? assessmentChoice(current) : choice);
+    }
+  }
   if (data.selectedAssessmentId && (!selected ||
       resolveSourceAssessment(candidates, data.identity.component)?.id !== selected.id))
     throw new SourceAssessmentSelectionError("The selected assessment could not be verified in these files. Choose its matching assessment again.");
@@ -2344,6 +2370,8 @@ export async function answerSourceJob(
   const item = snapshot.data.missingItems[0],
     entries = Object.entries(input.answers);
   const reviewingAssessment = item.field === "assessment" && snapshot.data.assessmentReview;
+  if (reviewingAssessment && snapshot.data.assessmentScopeConflict)
+    throw Error(snapshot.data.needs[0] ?? "Check your course details against your syllabus before continuing.");
   if (!reviewingAssessment && (parsed.assessmentName || parsed.courseCode || parsed.manualComponentCode))
     throw Error("Technical assessment details can be entered while confirming your assessment.");
   if (entries.length !== 1 || entries[0][0] !== item.field)

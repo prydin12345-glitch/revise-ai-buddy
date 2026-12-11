@@ -63,6 +63,8 @@ export interface QualificationScope {
   qualifications: SourceQualification[];
   ambiguous: boolean;
   reason?: string;
+  /** An explicit source qualification or code contradicts the selected course. */
+  conflict?: true;
   resolution?: AssessmentScopeResolution;
   excludedCourses?: string[];
 }
@@ -236,10 +238,11 @@ function scopeQualificationHeadings(
         text,
       ),
   );
+  const qualificationMismatch = !!(requested && qualifications.size && !qualifications.has(requested));
   let reason: string | undefined;
   if ((qualifications.size > 1 || combinedTitle) && !requested)
     reason = "Choose AS or A-level before using this combined specification.";
-  if (requested && qualifications.size && !qualifications.has(requested))
+  if (qualificationMismatch)
     reason =
       "The source qualification does not match your selected AS or A-level course.";
   if (requested && combinedTitle && !qualifications.has(requested))
@@ -280,6 +283,7 @@ function scopeQualificationHeadings(
     qualifications: [...qualifications],
     ambiguous: !!reason,
     ...(reason ? { reason } : {}),
+    ...(qualificationMismatch && !combinedTitle ? { conflict: true } : {}),
   };
 }
 
@@ -519,6 +523,7 @@ export function scopeDocumentQualification(
         qualifications: base.qualifications,
         ambiguous: !!reason,
         ...(reason ? { reason } : {}),
+        ...(reason && (contradiction || explicitMismatch || base.conflict) ? { conflict: true } : {}),
         ...(scoped.matched && scoped.courses.size > 1
           ? {
               excludedCourses: [...scoped.courses].filter(
@@ -595,7 +600,10 @@ export function scopeDocumentQualification(
         "The selected pages do not clearly identify your course's assessment overview. Add a focused assessment brief.");
     result = { ...result, fragments, ambiguous: !!reason };
     if (reason) result.reason = reason;
-    else delete result.reason;
+    else {
+      delete result.reason;
+      delete result.conflict;
+    }
   }
   if (!result.ambiguous) return result;
   const choices = base.qualifications.map((value) => ({ value, label: value }));

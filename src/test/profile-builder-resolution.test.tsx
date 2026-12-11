@@ -1454,15 +1454,31 @@ it("shows one missing question, retains the upload and read, and continues the s
   expect(screen.getByText("combined-spec.txt")).toBeVisible();
 });
 
-async function assessmentReviewFixture(options: { code?: string; identifiableByAi?: boolean; failedRead?: boolean } = {}) {
+async function assessmentReviewFixture(options: {
+  code?: string;
+  courseCode?: string;
+  secondPaper?: boolean;
+  identifiableByAi?: boolean;
+  failedRead?: boolean;
+} = {}) {
   pending.read.mockResolvedValue(null);
   const assessment = {
     id: "source-business-paper-1",
     label: "Paper 1 — Marketing, people and global businesses",
     canonicalComponent: options.code ?? "Paper 1",
     ...(options.code ? { componentCode: options.code } : {}),
+    ...(options.courseCode ? { courseCode: options.courseCode } : {}),
     kind: "paper" as const,
   };
+  const secondPaper = {
+    id: "source-business-paper-2",
+    label: "Paper 2 — Business activities, decisions and strategy",
+    canonicalComponent: "9BS0/02",
+    componentCode: "9BS0/02",
+    courseCode: "9BS0",
+    kind: "paper" as const,
+  };
+  const choices = options.secondPaper ? [assessment, secondPaper] : [assessment];
   const calls: Record<string, any>[] = [];
   let receipt = "";
   let selectedIdentity: ReturnType<typeof identitySchema.parse>;
@@ -1480,7 +1496,7 @@ async function assessmentReviewFixture(options: { code?: string; identifiableByA
         revision: 1, assessmentReview: true,
         ...(options.identifiableByAi
           ? { assessmentChoices: [], canIdentifyAssessment: true as const }
-          : { assessmentChoices: [assessment] }),
+          : { assessmentChoices: choices }),
       } };
     }
     expect(input.jobId).toBe(receipt);
@@ -1488,16 +1504,18 @@ async function assessmentReviewFixture(options: { code?: string; identifiableByA
       expect(input.revision).toBe(1);
       return { job: {
         ...common, identity: selectedIdentity!, stage: "needs_details", revision: 2,
-        assessmentReview: true, assessmentChoices: [assessment],
+        assessmentReview: true, assessmentChoices: choices, suggestedAssessmentId: assessment.id,
       } };
     }
     if (input.action === "answer_source") {
+      const selected = choices.find(choice => (input.answers as { assessment: string }).assessment === choice.id);
+      if (!selected) throw Error("Choose a detected assessment.");
       const enteredCode = (input.manualComponentCode as { value: string } | undefined)?.value;
-      if (options.code && enteredCode && options.code !== enteredCode) {
+      if (selected.componentCode && enteredCode && selected.componentCode !== enteredCode) {
         throw new Error("This code does not match the selected assessment in your source.");
       }
       return { job: {
-        ...common, identity: { ...selectedIdentity!, component: assessment.canonicalComponent },
+        ...common, identity: { ...selectedIdentity!, component: selected.canonicalComponent },
         stage: "identifying", revision: 3, canAdvance: true,
       } };
     }
@@ -1518,16 +1536,90 @@ async function assessmentReviewFixture(options: { code?: string; identifiableByA
   ] } });
   await findAssessments();
   if (!options.identifiableByAi) fireEvent.click(await screen.findByRole("radio", { name: /Paper 1 — Marketing/ }));
-  return { calls, onOpenChange, assessment };
+  return { calls, onOpenChange, assessment, secondPaper };
 }
 
 function editAssessmentDetails() {
   fireEvent.click(screen.getByText("Edit assessment details", { exact: true }));
 }
 
+it("fills the assessment details from the selected paper and confirms it without manual overrides", async () => {
+  const { calls, assessment, secondPaper } = await assessmentReviewFixture({
+    code: "9BS0/01", courseCode: "9BS0", secondPaper: true,
+  });
+  editAssessmentDetails();
+  const name = screen.getByLabelText("Assessment display name");
+  const courseCode = screen.getByLabelText("Course / specification code");
+  const componentCode = screen.getByLabelText("Paper / component code");
+  expect(name).toHaveValue(assessment.label);
+  expect(courseCode).toHaveValue("9BS0");
+  expect(componentCode).toHaveValue("9BS0/01");
+
+  fireEvent.click(screen.getByRole("radio", { name: /Paper 2 — Business activities/ }));
+  expect(name).toHaveValue(secondPaper.label);
+  expect(courseCode).toHaveValue("9BS0");
+  expect(componentCode).toHaveValue("9BS0/02");
+  expect(within(screen.getByRole("complementary", { name: "Build summary" })).getByText(secondPaper.label)).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  await screen.findByRole("button", { name: "Read assessment" });
+  expect(calls.map(call => call.action)).toEqual(["prepare_source", "answer_source"]);
+  expect(calls[1].answers).toEqual({ assessment: secondPaper.id });
+  expect(calls[1]).not.toHaveProperty("assessmentName");
+  expect(calls[1]).not.toHaveProperty("courseCode");
+  expect(calls[1]).not.toHaveProperty("manualComponentCode");
+});
+
+it("lets students correct conflicting course settings and check the same attachment again", async () => {
+  const calls: Record<string, any>[] = [];
+  const assessment = {
+    id: "source-business-paper-2",
+    label: "Paper 2 — Business activities, decisions and strategy",
+    canonicalComponent: "9BS0/02",
+    componentCode: "9BS0/02",
+    courseCode: "9BS0",
+    kind: "paper" as const,
+  };
+  const mismatch = "The source qualification does not match your selected course.";
+  const api: BuilderApi = async input => {
+    calls.push(input);
+    expect(input.action).toBe("prepare_source");
+    const identity = identitySchema.parse(input.identity);
+    return { job: {
+      jobId: String(input.requestId), identity, mode: "full_mock", stage: "needs_details",
+      revision: 1, guidedAssessment: true, assessmentReview: true,
+      progress: { completed: 0, total: 1 }, message: "Check the assessment details.",
+      ...(identity.qualification === "GCSE" ? { assessmentScopeConflict: true as const, needs: [mismatch] } : {
+        assessmentChoices: [assessment], suggestedAssessmentId: assessment.id,
+      }),
+    } };
+  };
+  render(<ExamProfileBuilder {...base} subjectName="Unreviewed Business" educationalLevel="level2" examBoard="Edexcel" api={api} />);
+  const bytes = new TextEncoder().encode("A-level Business\nPaper 2: Business activities, decisions and strategy (9BS0/02)");
+  fireEvent.change(screen.getByLabelText("Syllabus or assessment brief"), { target: { files: [
+    { name: "business.txt", type: "text/plain", size: bytes.length, arrayBuffer: async () => bytes.buffer },
+  ] } });
+  await findAssessments();
+  expect(await screen.findByRole("alert")).toHaveTextContent(mismatch);
+  expect(screen.queryByLabelText("Assessment name (manual)")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Edit course details" }));
+  expect(within(screen.getByRole("list", { name: "Attached source files" })).getByText("business.txt")).toBeVisible();
+  const level = screen.getByLabelText("Educational level");
+  expect(level).toBeVisible();
+  fireEvent.change(level, { target: { value: "A-level" } });
+  await findAssessments();
+  expect(await screen.findByRole("radio", { name: /Paper 2 — Business activities/ })).toBeChecked();
+  expect(calls.map(call => call.action)).toEqual(["prepare_source", "prepare_source"]);
+  expect(calls.map(call => call.identity.qualification)).toEqual(["GCSE", "A-level"]);
+  expect(calls[1].uploads).toEqual(calls[0].uploads);
+  expect(calls[1].requestId).not.toBe(calls[0].requestId);
+});
+
 it("allows a detected assessment without a code to continue with the code left blank", async () => {
   const { calls, assessment } = await assessmentReviewFixture();
   editAssessmentDetails();
+  expect(screen.getByLabelText("Assessment display name")).toHaveValue(assessment.label);
+  expect(screen.getByLabelText(/Course.*code/i)).toHaveValue("");
   expect(screen.getByLabelText(/Paper.*code/i)).toHaveValue("");
   fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
   await screen.findByRole("button", { name: "Read assessment" });
@@ -1616,11 +1708,19 @@ it("keeps a failed content read on the original confirmed receipt", async () => 
 });
 
 it("waits for an explicit optional AI identification request when the parser finds no assessment", async () => {
-  const { calls } = await assessmentReviewFixture({ identifiableByAi: true });
+  const { calls, assessment } = await assessmentReviewFixture({
+    identifiableByAi: true, code: "9BS0/01", courseCode: "9BS0",
+  });
   const assist = await screen.findByRole("button", { name: /Find assessment with AI|Use AI to identify/i });
   expect(calls.map(call => call.action)).toEqual(["prepare_source"]);
+  expect(screen.getByLabelText("Assessment name (manual)")).toBeVisible();
   fireEvent.click(assist);
-  await screen.findByRole("radio", { name: /Paper 1 — Marketing/ });
+  expect(await screen.findByRole("radio", { name: /Paper 1 — Marketing/ })).toBeChecked();
+  expect(screen.queryByLabelText("Assessment name (manual)")).not.toBeInTheDocument();
+  editAssessmentDetails();
+  expect(screen.getByLabelText("Assessment display name")).toHaveValue(assessment.label);
+  expect(screen.getByLabelText("Course / specification code")).toHaveValue("9BS0");
+  expect(screen.getByLabelText("Paper / component code")).toHaveValue("9BS0/01");
   expect(calls.map(call => call.action)).toEqual(["prepare_source", "identify_source"]);
   expect(calls[1]).toMatchObject({ jobId: calls[0].requestId, revision: 1 });
   expect(screen.queryByRole("button", { name: "Read assessment" })).not.toBeInTheDocument();

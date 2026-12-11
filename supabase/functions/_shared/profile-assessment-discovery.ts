@@ -50,6 +50,7 @@ export interface AssessmentDiscoveryResult {
   needsManualEntry: boolean;
   /** The source exposes conflicting labels/codes that must not be guessed. */
   ambiguous: boolean;
+  scopeIssue?: { message: string; conflict?: true };
   resolution?: AssessmentScopeResolution;
 }
 
@@ -66,6 +67,8 @@ export function normaliseAssessmentAlias(value: string): string {
 
 const explicitComponentCode = /\b([A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2})\b/;
 const componentCodeLine = /^(?:\*?\s*(?:paper|unit|component|assessment)\s+code\s*:\s*|\()?([A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2})\)?$/i;
+const coverReferenceKind = /^(?:paper|unit|component|assessment|exam(?:ination)?)$/i;
+const coverReferenceLabel = /\b(?:paper|unit|component|assessment|exam(?:ination)?)\s+(?:code|reference)\s*[:.]?\s*$/i;
 const numberedHeading =
   /^(?:(?:\d+(?:\.\d+)*[.)]?)\s+)?(paper|unit|component)\s*(?:no\.?\s*)?([A-Za-z]?\d{1,3}[A-Za-z]{0,2})(?=$|\s|[:(\u2013\u2014-])\s*(.*)$/i;
 const labelledAssessment =
@@ -131,6 +134,33 @@ function codeNear(
   return {};
 }
 
+function coverReference(lines: string[]) {
+  const header = lines.slice(0, 40).map((text, index) => ({ text: text.trim(), index })).filter(line => line.text);
+  const headings = header.filter(({ text }) => numberedHeading.test(text) || labelledAssessment.test(text));
+  if (headings.length !== 1) return undefined;
+  const headingIndex = headings[0].index;
+  const codes = [...new Set(header.flatMap(line =>
+    [...line.text.matchAll(new RegExp(explicitComponentCode.source, "g"))].map(match => match[1].toUpperCase()),
+  ))];
+  if (codes.length !== 1) return undefined;
+  for (let index = 0; index < header.length; index++) {
+    const line = header[index].text;
+    const match = line.match(explicitComponentCode);
+    if (!match) continue;
+    const before = line.slice(0, match.index).trim();
+    const after = line.slice((match.index ?? 0) + match[0].length).trim();
+    const previous = header[index - 1]?.text ?? "";
+    const next = header[index + 1]?.text ?? "";
+    if (coverReferenceLabel.test(before) || coverReferenceLabel.test(after))
+      return { code: codes[0], headingIndex, lines: [line] };
+    if (!before && !after && coverReferenceLabel.test(previous))
+      return { code: codes[0], headingIndex, lines: [previous, line] };
+    if (coverReferenceKind.test(after) && /^(?:code|reference)\s*[:.]?$/i.test(next))
+      return { code: codes[0], headingIndex, lines: [line, next] };
+  }
+  return undefined;
+}
+
 function cleanHeadingTail(tail: string): string {
   const withoutCode = tail
     .replace(explicitComponentCode, "")
@@ -164,7 +194,7 @@ function cleanHeadingTail(tail: string): string {
   return label.length <= 140 ? label : "";
 }
 
-function followingTitle(lines: string[], index: number): string {
+function followingTitle(lines: string[], index: number, continuation = false): string {
   const next = (lines[index + 1]?.trim() ?? "").replace(/\s*\.$/, "");
   if (
     !next ||
@@ -189,11 +219,12 @@ function followingTitle(lines: string[], index: number): string {
     )
   )
     return "";
-  return cleanHeadingTail(next);
+  const joinedByAnd = continuation ? next.match(/^and\s+(.+)$/) : null;
+  return joinedByAnd && cleanHeadingTail(joinedByAnd[1]) ? next : cleanHeadingTail(next);
 }
 
 function wrappedTitle(lines: string[], index: number, tail: string): string {
-  const next = followingTitle(lines, index);
+  const next = followingTitle(lines, index, true);
   // A continuation starts in lower case; a capitalised neighbouring heading
   // cannot silently become part of this title. Paragraphs/instructions are
   // already excluded by followingTitle. Bound this to one literal line.
@@ -210,12 +241,14 @@ function collectPage(
 ): FoundAssessment[] {
   const lines = text.split(/\n/),
     found: FoundAssessment[] = [];
+  const cover = page === 1 ? coverReference(lines) : undefined;
   for (let index = 0; index < lines.length; index++) {
     const original = lines[index].trim(),
       line = clean(original);
     if (!line || line.length > 240 || instructionLine.test(line) || componentCodeLine.test(line)) continue;
     const numbered = line.match(numberedHeading);
     const near = codeNear(lines, index);
+    const covering = cover?.headingIndex === index ? cover : undefined;
     if (numbered) {
       const kind = numbered[1].toLowerCase() as SourceAssessmentKind;
       const base = `${titleCaseKind(kind)} ${numbered[2]}`;
@@ -241,11 +274,14 @@ function collectPage(
         references.push(literalReference(document, page, lines[index + 1]));
       if (near.line && near.line.trim() !== original)
         references.push(literalReference(document, page, near.line));
+      if (!near.code && covering)
+        references.push(...covering.lines.map(text => literalReference(document, page, text)));
+      const code = near.code ?? covering?.code;
       found.push({
         kind,
         base,
         label: extraTitle ? `${base} — ${extraTitle}` : base,
-        ...(near.code ? { componentCode: near.code } : {}),
+        ...(code ? { componentCode: code } : {}),
         aliases: [...new Set([line, `${base}${cleanedTail ? ` — ${cleanedTail}` : ""}`])],
         references,
       });
@@ -258,13 +294,16 @@ function collectPage(
       const references = [literalReference(document, page, original)];
       if (near.line && near.line.trim() !== original)
         references.push(literalReference(document, page, near.line));
+      if (!near.code && covering)
+        references.push(...covering.lines.map(text => literalReference(document, page, text)));
+      const code = near.code ?? covering?.code;
       const kind = /^(?:component|unit)$/i.test(labelled[1])
         ? (labelled[1].toLowerCase() as SourceAssessmentKind)
         : "assessment";
       found.push({
         kind,
         label: name,
-        ...(near.code ? { componentCode: near.code } : {}),
+        ...(code ? { componentCode: code } : {}),
         references,
       });
       continue;
@@ -451,6 +490,7 @@ export async function discoverSourceAssessments(
   const warnings: string[] = [];
   let qualificationAmbiguity = false;
   let resolution: AssessmentScopeResolution | undefined;
+  let scopeIssue: AssessmentDiscoveryResult["scopeIssue"];
   const found = documents
     .flatMap((document) => {
       const edition = sourceEdition(document.pages);
@@ -467,7 +507,11 @@ export async function discoverSourceAssessments(
       if (scoped.ambiguous) {
         qualificationAmbiguity = true;
         resolution ??= scoped.resolution;
-        if (scoped.reason) warnings.push(scoped.reason);
+        if (scoped.reason) {
+          warnings.push(scoped.reason);
+          if (!scopeIssue || (scoped.conflict && !scopeIssue.conflict))
+            scopeIssue = { message: scoped.reason, ...(scoped.conflict ? { conflict: true } : {}) };
+        }
         // A known qualification must not receive choices from an unpartitioned
         // AS/A-level comparison table. The student can supply its assessment brief.
         if (scope.qualification?.trim()) return [];
@@ -647,6 +691,7 @@ export async function discoverSourceAssessments(
       ],
       needsManualEntry: true,
       ambiguous: true,
+      ...(scopeIssue ? { scopeIssue } : {}),
     };
   const candidates = await Promise.all(
     collapsed.map(async (assessment) => {
@@ -706,7 +751,7 @@ export async function discoverSourceAssessments(
       };
     }),
   );
-  if (!candidates.length)
+  if (!candidates.length && !scopeIssue?.conflict)
     warnings.push(
       "We could not find a clear assessment heading in these sources. Enter the exact assessment name from your brief so it can be checked.",
     );
@@ -716,6 +761,7 @@ export async function discoverSourceAssessments(
     warnings: [...new Set(warnings)],
     needsManualEntry: !candidates.length,
     ambiguous,
+    ...(scopeIssue ? { scopeIssue } : {}),
     ...(resolution ? { resolution } : {}),
   };
 }
