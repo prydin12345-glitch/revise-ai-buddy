@@ -308,6 +308,90 @@ describe("owned assessment identity and manually confirmed component codes", () 
   });
 
   it.each([
+    [{ qualification: "AS", course: "AS Business" }, /source qualification does not match/i],
+    [{ course: "8BS0" }, /source course code does not match/i],
+  ])("explains a scope contradiction and offers choices after correcting %j", async (scope, reason) => {
+    const pages = businessPages(true);
+    const input = { ...await inputFor(pages), selectedAssessmentId: undefined, reviewAssessment: true as const };
+    const fixture = runtime(pages);
+    const blocked = await prepareSourceJob(owner, {
+      ...input, identity: { ...input.identity, ...scope },
+    }, fixture.deps);
+
+    expect(blocked).toMatchObject({
+      stage: "needs_details", assessmentReview: true, assessmentScopeConflict: true,
+      needs: [expect.stringMatching(reason)], canAdvance: false,
+    });
+    expect(blocked.assessmentChoices).toBeUndefined();
+    expect(blocked.canIdentifyAssessment).toBeUndefined();
+    await expect(answerSourceJob(owner, input.requestId, {
+      revision: blocked.revision!, answers: { assessment: "Paper 1" },
+    }, fixture.deps)).rejects.toThrow(reason);
+    expect(await advanceSourceJob(owner, input.requestId, fixture.deps)).toEqual(blocked);
+
+    const corrected = await prepareSourceJob(owner, {
+      ...input, requestId: crypto.randomUUID(),
+    }, fixture.deps);
+    expect(corrected.assessmentScopeConflict).toBeUndefined();
+    expect(corrected.assessmentChoices).toHaveLength(3);
+    const paper = corrected.assessmentChoices!.find(choice => choice.componentCode === "9BS0/01")!;
+    expect(paper).toMatchObject({ courseCode: "9BS0" });
+    expect(await answerSourceJob(owner, corrected.jobId, {
+      revision: corrected.revision!, answers: { assessment: paper.id },
+    }, fixture.deps)).toMatchObject({ stage: "identifying", assessmentConfirmed: true });
+    expect(fixture.model).not.toHaveBeenCalled();
+    expect(fixture.memory.reservations).toBe(0);
+  });
+
+  it("explains a mixed comparison without presenting it as a course contradiction", async () => {
+    const input = { ...(await inputFor()), selectedAssessmentId: undefined, reviewAssessment: true as const };
+    const fixture = runtime(["AS and A-level Business\nPaper 1\n70 marks\nPaper 1\n100 marks"]);
+    const prepared = await prepareSourceJob(owner, input, fixture.deps);
+    expect(prepared).toMatchObject({
+      stage: "needs_details", assessmentReview: true,
+      needs: [expect.stringMatching(/could not separate|assessment overview/i)],
+    });
+    expect(prepared.assessmentScopeConflict).toBeUndefined();
+    expect(prepared.assessmentChoices).toBeUndefined();
+    expect(prepared.canIdentifyAssessment).toBeUndefined();
+    expect(fixture.model).not.toHaveBeenCalled();
+  });
+
+  it("rebinds a previously offered choice when the owned cover now yields its literal paper code", async () => {
+    const title = `Paper 1: ${titles[0]}`;
+    const oldText = `Examination board\nBusiness\nAdvanced\n${title}\n${paperOneFacts}`;
+    const cover = oldText.replace(title, `Paper reference: 9BS0/01\n${title}`);
+    const input = { ...await inputFor([cover]), selectedAssessmentId: undefined, reviewAssessment: true as const };
+    const fixture = runtime([cover]);
+    const current = await prepareSourceJob(owner, input, fixture.deps);
+    expect(current.assessmentChoices?.[0]).toMatchObject({ componentCode: "9BS0/01" });
+
+    const record = fixture.memory.records.get(ownerKey(owner, input.requestId))!;
+    const oldChoices = await discoverSourceAssessments([{
+      id: "upload-1", checksum: record.data.retainedDocuments![0].checksum, pages: [oldText],
+    }], record.data.identity);
+    const previous = oldChoices.candidates[0];
+    expect(previous).toMatchObject({ canonicalComponent: "Paper 1" });
+    expect(previous.id).not.toBe(current.assessmentChoices![0].id);
+    record.data.assessmentChoices = [{
+      id: previous.id, label: previous.label, kind: previous.kind, canonicalComponent: previous.canonicalComponent,
+    }];
+    record.data.suggestedAssessmentId = previous.id;
+    record.data.missingItems![0].choices = [{ value: previous.id, label: previous.label }];
+
+    const confirmed = await answerSourceJob(owner, input.requestId, {
+      revision: current.revision!, answers: { assessment: previous.id },
+    }, fixture.deps);
+    expect(confirmed).toMatchObject({
+      stage: "identifying", identity: { component: "9BS0/01" },
+      confirmedAssessmentId: current.assessmentChoices![0].id, assessmentChoices: current.assessmentChoices,
+    });
+    expect(fixture.parsePdf).toHaveBeenCalledOnce();
+    expect(fixture.model).not.toHaveBeenCalled();
+    expect(fixture.memory.reservations).toBe(0);
+  });
+
+  it.each([
     [{ courseCode: "9BS1" }, /course code differs/i],
     [{ manualComponentCode: { value: "9BS0/02", confirmed: true as const } }, /different assessment/i],
     [{ answers: { assessment: "A heading absent from the syllabus" } }, /not found/i],
