@@ -1549,6 +1549,23 @@ it("keeps the attachment and receipt when going back to the syllabus before conf
   expect(calls[1]).toMatchObject({ jobId: calls[0].requestId, answers: { assessment: assessment.id } });
 });
 
+it("clears a display name without reopening the confirmed source receipt", async () => {
+  const { calls, assessment } = await assessmentReviewFixture({ code: "9BS0/01" });
+  editAssessmentDetails();
+  fireEvent.change(screen.getByLabelText("Assessment display name"), { target: { value: "Business revision" } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  await screen.findByRole("button", { name: "Read assessment" });
+  expect(within(screen.getByRole("complementary", { name: "Build summary" })).getByText("Business revision")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  editAssessmentDetails();
+  fireEvent.change(screen.getByLabelText("Assessment display name"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  expect(await screen.findByRole("button", { name: "Read assessment" })).toBeEnabled();
+  expect(within(screen.getByRole("complementary", { name: "Build summary" })).getByText(assessment.label)).toBeVisible();
+  expect(calls.map(call => call.action)).toEqual(["prepare_source", "answer_source"]);
+});
+
 it("drops a cleared optional manual course code and keeps the same uploaded source", async () => {
   const { calls } = await assessmentReviewFixture();
   editAssessmentDetails();

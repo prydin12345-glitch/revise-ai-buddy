@@ -116,7 +116,7 @@ const enterManualAssessment = (value: string) => {
     target: { value },
   });
 };
-const useReviewedSource = () => {
+const openReviewedSource = () => {
   fireEvent.click(screen.getByRole("button", { name: "Use course settings or a reviewed source" }));
 };
 const chooseOcrPaper3 = () => {
@@ -129,7 +129,7 @@ const chooseOcrPaper3 = () => {
 };
 async function approvedReview(api: BuilderApi, initialMode?: "short_practice") {
   render(<ExamProfileBuilder {...props} initialMode={initialMode} api={api} />);
-  useReviewedSource();
+  openReviewedSource();
   chooseOcrPaper3();
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   fireEvent.click(screen.getByRole("button", { name: "Yes, build it" }));
@@ -166,7 +166,7 @@ it.each([false, true])("new modal builder uses full paper when initialBuilder is
     initialBuilder={initialBuilder} />);
   if (!initialBuilder) fireEvent.click(screen.getByRole("button", { name: "Build profile for me" }));
   expect(screen.getByRole("heading", { name: "Add your syllabus" })).toBeVisible();
-  useReviewedSource();
+  openReviewedSource();
   expect(screen.getByText("Full paper profile.")).toBeVisible();
   expect(screen.queryByLabelText("Assessment mode")).not.toBeInTheDocument();
   chooseOcrPaper3();
@@ -180,7 +180,7 @@ it.each([false, true])("new modal builder uses full paper when initialBuilder is
 });
 it.each(["full_mock", "short_practice", "custom"] as const)("only offers approved presets compatible with %s", mode => {
   render(<ExamProfileBuilder {...props} initialMode={mode} api={vi.fn()} />);
-  useReviewedSource();
+  openReviewedSource();
   fireEvent.click(screen.getByText("Advanced details", { selector: "summary" }));
   const options = within(screen.getByLabelText("Approved preset")).getAllByRole("option");
   const ids = options.slice(1).map(option => (option as HTMLOptionElement).value);
@@ -300,7 +300,7 @@ it("invalid edited mark totals block confirmation rather than becoming generatio
 it("a source-backed unsupported course opens the subtopic editor with no approval star", async () => {
   const r = memoryApi();
   render(<ExamProfileBuilder {...props} api={r.api} />);
-  useReviewedSource();
+  openReviewedSource();
   fireEvent.click(screen.getByText("Advanced details", { selector: "summary" }));
   fireEvent.change(screen.getByLabelText("Registered source"), { target: { value: "pearson-9bi0-01-issue4" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
@@ -332,7 +332,7 @@ it("missing source requires explicit choice and never starts a model-backed prop
   expect(screen.getByRole("heading", { name: "Add your syllabus" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Find assessments" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "General practice without a syllabus" })).not.toBeInTheDocument();
-  useReviewedSource();
+  openReviewedSource();
   enterManualAssessment("Final");
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(
@@ -385,7 +385,7 @@ it("a cancelled in-flight response cannot reopen preview or save a profile", asy
   const view = render(
     <ExamProfileBuilder {...props} onOpenChange={closed} api={api} />,
   );
-  useReviewedSource();
+  openReviewedSource();
   chooseOcrPaper3();
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   fireEvent.click(screen.getByRole("button", { name: "Yes, build it" }));
@@ -415,7 +415,7 @@ it("a transport interruption checks the original receipt without another proposa
       throw Error("Transport interrupted");
     };
   render(<ExamProfileBuilder {...props} api={api} />);
-  useReviewedSource();
+  openReviewedSource();
   chooseOcrPaper3();
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   fireEvent.click(screen.getByRole("button", { name: "Yes, build it" }));
