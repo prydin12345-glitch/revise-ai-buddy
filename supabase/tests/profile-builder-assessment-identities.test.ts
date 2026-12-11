@@ -5,7 +5,9 @@ import {
   answerSourceJob,
   confirmSourceJob,
   getSourceJob,
+  identifySourceJob,
   prepareSourceJob,
+  SourceQuotaUnavailable,
   sourceJobRequestSchema,
   type SourceJobDeps,
   type SourceJobView,
@@ -126,6 +128,40 @@ function runtime(pages = businessPages()) {
   return { memory, parsePdf, model, deps };
 }
 
+function internationalFixture() {
+  const firstHeading = "Dissertation de printemps";
+  const secondHeading = "Commentaire de texte";
+  const firstRules = "Duration: 90 minutes\nTotal marks: 40";
+  const secondRules = "Duration: 180 minutes\nTotal marks: 100";
+  const pages = [["Épreuves", firstHeading, firstRules, secondHeading, secondRules].join("\n")];
+  const input = {
+    action: "prepare_source" as const,
+    requestId: crypto.randomUUID(),
+    identity: { ...businessIdentity, country: "FR", educationSystem: "France", qualification: "Lycée",
+      subject: "French literature", organisation: "School", course: "Not verified", component: "Not verified" },
+    specificationVersionIntent: "source" as const,
+    mode: "short_practice" as const,
+    reviewAssessment: true as const,
+    uploads: [{
+      contentType: "application/pdf" as const,
+      base64: Buffer.from("%PDF-1.7\n" + JSON.stringify(pages)).toString("base64"),
+    }],
+  };
+  const { memory, deps, parsePdf } = runtime(pages);
+  const model = vi.fn<SourceJobDeps["model"]>(async (_system, _payload, _timeout, stage) => {
+    if (stage !== "identification") throw new Error("The content read is outside this identity test.");
+    return {
+      value: {
+        choices: [firstHeading, secondHeading, "Unsupported heading"].map(heading => ({
+          documentId: "upload-1", page: 1, heading, kind: "assessment",
+        })),
+      },
+      promptTokens: 7, completionTokens: 3,
+    };
+  });
+  return { input, deps: { ...deps, model }, memory, parsePdf, model, firstHeading, secondHeading, firstRules, secondRules };
+}
+
 async function expectBlockedBeforeModel(input: any, fixture: ReturnType<typeof runtime>) {
   let result: SourceJobView | undefined, error: unknown;
   try { result = await prepareSourceJob(owner, input, fixture.deps); }
@@ -137,6 +173,191 @@ async function expectBlockedBeforeModel(input: any, fixture: ReturnType<typeof r
 }
 
 describe("owned assessment identity and manually confirmed component codes", () => {
+  it("uses explicit, owned, bounded identification once and isolates verified international sibling headings", async () => {
+    const { input, deps, memory, model, parsePdf, firstHeading, secondHeading, firstRules, secondRules } = internationalFixture();
+    const pending = await prepareSourceJob(owner, input, deps);
+    expect(pending).toMatchObject({ stage: "needs_details", canIdentifyAssessment: true });
+    expect(pending.assessmentChoices).toBeUndefined();
+    await expect(identifySourceJob(crypto.randomUUID(), input.requestId, pending.revision!, deps)).rejects.toThrow(/not found/i);
+    expect(await advanceSourceJob(owner, input.requestId, deps)).toEqual(pending);
+    expect(model).not.toHaveBeenCalled();
+    expect(memory.reservations).toBe(0);
+
+    const identified = await identifySourceJob(owner, input.requestId, pending.revision!, deps);
+    expect(identified.stage).toBe("needs_details");
+    expect(identified.canIdentifyAssessment).toBeUndefined();
+    expect(identified.assessmentChoices?.map(choice => choice.label)).toEqual([secondHeading, firstHeading]);
+    expect(model).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.any(Object), 12_000, "identification");
+    expect(await identifySourceJob(owner, input.requestId, pending.revision!, deps)).toEqual(identified);
+    await expect(identifySourceJob(owner, input.requestId, identified.revision!, deps)).rejects.toThrow(/current assessment/i);
+
+    const selected = await answerSourceJob(owner, input.requestId, {
+      revision: identified.revision!,
+      answers: { assessment: identified.assessmentChoices![1].id },
+    }, deps);
+    expect(selected).toMatchObject({ stage: "identifying", assessmentName: firstHeading });
+    const checkpoint = memory.records.get(ownerKey(owner, input.requestId))!;
+    const scope = checkpoint.data.chunks.flatMap(chunk => chunk.sources.flatMap(source => source.pages.map(page => page.text))).join("\n");
+    expect(scope).toContain(firstRules);
+    expect(scope).not.toContain(secondHeading);
+    expect(scope).not.toContain(secondRules);
+    expect(parsePdf).toHaveBeenCalledOnce();
+    expect(model).toHaveBeenCalledOnce();
+    expect(checkpoint.callIntents).toBe(1);
+  });
+
+  it("keeps the paid identification action unavailable when it would reduce the full read budget", async () => {
+    const { input, deps, memory, model } = internationalFixture();
+    await prepareSourceJob(owner, input, deps);
+    memory.records.get(ownerKey(owner, input.requestId))!.activeMs = 24_000;
+    const pending = await getSourceJob(owner, input.requestId, deps);
+    expect(pending.stage).toBe("needs_details");
+    expect(pending.canIdentifyAssessment).toBeUndefined();
+    await expect(identifySourceJob(owner, input.requestId, pending.revision!, deps)).rejects.toThrow(/current assessment/i);
+    expect(model).not.toHaveBeenCalled();
+    expect(memory.reservations).toBe(0);
+  });
+
+  it("reports an uncertain optional provider attempt and keeps the manual heading route available", async () => {
+    const { input, deps, memory, model, firstHeading } = internationalFixture();
+    model.mockRejectedValueOnce(new Error("provider timed out"));
+    const pending = await prepareSourceJob(owner, input, deps);
+    const uncertain = await identifySourceJob(owner, input.requestId, pending.revision!, deps);
+    expect(uncertain).toMatchObject({ stage: "needs_details", assessmentReview: true, needs: [expect.stringMatching(/may have been charged/)] });
+    expect(uncertain.canIdentifyAssessment).toBeUndefined();
+    expect(await identifySourceJob(owner, input.requestId, pending.revision!, deps)).toEqual(uncertain);
+    const manual = await answerSourceJob(owner, input.requestId, {
+      revision: uncertain.revision!, answers: { assessment: firstHeading },
+    }, deps);
+    expect(manual).toMatchObject({ stage: "identifying", assessmentName: firstHeading });
+    expect(model).toHaveBeenCalledOnce();
+    expect(memory.usage).toEqual([expect.objectContaining({ outcome: "unknown_provider_cost" })]);
+    expect(memory.records.get(ownerKey(owner, input.requestId))).toMatchObject({
+      callIntents: 1, data: { identityAssistCallStarted: true },
+    });
+  });
+
+  it("keeps identification reservation failures out of the provider-call receipt", async () => {
+    const { input, deps, memory, model, firstHeading } = internationalFixture();
+    const reserve = vi.spyOn(memory.store, "reserve").mockRejectedValueOnce(new SourceQuotaUnavailable());
+    const pending = await prepareSourceJob(owner, input, deps);
+    const denied = await identifySourceJob(owner, input.requestId, pending.revision!, deps);
+    expect(denied).toMatchObject({
+      stage: "needs_details", assessmentReview: true, needs: [expect.stringMatching(/no AI call was made/i)],
+    });
+    expect(await identifySourceJob(owner, input.requestId, pending.revision!, deps)).toEqual(denied);
+    expect(denied.canIdentifyAssessment).toBeUndefined();
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(memory.reservations).toBe(0);
+    expect(memory.usage).toEqual([]);
+    expect(model).not.toHaveBeenCalled();
+    const manual = await answerSourceJob(owner, input.requestId, {
+      revision: denied.revision!, answers: { assessment: firstHeading },
+    }, deps);
+    expect(manual).toMatchObject({ stage: "identifying", assessmentName: firstHeading });
+    const record = memory.records.get(ownerKey(owner, input.requestId))!;
+    expect(record.callIntents).toBe(0);
+    expect(record.data.identityAssistCallStarted).toBeUndefined();
+  });
+
+  it("holds the guided book at assessment confirmation and reuses its parsed pages for one content read", async () => {
+    const pages = businessPages(true);
+    const input = { ...await inputFor(pages), reviewAssessment: true as const };
+    const fixture = runtime(pages);
+    const pending = await prepareSourceJob(owner, input, fixture.deps);
+    expect(pending).toMatchObject({
+      stage: "needs_details", guidedAssessment: true, assessmentReview: true,
+      suggestedAssessmentId: input.selectedAssessmentId,
+    });
+    expect(pending.assessmentChoices).toHaveLength(3);
+    expect(await advanceSourceJob(owner, input.requestId, fixture.deps)).toEqual(pending);
+    expect(await getSourceJob(owner, input.requestId, fixture.deps)).toEqual(pending);
+    expect(fixture.model).not.toHaveBeenCalled();
+    expect(fixture.memory.reservations).toBe(0);
+
+    const selected = await answerSourceJob(owner, input.requestId, {
+      revision: pending.revision!, answers: { assessment: "Paper 1" },
+      assessmentName: "October revision", courseCode: "9BS0",
+      manualComponentCode: { value: "9BS0/01", confirmed: true },
+    }, fixture.deps);
+    expect(selected).toMatchObject({
+      stage: "identifying", assessmentConfirmed: true, assessmentName: "October revision",
+      confirmedAssessmentId: input.selectedAssessmentId,
+      assessmentChoices: pending.assessmentChoices,
+      manualComponentCode: { value: "9BS0/01", status: "source_verified" },
+      manualCourseCode: { value: "9BS0", status: "source_verified" },
+    });
+    expect(await getSourceJob(owner, input.requestId, fixture.deps)).toEqual(selected);
+    expect(await answerSourceJob(owner, input.requestId, {
+      revision: pending.revision!, answers: { assessment: "Paper 2" },
+    }, fixture.deps)).toEqual(selected);
+    expect(fixture.parsePdf).toHaveBeenCalledOnce();
+    expect(fixture.model).not.toHaveBeenCalled();
+    expect(fixture.memory.reservations).toBe(0);
+
+    const read = await advanceSourceJob(owner, input.requestId, fixture.deps);
+    expect(read, JSON.stringify(read)).toMatchObject({
+      stage: "ready", assessmentFacts: { marks: 6, durationMinutes: 30, topicCount: 2 },
+    });
+    expect(JSON.stringify(fixture.model.mock.calls[0][1])).not.toContain("12 marks; 60 minutes.");
+    expect(await advanceSourceJob(owner, input.requestId, fixture.deps)).toEqual(read);
+    expect(fixture.model).toHaveBeenCalledOnce();
+    await confirmSourceJob(owner, input.requestId, { identity: read.identity!, mode: read.mode }, fixture.deps);
+    expect((await advanceSourceJob(owner, input.requestId, fixture.deps)).stage).toBe("complete");
+    expect(fixture.model).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [{ courseCode: "9BS1" }, /course code differs/i],
+    [{ manualComponentCode: { value: "9BS0/02", confirmed: true as const } }, /different assessment/i],
+    [{ answers: { assessment: "A heading absent from the syllabus" } }, /not found/i],
+  ])("holds the assessment for a corrected confirmation after rejecting %j", async (changes, message) => {
+    const pages = businessPages(true);
+    const input = { ...await inputFor(pages), reviewAssessment: true as const };
+    const fixture = runtime(pages);
+    const pending = await prepareSourceJob(owner, input, fixture.deps);
+    await expect(answerSourceJob(owner, input.requestId, {
+      revision: pending.revision!, answers: { assessment: "Paper 1" }, ...changes,
+    }, fixture.deps)).rejects.toThrow(message);
+    const stillPending = await getSourceJob(owner, input.requestId, fixture.deps);
+    expect(stillPending).toMatchObject({
+      stage: "needs_details", assessmentReview: true, assessmentChoices: pending.assessmentChoices,
+    });
+    expect(fixture.model).not.toHaveBeenCalled();
+    const corrected = await answerSourceJob(owner, input.requestId, {
+      revision: stillPending.revision!, answers: { assessment: "Paper 1" },
+    }, fixture.deps);
+    expect(corrected.stage).toBe("identifying");
+  });
+
+  it("reuses same-owner guided evidence only for the confirmed paper and unchanged documents", async () => {
+    const pages = businessPages(true);
+    const input = { ...await inputFor(pages), reviewAssessment: true as const };
+    const fixture = runtime(pages);
+    for (const requestId of [input.requestId, crypto.randomUUID()]) {
+      const preflight = await prepareSourceJob(owner, { ...input, requestId }, fixture.deps);
+      const selected = await answerSourceJob(owner, requestId, {
+        revision: preflight.revision!, answers: { assessment: "Paper 1" },
+      }, fixture.deps);
+      expect(selected.stage).toBe("identifying");
+      const checked = await advanceSourceJob(owner, requestId, fixture.deps);
+      expect(checked, JSON.stringify(checked)).toMatchObject({
+        stage: "ready", assessmentFacts: { marks: 6 },
+      });
+    }
+    expect(fixture.model).toHaveBeenCalledOnce();
+
+    const requestId = crypto.randomUUID();
+    const preflight = await prepareSourceJob(owner, { ...input, requestId }, fixture.deps);
+    const different = await answerSourceJob(owner, requestId, {
+      revision: preflight.revision!, answers: { assessment: "Paper 2" },
+    }, fixture.deps);
+    expect(different.stage).toBe("identifying");
+    await advanceSourceJob(owner, requestId, fixture.deps);
+    expect(fixture.model).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(fixture.model.mock.calls[1][1])).toContain("12 marks; 60 minutes.");
+  });
+
   it.each(["Paper 1", `Paper 1 — ${titles[0]}`, `Paper 1 — ${titles[0]} (9BS0/01)`, "9bs0 / 01"])("accepts source-proven alias %s for selected 9BS0/01 without spending a repair call", async alias => {
     const pages = businessPages(true), input = await inputFor(pages), fixture = runtime(pages);
     const original = fixture.model.getMockImplementation()!;

@@ -246,6 +246,61 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 afterAll(() => { vi.unstubAllGlobals(); });
 
 describe("actual AI profile editor → client → handler → owned save → reopen", () => {
+  it("reviews a locally identified upload before one paid read, then saves the drafted profile", async () => {
+    const r = runtime();
+    const displayName = "My marketing assessment";
+    render(<ExamProfileBuilder {...props} />);
+    expect(screen.getByRole("heading", { name: "Add your syllabus" })).toBeVisible();
+    const bytes = new TextEncoder().encode(r.documentText);
+    fireEvent.change(screen.getByLabelText("Syllabus or assessment brief"), { target: { files: [{
+      name: "business-wizard.txt", type: "text/plain", size: bytes.length, arrayBuffer: async () => bytes.buffer,
+    }] } });
+    await within(screen.getByRole("complementary", { name: "Build summary" })).findByText("business-wizard.txt");
+    expect(r.provider).toHaveLength(0);
+    expect(r.memory.reservations).toBe(0);
+    fireEvent.click(await screen.findByRole("button", { name: "Find assessments" }));
+
+    const selected = await screen.findByRole("radio", { name: /Paper 1.*Marketing/ });
+    fireEvent.click(selected);
+    fireEvent.click(screen.getByText("Edit assessment details", { exact: true }));
+    fireEvent.change(screen.getByLabelText("Assessment display name"), { target: { value: displayName } });
+    const inspection = r.calls.find(call => call.input.action === "prepare_source")!;
+    expect(inspection.input).toMatchObject({ reviewAssessment: true });
+    expect(inspection.result.body.job).toMatchObject({ stage: "needs_details", assessmentReview: true });
+    expect(inspection.input.uploads).toHaveLength(1);
+    const requestId = inspection.input.requestId;
+    expect(r.calls.map(call => call.input.action)).toEqual(["prepare_source"]);
+    expect(r.provider).toHaveLength(0);
+    expect(r.memory.reservations).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+
+    const read = await screen.findByRole("button", { name: "Read assessment" });
+    expect(r.provider).toHaveLength(0);
+    fireEvent.click(read);
+    const draft = await screen.findByRole("button", { name: "Review profile" });
+    expect(r.calls.map(call => call.input.action)).toEqual(["prepare_source", "answer_source", "advance_source"]);
+    expect(r.calls[1].input).toMatchObject({
+      jobId: requestId, answers: { assessment: expect.any(String) }, assessmentName: displayName,
+    });
+    expect(r.calls[1].input).not.toHaveProperty("uploads");
+    expect(r.calls[1].input).not.toHaveProperty("manualComponentCode");
+    expect(r.provider).toHaveLength(1);
+    fireEvent.click(draft);
+
+    const editor = await screen.findByRole("region", { name: "AI exam profile editor" });
+    expect(within(editor).getByRole("heading", { name: displayName })).toBeVisible();
+    const saved = await save(r, "Save profile");
+    expect(saved.profile_name).toBe(displayName);
+    expect(saved.profile_template.template.identity).toMatchObject({ course: "9BS0", component: "9BS0/01" });
+    expect(saved.profile_template.template.topics).toEqual(topics);
+    expect(saveInput(r).input.proposalId).toBe(requestId);
+    expect(r.calls.map(call => call.input.action)).toEqual([
+      "prepare_source", "answer_source", "advance_source", "confirm_source", "advance_source", "save",
+    ]);
+    expect(r.provider).toHaveLength(2);
+    expect(r.memory.reservations).toBe(1);
+  });
+
   it.each([
     ["interrupted", "The AI response was interrupted while reading the assessment."],
     ["busy", "The AI service limited requests while reading the assessment."],
