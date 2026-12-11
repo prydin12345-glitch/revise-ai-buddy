@@ -3096,7 +3096,7 @@ export function ExamProfileBuilder({
                 )}
               </div>
             ) : isAIReview && template && proposal ? (
-              <AIProfileReview template={template} evidence={proposal.evidence} name={name}
+              <AIProfileReview template={template} evidence={proposal.evidence} name={name} focusHeadingOnMount={uploadWizard}
                 onNameChange={value => { setName(value); setError(""); }} onClose={close}
                 disabled={busy || !proposalId} settings={aiSettings} source={aiSource}
                 onRenameTopic={(topic, label, notes) => changeTopics(current => editProfileTopic(current, topic, label, notes))}
