@@ -124,6 +124,8 @@ export interface AssessmentProfileChoice {
   label: string;
   code?: string | null;
   detail?: string | null;
+  group?: string;
+  disabled?: boolean;
 }
 
 export function AssessmentProfileChoices({
@@ -140,6 +142,31 @@ export function AssessmentProfileChoices({
   label?: string;
 }) {
   const group = useId();
+  const optionLabel = (option: AssessmentProfileChoice) =>
+    [option.label, option.detail].filter(Boolean).join(" · ");
+
+  if (options.length > 8) {
+    const groups = new Map<string, AssessmentProfileChoice[]>();
+    for (const option of options) {
+      const title = option.group ?? "";
+      const choices = groups.get(title) ?? [];
+      choices.push(option);
+      groups.set(title, choices);
+    }
+    const selectOptions = (choices: AssessmentProfileChoice[]) => choices.map(option => (
+      <option key={option.id} value={option.id} disabled={option.disabled}>{optionLabel(option)}</option>
+    ));
+    return <div className="grid min-w-0 gap-1.5">
+      <label htmlFor={group} className="text-sm font-medium">{label}</label>
+      <select id={group} value={selectedId ?? ""} onChange={event => onSelect(event.target.value)} disabled={disabled}
+        className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <option value="" disabled>Select an assessment</option>
+        {[...groups].map(([title, choices]) => title
+          ? <optgroup key={title} label={title}>{selectOptions(choices)}</optgroup>
+          : selectOptions(choices))}
+      </select>
+    </div>;
+  }
 
   return (
     <fieldset disabled={disabled} className="grid min-w-0 gap-2">
@@ -152,7 +179,7 @@ export function AssessmentProfileChoices({
             className={cn(
               "flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5 transition-colors hover:border-primary/60 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background",
               selected && "border-primary/70 bg-primary/[0.06]",
-              disabled && "pointer-events-none opacity-70",
+              (disabled || option.disabled) && "pointer-events-none opacity-70",
             )}
           >
             <input
@@ -160,6 +187,7 @@ export function AssessmentProfileChoices({
               name={group}
               value={option.id}
               checked={selected}
+              disabled={option.disabled}
               onChange={() => onSelect(option.id)}
               className="size-4 shrink-0 accent-primary focus-visible:outline-none"
             />
