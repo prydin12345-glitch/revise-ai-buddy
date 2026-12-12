@@ -225,7 +225,7 @@ export function validateEvidence(
   if (e.facts.durationMinutes !== null) {
     const s = supporting("durationMinutes"),
       h = s.match(
-        /(\d+)\s*(?:hours?|hr|h)\b(?:\s+and)?(?:\s*(\d+)\s*(?:minutes?|mins?|min|m)\b)?/i,
+        /(\d+)\s*[-\u2010-\u2015]?\s*(?:hours?|hr|h)\b(?:\s+and)?(?:\s*(\d+)\s*[-\u2010-\u2015]?\s*(?:minutes?|mins?|min|m)\b)?/i,
       ),
       total = h ? Number(h[1]) * 60 + Number(h[2] ?? 0) : null;
     if (
@@ -324,17 +324,24 @@ export function validateEvidence(
     .join(" ");
   const optionalExamSelection =
     /\b(?:choose|select|answer)\s+(?:(?:any|either|only|one|two|three|four|five|six|\d+)\s+){1,3}(?:of\s+)?(?:the\s+)?(?:following\s+)?(?:questions?|sections?)\b|\beither\s+(?:question|section)\s+[a-z0-9]+\s+or\s+(?:(?:question|section)\s+)?[a-z0-9]+\b|\banswer\s+question\s*\d+\s+or\s+(?:question\s*)?\d+\b|\banswer\s+all\s+questions[^.!?]{0,100}\band\s+(?:only\s+)?(?:one|two|three|\d+)\s+questions?\s+from\b|\b(?:except|excluding)\s+questions?\s*\d+/i;
+  const counts: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+  const count = (value: string) => counts[value.toLowerCase()] ?? Number(value);
+  const quotesQuestionChoice = (text: string) => [...text.matchAll(
+    /\b(one|two|three|four|five|six|\d{1,2})(?:\s+(questions?|essays?))?\s+from\s+(one|two|three|four|five|six|\d{1,2})\b(?:\s+(questions?|essays?))?/gi,
+  )].some(([, taken, questionBefore, offered, questionAfter]) =>
+    !!(questionBefore || questionAfter) && count(taken) > 0 && count(taken) < count(offered),
+  );
   if (
     e.facts.selection === "all_compulsory" &&
     (!/answer all|all (?:questions|compulsory)|every question/i.test(
       selection,
     ) ||
-      optionalExamSelection.test(selectionContext))
+      optionalExamSelection.test(selectionContext) || quotesQuestionChoice(selectionContext))
   )
     throw Error("Selection rule contradicts its evidence.");
   if (
     e.facts.selection === "optional" &&
-    !/choose|either|optional|answer (?:any|only) /i.test(selection)
+    !/choose|either|optional|answer (?:any|only) /i.test(selection) && !quotesQuestionChoice(selection)
   )
     throw Error("Optional rule contradicts its evidence.");
   const formats = new Set(

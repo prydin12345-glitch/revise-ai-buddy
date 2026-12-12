@@ -629,3 +629,55 @@ describe("source assessment discovery without AI", () => {
     expect(many.warnings.join()).toMatch(/too many/);
   });
 });
+
+describe("referenced assessment options in a shared specification", () => {
+  const pages = [
+    "AS and A-level Studies\nAS (4821)\nA-level (4822)",
+    ["2 Specification at a glance", "2.1 Subject content", "Component 1: Period study",
+      "1A Community records, 1900–1980 (page 10)", "1B Regional archives, 1850–1940 (A-level only) (page 11)",
+      "Component 2: Comparative study", "2A Local decision-making and reporting (page 12)"].join("\n"),
+    ["2.2 AS", "Component 1: Period study", "Written exam: 90 minutes", "• 50 marks", "50% of AS",
+      "1A Community records, 1900–1940", "Component 2: Comparative study", "Written exam: 90 minutes", "• 50 marks", "50% of AS"].join("\n"),
+    ["2.3 A-level", "Component 1: Period study", "Written exam: 150 minutes", "• 80 marks", "40% of A-level",
+      "Component 2: Comparative study", "Written exam: 150 minutes", "• 80 marks", "40% of A-level"].join("\n"),
+    ["3 Subject content", "1A Community records, 1900–1980", "Part one: Five archives", "10"].join("\n"),
+    ["1B Regional archives, 1850–1940 (A-level only)", "Archives and collections", "11"].join("\n"),
+    ["2A Local decision-making and reporting", "Evidence and conclusions", "12"].join("\n"),
+    ["Component 3: Personal project – non-exam assessment (A-level only)", "A written project.",
+      "Paper 1 (Period Study) Paper 2 (Comparative Study)"].join("\n"),
+  ];
+
+  it("offers literal compact codes and the declared course, replacing generic parents", async () => {
+    const result = await discoverSourceAssessments([doc(pages)], { qualification: "A-level", course: "4822" });
+    expect(result.ambiguous).toBe(false);
+    expect(result.candidates.map(choice => choice.label)).toEqual([
+      "1A Community records, 1900–1980", "1B Regional archives, 1850–1940",
+      "2A Local decision-making and reporting", "Component 3 — Personal project",
+    ]);
+    const first = resolveSourceAssessment(result.candidates, "1A");
+    expect(first).toMatchObject({
+      canonicalComponent: "1A", courseCode: "4822", courseCodeReference: { page: 1, quote: "A-level (4822)" },
+      assessmentOption: { parentComponent: "Component 1", headings: [{ page: 5, quote: "1A Community records, 1900–1980" }] },
+    });
+    expect(resolveSourceAssessment(result.candidates, "Component 1")).toBeNull();
+    expect(result.candidates.at(-1)?.nonExamAssessment).toBe(true);
+  });
+
+  it("offers the shorter literal AS label and retains excluded sibling boundaries without offering them", async () => {
+    const result = await discoverSourceAssessments([doc(pages)], { qualification: "AS" });
+    expect(result.candidates.map(choice => [choice.label, choice.courseCode])).toEqual([
+      ["1A Community records, 1900–1940", "4821"], ["2A Local decision-making and reporting", "4821"],
+    ]);
+    expect(result.optionHeadings?.map(({ componentCode, reference }) => [componentCode, reference.page])).toEqual([
+      ["1A", 5], ["1B", 6], ["2A", 7],
+    ]);
+    expect(resolveSourceAssessment(result.candidates, "1B")).toBeNull();
+  });
+
+  it("does not open a range if a listed sibling points to a different literal title", async () => {
+    const broken = pages.map((page, index) => index === 5 ? page.replace("Regional archives", "Collection management") : page);
+    const result = await discoverSourceAssessments([doc(broken)], { qualification: "A-level" });
+    expect(result.optionHeadings).toBeUndefined();
+    expect(result.candidates.every(candidate => !candidate.assessmentOption)).toBe(true);
+  });
+});

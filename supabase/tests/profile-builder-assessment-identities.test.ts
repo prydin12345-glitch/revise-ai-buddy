@@ -173,6 +173,92 @@ async function expectBlockedBeforeModel(input: any, fixture: ReturnType<typeof r
 }
 
 describe("owned assessment identity and manually confirmed component codes", () => {
+  it.each([
+    { qualification: "A-level", course: "7042", marks: 80, duration: 150,
+      marksQuote: "80 marks", durationQuote: "Written exam: 2 hours 30 minutes",
+      choiceQuote: "Section B – two from three essays", topic: "Elizabethan government" },
+    { qualification: "AS", course: "7041", marks: 50, duration: 90,
+      marksQuote: "50 marks", durationQuote: "Written exam: 1 hour 30 minutes",
+      choiceQuote: "Section B – one essay from two", topic: "Early Tudor government" },
+  ])("reads the selected $qualification option and reports the verified choice format", async (expected) => {
+    const construction = [
+      "AQA AS and A-level History\nAS (7041)\nA-level (7042)\nSpecification",
+      "2 Specification at a glance\nComponent 1: Breadth study\n1C The Tudors: England, 1485–1603 (page 6)\n1D Stuart Britain, 1603–1702 (A-level only) (page 8)",
+      "2.2 AS\nAssessments\nComponent 1: Breadth study\nWritten exam: 1 hour 30 minutes\n50 marks\nSection B – one essay from two\n1C The Tudors: England, 1485–1547",
+      "2.3 A-level\nAssessments\nComponent 1: Breadth study\nWritten exam: 2 hours 30 minutes\n80 marks\nSection B – two from three essays\nComponent 3: Historical investigation (non-exam assessment)\nCoursework: 40 marks",
+      "3 Subject content",
+      "1C The Tudors: England, 1485–1603\nPart one: The Tudor dynasty\nEarly Tudor government\n• The role of the council",
+      "Part two: The later Tudor dynasty (A-level only)\nElizabethan government\n• Parliament and ministers",
+      "1D Stuart Britain, 1603–1702 (A-level only)\nStuart government",
+    ];
+    const memory = memoryJobStore();
+    const model = vi.fn<SourceJobDeps["model"]>(async (_system, raw, _timeout, stage) => {
+      expect(stage).toBe("extraction");
+      const payload = raw as { identity: Awaited<ReturnType<typeof ownerEvidence>>["identity"];
+        documents: Array<{ id: string; checksum: string; pages: Array<{ page: number; text: string }> }> };
+      const doc = payload.documents[0];
+      const supplied = doc.pages.map(page => page.text).join("\n");
+      expect(supplied).toContain(expected.durationQuote);
+      expect(supplied).not.toContain(expected.qualification === "AS" ? "80 marks" : "50 marks");
+      expect(supplied).not.toContain("Stuart government");
+      if (expected.qualification === "AS") expect(supplied).not.toContain("Elizabethan government");
+      const evidence = await ownerEvidence();
+      evidence.identity = payload.identity;
+      const quotes = [
+        ["marks", expected.marksQuote], ["durationMinutes", expected.durationQuote],
+        ["selection", expected.choiceQuote], ["formats", expected.choiceQuote], ["topics", expected.topic],
+      ] as const;
+      evidence.documents = [{
+        ...evidence.documents[0], id: doc.id, checksum: doc.checksum, kind: "specification",
+        version: payload.identity.specificationVersion,
+        locations: quotes.map(([field, text]) => ({ id: field, text, section: "Assessment",
+          page: doc.pages.find(page => page.text.includes(text))!.page })),
+      }];
+      evidence.claims = quotes.map(([field, quote]) => ({ field, quote, documentId: doc.id, locationId: field, rule: "mandatory" }));
+      evidence.facts = {
+        ...evidence.facts, marks: expected.marks, durationMinutes: expected.duration, tier: null,
+        topics: [expected.topic], calculator: "unknown", formats: ["long_form"], selection: "optional",
+      };
+      return { value: { evidence, identityClaims: [] }, promptTokens: 10, completionTokens: 10 };
+    });
+    const deps = { store: memory.store, model, parsePdf: vi.fn(async () => construction) };
+    const input = {
+      action: "prepare_source" as const, requestId: crypto.randomUUID(), reviewAssessment: true as const,
+      specificationVersionIntent: "source" as const, mode: "full_mock" as const,
+      identity: { ...businessIdentity, organisation: "AQA", subject: "History", qualification: expected.qualification,
+        course: `${expected.qualification} History`, component: "Not verified", tier: null },
+      uploads: [{ contentType: "application/pdf" as const, base64: Buffer.from("%PDF-1.7\n" + construction.join("\n")).toString("base64") }],
+    };
+    const prepared = await prepareSourceJob(owner, input, deps);
+    const choice = prepared.assessmentChoices?.find(item => item.componentCode === "1C");
+    expect(choice).toMatchObject({ courseCode: expected.course, parentComponent: "Component 1" });
+    await expect(answerSourceJob(owner, input.requestId, {
+      revision: prepared.revision!, answers: { assessment: "Component 1: Breadth study" },
+    }, deps)).rejects.toThrow(/specific option/i);
+    const coursework = prepared.assessmentChoices?.find(item => item.nonExamAssessment);
+    if (expected.qualification === "A-level") {
+      expect(coursework?.label).toMatch(/Historical investigation/i);
+      await expect(answerSourceJob(owner, input.requestId, {
+        revision: prepared.revision!, answers: { assessment: coursework!.id },
+      }, deps)).rejects.toThrow(/coursework/i);
+    } else {
+      expect(coursework).toBeUndefined();
+      expect(prepared.assessmentChoices?.some(item => item.componentCode === "1D")).toBe(false);
+    }
+    const confirmed = await answerSourceJob(owner, input.requestId, {
+      revision: prepared.revision!, answers: { assessment: choice!.id },
+    }, deps);
+    expect(confirmed).toMatchObject({ stage: "identifying", identity: { component: "1C", course: expected.course } });
+    expect(model).not.toHaveBeenCalled();
+    const checked = await advanceSourceJob(owner, input.requestId, deps);
+    expect(checked).toMatchObject({ stage: "needs_details", assessmentUnsupported: true, assessmentFacts: {
+      marks: expected.marks, durationMinutes: expected.duration, topicCount: 1,
+    } });
+    expect(checked.validationIssues).toBeUndefined();
+    expect(model).toHaveBeenCalledOnce();
+    expect(deps.parsePdf).toHaveBeenCalledOnce();
+  });
+
   it("uses explicit, owned, bounded identification once and isolates verified international sibling headings", async () => {
     const { input, deps, memory, model, parsePdf, firstHeading, secondHeading, firstRules, secondRules } = internationalFixture();
     const pending = await prepareSourceJob(owner, input, deps);

@@ -611,6 +611,56 @@ it("keeps explicitly separated qualified rows literal and excludes the other qua
   for (const item of selected) expect(page).toContain(item.text);
 });
 
+const combinedAssessmentChapters = [
+  "AS AND\nA-LEVEL\nHISTORY\nAS (7041)\nA-level (7042)\nSpecifications\nVersion 1.6",
+  "2.1 Subject content\nComponent 1: Breadth study\n1C The Tudors\n2.2 AS\nComponent 1: Breadth study\nWritten exam: 1 hour 30 minutes\n50 marks",
+  "2.3 A-level\nComponent 1: Breadth study\nWritten exam: 2 hours 30 minutes\n80 marks\n3 Visit for the latest specification",
+  "Component 2: Depth study\nWritten exam: 2 hours 30 minutes\n80 marks\n3 Subject content\n1C The Tudors\nPart one: Tudors before 1547\nPart two: Tudor England, 1547–1603 (A-",
+  "level only)\nElizabethan England\n1D Stuart Britain\nJames I and the Crown",
+  "AS\nA-level\nComponent 1 | Component 1\nUnexpected summary: 60 marks | 90 marks\n4.4 Structure of question papers\nAS\nComponent 1\nAnswer one question (25 marks)",
+  "A-level\nComponent 1\nAnswer two questions (25 marks each)",
+];
+
+it("retains independent qualified assessment chapters and neutral option titles without reading a competing flattened table", () => {
+  const scope = scopeDocumentQualification(combinedAssessmentChapters, "A-level", "7042");
+  expect(scope.ambiguous).toBe(false);
+  expect(scope.excludedCourses).toEqual(["7041"]);
+  expect(scope.fragments).toEqual(expect.arrayContaining([expect.objectContaining({
+    page: 3, qualification: "A-level", course: "7042", courseReference: { page: 1, text: "A-level (7042)" },
+    text: expect.stringContaining("80 marks"),
+  })]));
+  const retained = scope.fragments.map(fragment => fragment.text).join("\n");
+  expect(retained).toContain("A-level (7042)\nSpecifications\nVersion 1.6");
+  expect(retained).not.toContain("AS (7041)");
+  expect(retained).toContain("1C The Tudors\n");
+  expect(retained).toContain("Elizabethan England");
+  expect(retained).toContain("Answer two questions");
+  expect(retained).not.toMatch(/50 marks|60 marks|90 marks|Answer one question/);
+  for (const fragment of scope.fragments)
+    expect(combinedAssessmentChapters[fragment.page - 1].slice(fragment.startOffset, fragment.endOffset)).toBe(fragment.text);
+  expect(scopeDocumentQualification(combinedAssessmentChapters, "AS", "7042")).toMatchObject({
+    conflict: true, ambiguous: true, fragments: [],
+  });
+});
+
+it("closes A-level-only content at the next named option and keeps the AS timing and structure", () => {
+  const scope = scopeDocumentQualification(combinedAssessmentChapters, "AS", "7041");
+  expect(scope.ambiguous).toBe(false);
+  const retained = scope.fragments.map(fragment => fragment.text).join("\n");
+  expect(retained).toContain("50 marks");
+  expect(retained).toContain("Answer one question");
+  expect(retained).toContain("Tudors before 1547");
+  expect(retained).toContain("James I and the Crown");
+  expect(retained).not.toMatch(/80 marks|60 marks|90 marks|Elizabethan England|Answer two questions/);
+});
+
+it("does not bypass a flattened comparison when one numbered chapter lacks its own timed rules", () => {
+  const pages = [...combinedAssessmentChapters];
+  pages[2] = "2.3 A-level\nAssessment details are given elsewhere";
+  pages[3] = "3 Subject content\n1C The Tudors";
+  expect(scopeDocumentQualification(pages, "A-level")).toMatchObject({ ambiguous: true });
+});
+
 it("requires an exact named option code and never treats its parent code as a suffix wildcard", () => {
   const pages = source();
   pages[79] = "A-level\nAstrophysics\n7408/3BA\n35 marks";

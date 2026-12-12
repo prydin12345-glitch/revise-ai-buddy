@@ -6,7 +6,7 @@
  * Private page text belongs only in the owned preparation receipt. Only an
  * explicitly reviewed public source pack may enter a shared catalogue.
  */
-export const DOCUMENT_INDEX_VERSION = 10;
+export const DOCUMENT_INDEX_VERSION = 11;
 export const INDEXED_DOCUMENT_LIMITS = {
   maxBytes: 3_000_000,
   maxPages: 240,
@@ -34,6 +34,10 @@ export interface DocumentSelection {
   excludedComponentCodes?: string[];
   /** Literal headings independently checked against this document. */
   assessmentHeadings?: Array<{ page: number; text: string; selected: boolean }>;
+  /** Verified boundaries of sibling options in the subject content. */
+  optionHeadings?: Array<{ page: number; text: string; selected: boolean }>;
+  /** The option's governing component can supply its written exam rules. */
+  optionParent?: string;
   subject?: string;
   course?: string;
   qualification?: string;
@@ -296,6 +300,162 @@ const exactCourseCode = (value?: string) => {
     ? text.toLowerCase()
     : undefined;
 };
+
+/** A compact code and its literal title, such as a named option under a component. */
+export function parseAssessmentOptionHeading(line: string): { code: string; title: string } | undefined {
+  const match = line.trim().match(/^([1-9]\d?[A-Z])(?:[ \t]+|[ \t]*[:\u2013\u2014][ \t]*)(\p{L}.{1,179})$/u);
+  if (match) return { code: match[1], title: match[2] };
+}
+
+const writtenAssessmentRow = /^\s*(?:paper|unit|component)\s*(?:no\.?\s*)?[A-Za-z]?\d/i;
+const qualifiedCourseLabel = /^(AS|A[ -]?level)\s*\(([A-Za-z0-9]{3,12})\)$/i;
+const bareQualificationLabel = /^(?:AS|A[ -]?level)$/i;
+const pairedAssessmentColumns = /\b(?:paper|unit|component)\s*\d+\b[^\n]*[|;][^\n]*\b(?:paper|unit|component)\s*\d+\b/i;
+const explicitAssessmentTotal = /\b(?:\d+\s*marks?|marks?\s*[:\u2013-]\s*\d+)\b/i;
+const explicitAssessmentTime = /\b\d+\s*(?:hours?|minutes?)\b/i;
+function independentlyQualifiedAssessment(text: string, qualification: SourceQualification, extraProof: (block: string) => boolean) {
+  if (adjacentQualificationColumns(text) || pairedAssessmentColumns.test(text) ||
+      [...qualificationAssessmentRows(text)].some(value => value !== qualification))
+    return false;
+  return text.split(/\n(?=(?:paper|unit|component)\s*(?:no\.?\s*)?[A-Za-z]?\d)/i)
+    .some(block => writtenAssessmentRow.test(block) && explicitAssessmentTotal.test(block) && extraProof(block));
+}
+
+/** A combined book may print complete sequential assessment chapters as well
+ * as flattened comparisons elsewhere. Verify both chapters independently
+ * before allowing their literal blocks to supersede the comparison table. */
+function scopeQualifiedAssessmentChapters(
+  texts: string[],
+  requested: SourceQualification,
+  requestedCourse?: string,
+): QualificationScope | undefined {
+  const lines = texts.flatMap((text, index) => {
+    let startOffset = 0;
+    return text.split("\n").map(line => {
+      const endOffset = Math.min(text.length, startOffset + line.length + 1);
+      const value = line.trim();
+      const number = value.match(/^(\d{1,2}(?:\.\d{1,2})*)[.)]?[ \t]+(?=\p{L})(?!(?:visit\s+for|copyright\b|page\s+\d|turn\s+over\b|(?:marks?|hours?|minutes?|questions?)\b))/iu)?.[1];
+      const record = { page: index + 1, startOffset, endOffset, value, number };
+      startOffset = endOffset;
+      return record;
+    });
+  });
+  const numbered = lines.map((line, index) => ({ ...line, index })).filter(line => line.number);
+  const chapterEnd = (position: number) => numbered.slice(position + 1).find(line =>
+    line.number!.split(".").length <= numbered[position].number!.split(".").length)?.index ?? lines.length;
+  const sectionText = (from: number, to: number) => lines.slice(from, to).map(line => line.value).join("\n");
+  const sections = numbered.flatMap((heading, position) => {
+    const level = heading.number!.split(".");
+    const label = heading.value.slice(heading.number!.length).replace(/^[.)\s]*/, "");
+    const qualification = /^(?:AS|A[ -]?level)(?:\s*\([A-Za-z0-9]+\))?$/i.test(label)
+      ? qualificationHeading(heading.value) : undefined;
+    if (level.length < 2 || !qualification) return [];
+    const end = chapterEnd(position);
+    if (!independentlyQualifiedAssessment(sectionText(heading.index + 1, end), qualification,
+      block => /\b(?:written exam(?:ination)?|duration|time allowed)\b/i.test(block) && explicitAssessmentTime.test(block))) return [];
+    return [{ heading, end, qualification, parent: level.slice(0, -1).join(".") }];
+  });
+  if (sections.length !== 2 || sections[0].parent !== sections[1].parent ||
+      sections[0].qualification === sections[1].qualification) return;
+
+  // A later, separately scoped question-structure chapter often supplies
+  // details the short timing/marks overview does not contain. Only accept
+  // its explicit qualification subheadings when each has its own rules.
+  const detailSections = numbered.flatMap((heading, position) => {
+    if (!/\b(?:structure|format) of (?:the )?(?:question papers?|assessments?)$/i.test(heading.value)) return [];
+    const end = chapterEnd(position);
+    const subheadings = lines.slice(heading.index + 1, end).flatMap((line, offset) => {
+      const qualification = bareQualificationLabel.test(line.value) ? qualificationHeading(line.value) : undefined;
+      return qualification ? [{ heading: { ...line, index: heading.index + 1 + offset }, qualification }] : [];
+    });
+    if (subheadings.length !== 2 || subheadings[0].qualification === subheadings[1].qualification) return [];
+    const blocks = subheadings.map((section, index) => ({ ...section, end: subheadings[index + 1]?.heading.index ?? end }));
+    return blocks.every(section => independentlyQualifiedAssessment(sectionText(section.heading.index + 1, section.end),
+      section.qualification, block => /\b(?:questions?|sections?)\b/i.test(block))) ? blocks : [];
+  });
+  const qualifiedSections = [...sections, ...detailSections];
+
+  const byCode = new Map<SourceQualification, Map<string, { page: number; text: string }>>();
+  for (const line of lines) {
+    const heading = line.value.match(qualifiedCourseLabel);
+    const qualification = heading && qualificationHeading(line.value);
+    const code = heading && exactCourseCode(heading[2]);
+    if (qualification && code) {
+      const entries = byCode.get(qualification) ?? new Map();
+      entries.set(code, { page: line.page, text: line.value });
+      byCode.set(qualification, entries);
+    }
+  }
+  if ([...byCode.values()].some(codes => codes.size > 1)) return;
+  const selectedCode = byCode.get(requested)?.keys().next().value;
+  const foreign = [...byCode.entries()].flatMap(([qualification, codes]) =>
+    qualification === requested ? [] : [...codes.keys()]);
+  // Other course layouts still use the ordinary exact per-row course check.
+  if (requestedCourse && (!selectedCode || !foreign.length || foreign.includes(selectedCode))) return;
+  if (requestedCourse && selectedCode !== requestedCourse)
+    return { fragments: [], qualifications: sections.map(section => section.qualification), ambiguous: true,
+      reason: "The selected course code and qualification have conflicting source headings. Add the matching assessment overview.", conflict: true };
+  const courseReference = selectedCode ? byCode.get(requested)?.get(selectedCode) : undefined;
+  // A combined overview must never use a sibling code in the selected rules.
+  if (selectedCode && qualifiedSections.some(section => section.qualification === requested &&
+    lines.slice(section.heading.index, section.end).some(line => [...line.value.matchAll(literalComponentCode)]
+      .some(match => match[1].toLowerCase() !== selectedCode)))) return;
+
+  const fragments: QualificationFragment[] = [];
+  const sectionStarts = new Map(qualifiedSections.map(section => [section.heading.index, section]));
+  let activeSection: (typeof qualifiedSections)[number] | undefined;
+  let comparison = false;
+  let optionExcluded = false;
+  const neutralPages = new Map<number, string[]>();
+  lines.forEach((line, index) => {
+    if (qualifiedSections.some(section => index >= section.heading.index && index < section.end)) return;
+    const content = neutralPages.get(line.page) ?? [];
+    content.push(line.value);
+    neutralPages.set(line.page, content);
+  });
+  const comparisonPages = new Set([...neutralPages].flatMap(([page, content]) => {
+    const text = content.join("\n");
+    const rows = qualificationAssessmentRows(text);
+    const labels = new Set(content.filter(line => bareQualificationLabel.test(line)).map(qualificationHeading));
+    const unqualifiedRules = content.some(line => writtenAssessmentRow.test(line)) &&
+      (explicitAssessmentTotal.test(text) || explicitAssessmentTime.test(text));
+    return adjacentQualificationColumns(text) || rows.size || labels.size > 1 || unqualifiedRules ? [page] : [];
+  }));
+  for (const [index, line] of lines.entries()) {
+    if (activeSection?.end === index) activeSection = undefined;
+    activeSection = sectionStarts.get(index) ?? activeSection;
+    if (!activeSection) {
+      if (qualifiedCourseLabel.test(line.value) && qualificationHeading(line.value) !== requested) continue;
+      if (line.number) comparison = false;
+      if (comparisonPages.has(line.page) && bareQualificationLabel.test(line.value)) comparison = true;
+      if (requested === "AS") {
+        const option = parseAssessmentOptionHeading(line.value);
+        const next = lines[index + 1]?.value ?? "";
+        const literal = (/\(\s*A[ -]?$/i.test(line.value) ? `${line.value}${next}` : line.value);
+        const advancedOnly = /\(\s*A\s*[-\u2010-\u2015]?\s*level\s+only\s*\)/i.test(literal);
+        if (option || (/^\d+\s+\p{Lu}/u.test(line.value) && line.number)) optionExcluded = false;
+        if (advancedOnly && (option || /^(?:part|section)\s+(?:two|2)\b/i.test(line.value))) optionExcluded = true;
+      }
+    }
+    if (activeSection ? activeSection.qualification !== requested : comparison || comparisonPages.has(line.page) || optionExcluded)
+      continue;
+    const last = fragments.at(-1);
+    if (last?.page === line.page && last.endOffset === line.startOffset && last.qualification === activeSection?.qualification)
+      last.endOffset = line.endOffset;
+    else fragments.push({ page: line.page, startOffset: line.startOffset, endOffset: line.endOffset, text: "",
+      ...(activeSection ? { qualification: requested, qualificationReference: { page: activeSection.heading.page, text: activeSection.heading.value },
+        ...(selectedCode && courseReference ? { course: selectedCode, courseReference } : {}) } : {}),
+    });
+  }
+  return {
+    fragments: fragments.map(fragment => ({ ...fragment,
+      text: texts[fragment.page - 1].slice(fragment.startOffset, fragment.endOffset),
+    })).filter(fragment => fragment.text.trim()),
+    qualifications: sections.map(section => section.qualification), ambiguous: false,
+    ...(foreign.length ? { excludedCourses: foreign } : {}),
+  };
+}
+
 const inlineQualification = (line: string) => {
   if (/^AS(?:[- ]level)?\s+(?:paper|unit|component)\b/.test(line.trim()))
     return "AS" as const;
@@ -474,7 +634,8 @@ export function scopeDocumentQualification(
   const base = scopeQualificationHeadings(texts, qualification),
     requested = qualificationKey(qualification),
     requestedCourse = exactCourseCode(course);
-  let result = base;
+  const qualifiedChapters = requested ? scopeQualifiedAssessmentChapters(texts, requested, requestedCourse) : undefined;
+  let result = qualifiedChapters ?? base;
   const mixedScience = texts.some((text) =>
     text
       .split("\n")
@@ -493,7 +654,7 @@ export function scopeDocumentQualification(
       reason:
         "The source combines separate and combined GCSE science assessments without clear course-code headings. Add the matching assessment overview.",
     };
-  if (requestedCourse) {
+  if (requestedCourse && !qualifiedChapters) {
     const scoped = courseBlocks(texts, requestedCourse);
     if (scoped.courses.size) {
       const contradiction = scoped.fragments.some(
@@ -874,6 +1035,35 @@ function componentsIn(text: string) {
     normalize(match[0]),
   );
 }
+function precedingSharedAssessments(lines: string[], index: number, offset: number) {
+  const kind = lines[index].trim().match(/^Each (paper|unit|component) (?:is|has)\s*:\s*$/i)?.[1].toLowerCase();
+  if (!kind) return [];
+  const headers: Array<{ component: string; code: string; offset: number; text: string }> = [];
+  for (let prior = index - 1; prior >= Math.max(0, index - 8); prior--) {
+    offset -= lines[prior].length + 1;
+    const text = normalize(lines[prior]);
+    if (!text) continue;
+    const components = componentsIn(text), codes = [...text.matchAll(componentCodePattern)];
+    if (!text.startsWith(kind + " ") || !numberedAssessmentHeading(text) || components.length !== 1 || codes.length !== 1)
+      break;
+    headers.push({ component: components[0], code: codes[0][0], offset, text });
+  }
+  if (headers.length < 2 ||
+      new Set(headers.map(header => header.component)).size !== headers.length ||
+      new Set(headers.map(header => header.code)).size !== headers.length ||
+      new Set(headers.map(header => header.code.split("/")[0])).size !== 1)
+    return [];
+  return headers;
+}
+
+function namesAllSharedAssessments(line: string, group: ReturnType<typeof precedingSharedAssessments>) {
+  const components = componentsIn(normalize(line));
+  const codes = [...line.toLowerCase().matchAll(componentCodePattern)].map(match => match[0]);
+  return (!components.length && !codes.length) ||
+    (components.every(component => group.some(header => header.component === component)) &&
+      codes.every(code => group.some(header => header.code === code)) &&
+      group.every(header => components.includes(header.component) || codes.includes(header.code)));
+}
 function requestedPattern(selection: DocumentSelection) {
   const values = [selection.component, ...(selection.componentAliases ?? [])]
     // Legacy clients wrapped visible paper names in parentheses. Unwrap only
@@ -1077,6 +1267,7 @@ export function indexDocumentPages(
       }
     }
   const requested = requestedPattern(selection);
+  const optionParent = selection.optionParent && normalize(selection.optionParent);
   for (const page of pages) {
     const retained = assessmentEvidenceIntervals(page.text);
     for (const intervals of [allowed, contextAllowed])
@@ -1088,28 +1279,57 @@ export function indexDocumentPages(
     (allowed.get(page.page) ?? []).flatMap(([start, end]) => componentsIn(page.text.slice(start, end)))));
   const ambiguousAssessmentPages = new Set<number>();
   const matchedAssessmentPages = new Set<number>();
-  const assessmentBoundaries = new Map<number, Array<{ start: number; selected: boolean; anchor?: string }>>();
+  const assessmentBoundaries = new Map<number, Array<{
+    start: number; selected: boolean; anchor?: string; option?: true;
+  }>>();
   // Separate assessment blocks before choosing chunks, including short PDFs.
   // Every interval is still a literal span of its original physical page.
   // A heading's block ends at the next assessment heading, not five lines
   // later; sibling marks, durations and content cannot bleed into it.
   for (const page of pages) {
     const lines = pageLines(page.text);
-    const boundaries: Array<{ start: number; selected: boolean; ambiguous: boolean; anchor?: string }> = [];
+    const optionHeadings = selection.optionHeadings?.filter(heading => heading.page === page.page);
+    const scopeIntervals = contextAllowed.get(page.page) ?? [];
+    const boundaries: Array<{ start: number; selected: boolean; ambiguous: boolean; anchor?: string; option?: true }> = [];
     let offset = 0;
+    let activeSharedAssessments: ReturnType<typeof precedingSharedAssessments> = [];
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
       const line = lines[lineIndex], text = line.trim();
-      const inScope = (contextAllowed.get(page.page) ?? []).some(([start, end]) => offset < end && offset + line.length > start);
+      const inScope = scopeIntervals.some(([start, end]) => offset < end && offset + line.length > start);
       const numbered = numberedAssessmentHeading(text);
       const named = namedAssessmentHeading(text);
       const verified = selection.assessmentHeadings?.find(heading =>
         heading.page === page.page && normalize(heading.text) === normalize(text));
+      const option = optionHeadings?.find(heading => normalize(heading.text) === normalize(text));
       const codeOnly = /^[A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2}$/.test(text);
       // A code immediately following a numbered heading belongs to its block.
       // It is considered below when deciding which heading was requested.
       const followsHeading = codeOnly && boundaries.length > 0 && lineIndex > 0
         && /^(?:paper|unit|component)\s*\d/i.test(lines[lineIndex - 1].trim());
-      if (inScope && verified) {
+      const shared = inScope ? precedingSharedAssessments(lines, lineIndex, offset) : [];
+      // A literal "Each paper is:" ties the next same-page passage to the
+      // preceding distinct coded headings. It does not make individual
+      // sibling directions or marks part of the selected paper.
+      if (shared.length && unionIntervals(scopeIntervals).some(([start, end]) =>
+        offset + line.length <= end && shared.every(header => header.offset >= start))) {
+        const selected = shared.some(({ text, code }) =>
+          positiveCodes.size ? positiveCodes.has(code) : requested.test(text));
+        activeSharedAssessments = shared;
+        boundaries.push({ start: offset, selected, ambiguous: false });
+        if (selected) matchedAssessmentPages.add(page.page);
+      } else if (activeSharedAssessments.length &&
+        (!inScope || !namesAllSharedAssessments(text, activeSharedAssessments))) {
+        activeSharedAssessments = [];
+        if (!numbered && !named && !codeOnly && !option && !verified)
+          boundaries.push({ start: offset, selected: false, ambiguous: false });
+      }
+      if (option) {
+        const selected = inScope && option.selected;
+        boundaries.push({ start: offset, selected, ambiguous: false, option: true });
+        if (selected) matchedAssessmentPages.add(page.page);
+      } else if (inScope && optionParent && /^prohibited combinations$/i.test(text)) {
+        boundaries.push({ start: offset, selected: false, ambiguous: false });
+      } else if (inScope && verified) {
         boundaries.push({ start: offset, selected: verified.selected, ambiguous: false });
         if (verified.selected) matchedAssessmentPages.add(page.page);
       } else if (inScope && (numbered || named || (codeOnly && !followsHeading))) {
@@ -1128,7 +1348,17 @@ export function indexDocumentPages(
         const codes = [...nearby.matchAll(componentCodePattern)].map((match) => match[0].toLowerCase());
         const ambiguous = identifiers.size > 1 || new Set(codes).size > 1;
         const codeConflict = positiveCodes.size > 0 && codes.length > 0 && !codes.some((code) => positiveCodes.has(code));
-        const selected = !ambiguous && !codeConflict && (requested.test(normalize(text))
+        let parentRules = false;
+        if (optionParent && numbered && identifiers.has(optionParent)) {
+          const end = scopeIntervals.find(([from, to]) => offset >= from && offset < to)?.[1] ?? offset;
+          const followingLines = lines.slice(lineIndex + 1, lineIndex + 25);
+          const nextHeading = followingLines.findIndex(line => numberedAssessmentHeading(line.trim()));
+          const block = followingLines.slice(0, nextHeading < 0 ? undefined : nextHeading).join("\n")
+            .slice(0, Math.max(0, end - offset - line.length - 1));
+          parentRules = /\b(?:written (?:exam|examination)|examination paper|section [a-z])\b/i.test(block) &&
+            /\b\d{1,3}\s+marks?\b/i.test(block);
+        }
+        const selected = !ambiguous && !codeConflict && (parentRules || requested.test(normalize(text))
           || codes.some((code) => positiveCodes.has(code)));
         boundaries.push({ start: offset, selected, ambiguous,
           ...(selected && codes.length === 1 && !codeOnly ? { anchor: `${normalize(text)}:${codes[0]}` } : {}),
@@ -1138,6 +1368,8 @@ export function indexDocumentPages(
       }
       offset += line.length + 1;
     }
+    if (activeSharedAssessments.length)
+      boundaries.push({ start: page.text.length, selected: false, ambiguous: false });
     assessmentBoundaries.set(page.page, boundaries);
   }
   if (selection.sourcePages && !scope.ambiguous && !contextScope.ambiguous) {
@@ -1215,9 +1447,13 @@ export function indexDocumentPages(
   // heading was on the previous page. Only explicit document/content section
   // boundaries can leave that assessment block.
   let assessmentOwner: boolean | undefined;
+  let selectedOptionContent = false;
+  const optionContentPages = new Set<number>();
   for (const page of pages) {
-    const boundaries: Array<{ start: number; owner: boolean | undefined }> =
-      (assessmentBoundaries.get(page.page) ?? []).map((boundary) => ({ start: boundary.start, owner: boundary.selected }));
+    const boundaries: Array<{ start: number; owner: boolean | undefined; option?: true }> =
+      (assessmentBoundaries.get(page.page) ?? []).map((boundary) => ({
+        start: boundary.start, owner: boundary.selected, option: boundary.option,
+      }));
     let offset = 0;
     const lines = pageLines(page.text);
     lines.forEach((line, lineIndex) => {
@@ -1237,13 +1473,24 @@ export function indexDocumentPages(
     });
     boundaries.sort((a, b) => a.start - b.start);
     const retained: Array<[number, number]> = [];
+    const optionContent: Array<[number, number]> = [];
     let start = 0;
     for (const boundary of boundaries) {
-      if (assessmentOwner !== false && boundary.start > start) retained.push([start, boundary.start]);
+      if (assessmentOwner !== false && boundary.start > start) {
+        retained.push([start, boundary.start]);
+        if (selectedOptionContent) optionContent.push([start, boundary.start]);
+      }
       start = boundary.start;
       assessmentOwner = boundary.owner;
+      selectedOptionContent = boundary.option === true && boundary.owner === true;
     }
-    if (assessmentOwner !== false) retained.push([start, page.text.length]);
+    if (assessmentOwner !== false) {
+      retained.push([start, page.text.length]);
+      if (selectedOptionContent) optionContent.push([start, page.text.length]);
+    }
+    if ((allowed.get(page.page) ?? []).some(([from, to]) => optionContent.some(([start, end]) =>
+      Math.min(to, end) > Math.max(from, start) && page.text.slice(Math.max(from, start), Math.min(to, end)).trim(),
+    ))) optionContentPages.add(page.page);
     allowed.set(page.page, (allowed.get(page.page) ?? []).flatMap(([from, to]) => retained
       .map(([start, end]) => [Math.max(from, start), Math.min(to, end)] as [number, number])
       .filter(([from, to]) => to > from)));
@@ -1377,8 +1624,10 @@ export function indexDocumentPages(
     return { ...page, text };
   });
   const total = pages.reduce((sum, page) => sum + page.text.length, 0),
-    matches = scanPages.filter((page) => requested.test(normalize(page.text))
-      && (matchedAssessmentPages.has(page.page) || !pageLines(page.text).some(line => topicPattern.test(line)))),
+    matches = scanPages.filter((page) => selection.optionHeadings?.length
+      ? matchedAssessmentPages.has(page.page) && !!page.text.trim()
+      : requested.test(normalize(page.text))
+        && (matchedAssessmentPages.has(page.page) || !pageLines(page.text).some(line => topicPattern.test(line)))),
     allComponents = allSourceComponents,
     selected = new Map<number, Array<[number, number]>>(),
     warnings: string[] = [];
@@ -1469,7 +1718,7 @@ export function indexDocumentPages(
     // its heading or paper name. Automatic retrieval keeps bounded literal
     // subtopic titles; only explicitly focused pages supply their full content.
     for (const page of scanPages) {
-      if (selection.sourcePages?.includes(page.page) && topicContent.get(page.page)?.length)
+      if (optionContentPages.has(page.page) || (selection.sourcePages?.includes(page.page) && topicContent.get(page.page)?.length))
         addPage(page);
       for (const [from, to] of contentHeadings.get(page.page) ?? []) {
         const intervals = (allowed.get(page.page) ?? [])
@@ -1501,7 +1750,8 @@ export function indexDocumentPages(
       const foundTopics = new Set(
         scanPages.flatMap((page) =>
           pageLines(page.text).flatMap((line) => {
-            const match = line.match(topicPattern);
+            const match = line.match(topicPattern) ??
+              line.match(/^\s*[\u2022\u25cf]\s*(?:Topic|Module|Theme)\s+(\d{1,2})\s*[:\u2013\u2014-]\s*\p{L}/iu);
             return match ? [Number(match[1])] : [];
           }),
         ),

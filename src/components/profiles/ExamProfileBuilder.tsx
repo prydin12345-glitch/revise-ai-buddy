@@ -763,8 +763,9 @@ export function ExamProfileBuilder({
         const choices = job.assessmentChoices ?? [];
         setAssessmentDraft(previous => {
           const current = previous.jobId === job.jobId ? previous : emptyAssessmentDraft();
-          const selectedId = choices.some(choice => choice.id === current.selectedId)
-            ? current.selectedId : job.suggestedAssessmentId ?? (choices.length === 1 ? choices[0].id : "");
+          const selectable = choices.filter(choice => !choice.nonExamAssessment);
+          const selectedId = selectable.some(choice => choice.id === current.selectedId)
+            ? current.selectedId : job.suggestedAssessmentId ?? (selectable.length === 1 ? selectable[0].id : "");
           return { ...current, jobId: job.jobId, choices, selectedId };
         });
         setUploadStep("assessment");
@@ -1082,6 +1083,7 @@ export function ExamProfileBuilder({
     const displayName = assessmentDraft.displayName?.trim() ?? "";
     const paperCode = assessmentDraft.paperCode ?? "";
     const selected = assessmentDraft.choices.find(choice => choice.id === selectedId);
+    if (selected?.nonExamAssessment) return;
     const assessment = manual ? heading.trim() : selected?.id;
     if (!assessment) { setError("Choose an assessment or enter the name shown in your source."); return; }
     const code = normaliseComponentCode(paperCode);
@@ -1750,6 +1752,7 @@ export function ExamProfileBuilder({
   const missingItems =
     sourceJob?.stage === "needs_details" &&
     !sourceJob.assessmentReview &&
+    !sourceJob.assessmentUnsupported &&
     typeof sourceJob.revision === "number"
       ? (sourceJob.missingItems ?? [])
       : [];
@@ -1776,7 +1779,7 @@ export function ExamProfileBuilder({
   const blockingSource =
     step !== "review" &&
     (sourceJob?.stage === "failed" ||
-      (sourceJob?.stage === "needs_details" && !sourceJob.assessmentReview) ||
+      (sourceJob?.stage === "needs_details" && !sourceJob.assessmentReview && !sourceJob.assessmentUnsupported) ||
       (!!error && !!(sourceJob || pendingJobId)));
   const topicSource = proposal?.evidence?.facts.topics ?? null;
   const safeTopicMode = (next: ProfileTemplate) => {
@@ -2155,6 +2158,7 @@ export function ExamProfileBuilder({
       : pendingIdentityCheck ? { label: "Continue identification", run: () => resumeSource(true), disabled: false }
       : { label: "Confirm assessment", run: confirmWizardAssessment,
           disabled: !sourceJob || !(showAssessmentInput ? assessmentDraft.heading.trim() : wizardAssessment) }
+      : sourceJob?.assessmentUnsupported ? { label: "Choose another assessment", run: () => returnToUploadStep("assessment"), disabled: false }
       : error && sourceJob && sourceJob.stage !== "failed" ? { label: "Check progress", run: () => resumeSource(), disabled: false }
       : { label: sourceJob?.stage === "ready" || sourceJob?.stage === "complete" ? "Review profile" : sourceJob?.canAdvance === false && sourceJob.stage !== "failed" ? "Check progress" :
           sourceJob?.stage === "drafting" ? "Continue preparing profile" : "Read assessment",
@@ -2215,7 +2219,10 @@ export function ExamProfileBuilder({
             {sourceJob.needs?.[0] ?? "The attached syllabus could not be matched to these course settings."}
           </p> : <>
             {assessmentDraft.choices.length > 0 && <AssessmentProfileChoices
-              options={assessmentDraft.choices.map(choice => ({ id: choice.id, label: choice.label, code: choice.componentCode }))}
+              options={assessmentDraft.choices.map(choice => ({
+                id: choice.id, label: choice.label, code: choice.componentCode, group: choice.parentComponent,
+                disabled: choice.nonExamAssessment, detail: choice.nonExamAssessment ? "Coursework" : undefined,
+              }))}
               selectedId={showAssessmentInput ? "" : assessmentDraft.selectedId} onSelect={selectWizardAssessment} disabled={busy} />}
             {assessmentDraft.choices.length > 0 && !showAssessmentInput && (
               <Button type="button" variant="link" size="sm" className="h-auto px-0 py-1" disabled={busy} onClick={() => {
@@ -2268,7 +2275,10 @@ export function ExamProfileBuilder({
               <dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 text-sm font-semibold">{value}</dd>
             </div>)}
           </dl>}
-          {sourceJob && ["ready", "failed"].includes(sourceJob.stage) && <BuilderEvidenceDetails job={sourceJob} />}
+          {sourceJob?.assessmentUnsupported && <p role="status" className="rounded-md border border-border bg-muted/30 p-3 text-sm">
+            This assessment asks students to choose questions. The source read is complete. Examly currently has no mock format for these question choices.
+          </p>}
+          {sourceJob && (["ready", "failed"].includes(sourceJob.stage) || sourceJob.assessmentUnsupported) && <BuilderEvidenceDetails job={sourceJob} />}
         </>}
         {sourceJob?.stage === "failed" && <div className="space-y-2">
           <p role="alert" className="text-sm font-medium">{sourceJob.message}</p>

@@ -1,6 +1,7 @@
 import { canonical, checksum } from "./profile-template.ts";
 import {
   INDEXED_DOCUMENT_LIMITS,
+  parseAssessmentOptionHeading,
   scopeDocumentQualification,
   type AssessmentScopeResolution,
 } from "./profile-document-index.ts";
@@ -31,6 +32,8 @@ export interface DiscoveredAssessment {
    * from an arbitrary manual component reference. */
   courseCode?: string;
   courseCodeReference?: AssessmentSourceReference;
+  assessmentOption?: { parentComponent: string; headings: AssessmentSourceReference[] };
+  nonExamAssessment?: true;
   kind: SourceAssessmentKind;
   qualification?: string;
   aliases: string[];
@@ -50,6 +53,7 @@ export interface AssessmentDiscoveryResult {
   needsManualEntry: boolean;
   /** The source exposes conflicting labels/codes that must not be guessed. */
   ambiguous: boolean;
+  optionHeadings?: Array<{ componentCode: string; reference: AssessmentSourceReference }>;
   scopeIssue?: { message: string; conflict?: true };
   resolution?: AssessmentScopeResolution;
 }
@@ -91,6 +95,10 @@ interface FoundAssessment {
   base?: string;
   qualification?: string;
   edition?: string;
+  courseCode?: string;
+  courseCodeReference?: AssessmentSourceReference;
+  assessmentOption?: DiscoveredAssessment["assessmentOption"];
+  nonExamAssessment?: true;
   references: AssessmentSourceReference[];
   aliases?: string[];
 }
@@ -163,6 +171,7 @@ function coverReference(lines: string[]) {
 
 function cleanHeadingTail(tail: string): string {
   const withoutCode = tail
+    .replace(/\(\s*\*?\s*(?:paper|unit|component|assessment)\s+(?:code|reference)\s*:\s*[A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2}\s*\)\s*$/i, "")
     .replace(explicitComponentCode, "")
     .replace(/\(\s*\)/g, "");
   const label = clean(
@@ -241,15 +250,18 @@ function collectPage(
 ): FoundAssessment[] {
   const lines = text.split(/\n/),
     found: FoundAssessment[] = [];
+  const contentsStart = lines.findIndex(line => /^(?:table of )?contents$/i.test(line.trim()));
   const cover = page === 1 ? coverReference(lines) : undefined;
   for (let index = 0; index < lines.length; index++) {
     const original = lines[index].trim(),
-      line = clean(original);
+      // Only strip a separate printed page column in a contents listing.
+      line = clean(contentsStart >= 0 && index > contentsStart ? original.replace(/[ \t]{2,}\d{1,3}$/, "") : original);
     if (!line || line.length > 240 || instructionLine.test(line) || componentCodeLine.test(line)) continue;
     const numbered = line.match(numberedHeading);
     const near = codeNear(lines, index);
     const covering = cover?.headingIndex === index ? cover : undefined;
     if (numbered) {
+      if (/^\s*\([^)]*\)\s+(?:paper|unit|component)\s*\d+\s*\(/i.test(numbered[3])) continue;
       const kind = numbered[1].toLowerCase() as SourceAssessmentKind;
       const base = `${titleCaseKind(kind)} ${numbered[2]}`;
       const rawTail = numbered[3];
@@ -395,6 +407,8 @@ function mergeReferences(
 
 function mergeAssessment(target: FoundAssessment, other: FoundAssessment) {
   mergeReferences(target.references, other.references);
+  if (target.assessmentOption && other.assessmentOption)
+    mergeReferences(target.assessmentOption.headings, other.assessmentOption.headings);
   target.aliases = [...new Set([
     ...(target.aliases ?? []), target.label,
     ...(other.aliases ?? []), other.label,
@@ -457,6 +471,182 @@ function sourceCourseCode(
   }
 }
 
+const optionsOverview = /^(?:\d+(?:\.\d+)*\s+)?(?:(?:specification|qualification|course) at a glance|assessment (?:overview|structure|options))$/i;
+const qualificationSection = /^(?:\d+(?:\.\d+)*\s+)?(?:AS|A[- ]level)\s*$/i;
+const optionPage = /\s*\(pages?\s+(\d{1,3})\)\s*$/i;
+const levelOnly = /\s*\((A\s*[-–]?\s*level|AS)\s+only\)\s*$/i;
+const levelKey = (value: string) => /^(?:A(?:\s*[-–]\s*|\s*)level|advanced level)$/i.test(value.trim()) ? "A-level" :
+  /^AS(?:[ -]?level)?$/i.test(value.trim()) ? "AS" : undefined;
+const optionTitleKey = (value: string) => normaliseAssessmentAlias(clean(value).replace(levelOnly, ""))
+  .replace(/(\d)\s*-\s*(?=c?\d)/gi, "$1-");
+const datedOptionTitle = /^(.*?)\b((?:c\.?)?\d{3,4})\s*-\s*(?:c\.?)?(\d{3,4})$/i;
+
+function declaredOptionCourse(document: AssessmentDiscoveryDocument, qualification: string | undefined) {
+  if (!qualification) return;
+  const declarations = new Map<string, AssessmentSourceReference>();
+  document.pages.slice(0, 4).forEach((page, index) => {
+    for (const line of page.split("\n")) {
+      const match = line.trim().match(/^(AS(?:[ -]level)?|A[ -]level)\s*\(\s*([A-Z0-9]{3,12})\s*\)$/i);
+      if (match && levelKey(match[1]) === qualification && /\d/.test(match[2]))
+        declarations.set(match[2].toUpperCase(), literalReference(document, index + 1, line));
+    }
+  });
+  if (declarations.size === 1) {
+    const [courseCode, courseCodeReference] = declarations.entries().next().value!;
+    return { courseCode, courseCodeReference };
+  }
+}
+
+function numberedSourcePages(pages: string[]) {
+  const printed = new Map<number, number[]>();
+  pages.forEach((page, index) => {
+    const text = page.trimEnd();
+    const last = text.slice(text.lastIndexOf("\n") + 1).trim();
+    const mark = last.match(/^(\d{1,3})(?:\s{2,}\S.*)?$/)?.[1] ?? last.match(/\s{2,}(\d{1,3})$/)?.[1];
+    if (mark) printed.set(Number(mark), [...(printed.get(Number(mark)) ?? []), index + 1]);
+  });
+  return printed;
+}
+
+function readOptionHeading(document: AssessmentDiscoveryDocument, page: number, code: string, title: string) {
+  const target = optionTitleKey(title);
+  const lines = document.pages[page - 1].split("\n");
+  const matches = lines.flatMap((line, index) => {
+    const heading = parseAssessmentOptionHeading(line);
+    if (heading?.code !== code) return [];
+    for (let end = index; end < Math.min(index + 3, lines.length); end++) {
+      const candidate = [heading.title, ...lines.slice(index + 1, end + 1)].join(" ");
+      if (optionTitleKey(candidate) === target) {
+        return [lines.slice(index, end + 1).map(text => literalReference(document, page, text))];
+      }
+    }
+    return [];
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function shorterAsTitle(
+  document: AssessmentDiscoveryDocument,
+  fragments: ReturnType<typeof scopeDocumentQualification>["fragments"],
+  code: string,
+  title: string,
+) {
+  const full = optionTitleKey(title).match(datedOptionTitle);
+  if (!full) return;
+  const variants = new Map<string, { title: string; reference: AssessmentSourceReference }>();
+  for (const fragment of fragments) {
+    if (fragment.qualification !== "AS") continue;
+    for (const line of fragment.text.split("\n")) {
+      const heading = parseAssessmentOptionHeading(line);
+      if (heading?.code !== code) continue;
+      const key = optionTitleKey(heading.title);
+      const shorter = key.match(datedOptionTitle);
+      if (shorter && shorter[1] === full[1] && shorter[2] === full[2] && Number(shorter[3]) < Number(full[3]))
+        variants.set(key, { title: heading.title.trim(), reference: literalReference(document, fragment.page, line) });
+    }
+  }
+  if (variants.size === 1) return variants.values().next().value;
+}
+
+function collectReferencedOptions(
+  document: AssessmentDiscoveryDocument,
+  fragments: ReturnType<typeof scopeDocumentQualification>["fragments"],
+  qualification: string | undefined,
+  sourcePages: number[] | undefined,
+) {
+  const level = levelKey(qualification ?? "");
+  const course = declaredOptionCourse(document, level);
+  const codes = new Set<string>();
+  const selected: FoundAssessment[] = [];
+  const parents = new Set<string>();
+  const optionHeadings: NonNullable<AssessmentDiscoveryResult["optionHeadings"]> = [];
+  const printed = numberedSourcePages(document.pages);
+  let startPage = 0;
+  let firstBody = Infinity;
+  let parent: RegExpMatchArray | null = null;
+  overview: for (const [pageIndex, text] of document.pages.entries()) {
+    const page = pageIndex + 1;
+    if (page >= firstBody || (startPage && page > startPage + 4)) break;
+    const lines = text.split("\n");
+    for (const [lineIndex, raw] of lines.entries()) {
+      const line = raw.trim();
+      if (!startPage && optionsOverview.test(line)) { startPage = page; continue; }
+      if (!startPage) continue;
+      if (qualificationSection.test(line)) break overview;
+      const component = line.match(numberedHeading);
+      if (component && /^\d{1,2}$/.test(component[2])) { parent = component; continue; }
+      const row = parseAssessmentOptionHeading(line);
+      if (!parent || !row || parent[2] !== row.code.slice(0, -1)) continue;
+      const code = row.code;
+      const parentComponent = `${titleCaseKind(parent[1])} ${parent[2]}`;
+      const listLines = [raw];
+      let title = row.title;
+      for (let next = lineIndex + 1; !optionPage.test(title) && next < Math.min(lineIndex + 3, lines.length); next++) {
+        const continuation = lines[next].trim();
+        if (!continuation || parseAssessmentOptionHeading(continuation) || numberedHeading.test(continuation) || qualificationSection.test(continuation)) break;
+        listLines.push(lines[next]);
+        title += ` ${continuation}`;
+      }
+      const reference = title.match(optionPage);
+      if (!reference) return;
+      const printedPage = Number(reference[1]);
+      const mapped = (printed.get(printedPage) ?? []).filter(physical => physical > page);
+      // Front matter can shift the printed numbers. One footer or an exact
+      // physical-page match can locate the body, but never proves its title.
+      const bodyPage = mapped.length === 1 ? mapped[0]
+        : !mapped.length && printedPage > page && printedPage <= document.pages.length ? printedPage : undefined;
+      title = clean(title.replace(optionPage, ""));
+      if (instructionLine.test(title) || codes.has(code) || codes.size >= 50) return;
+      const body = bodyPage && readOptionHeading(document, bodyPage, code, title);
+      // Do not open an option range if a listed sibling cannot be located.
+      if (!body) return;
+      firstBody = Math.min(firstBody, body[0].page);
+      const only = title.match(levelOnly)?.[1];
+      const restrictedLevel = only && levelKey(only);
+      const fullTitle = title.replace(levelOnly, "").replace(/(\d[–-])\s+(?=c?\d)/gi, "$1");
+      codes.add(code);
+      optionHeadings.push({ componentCode: code, reference: body[0] });
+      parents.add(parentComponent);
+      if (restrictedLevel && restrictedLevel !== level) continue;
+      if (sourcePages && !sourcePages.includes(page) && !sourcePages.includes(body[0].page)) continue;
+      const shorter = level === "AS" ? shorterAsTitle(document, fragments, code, fullTitle) : undefined;
+      selected.push({
+        kind: parent[1].toLowerCase() as SourceAssessmentKind,
+        label: `${code} ${shorter?.title ?? fullTitle}`,
+        componentCode: code,
+        ...(level ? { qualification: level } : {}),
+        ...course,
+        assessmentOption: { parentComponent, headings: [body[0]] },
+        references: [...listLines.map(part => literalReference(document, page, part)), ...body,
+          ...(shorter ? [shorter.reference] : [])],
+        aliases: [`${titleCaseKind(parent[1])} ${code}`, ...(shorter ? [`${code} ${fullTitle}`] : [])],
+      });
+    }
+  }
+  if (codes.size < 2) return;
+  const coursework = new Map<string, FoundAssessment>();
+  for (const fragment of fragments) for (const line of fragment.text.split("\n")) {
+    const match = line.trim().match(numberedHeading);
+    const wording = match?.[3].match(/^(.*?)\s*[(\u2013\u2014-]\s*(?:non[- ]exam assessment|coursework)(?:\)|\s|$)/i);
+    if (!match || !wording || !cleanHeadingTail(wording[1])) continue;
+    const base = `${titleCaseKind(match[1])} ${match[2]}`;
+    parents.add(base);
+    const restriction = line.trim().match(levelOnly)?.[1];
+    if (restriction && levelKey(restriction) !== level) continue;
+    if (coursework.has(base)) continue;
+    coursework.set(base, {
+      label: `${base} — ${cleanHeadingTail(wording[1])}`,
+      base,
+      kind: match[1].toLowerCase() as SourceAssessmentKind,
+      ...(level ? { qualification: level } : {}),
+      ...course,
+      nonExamAssessment: true,
+      references: [literalReference(document, fragment.page, line)],
+    });
+  }
+  return { options: [...selected, ...coursework.values()], parents, optionHeadings };
+}
+
 /**
  * Extracts choices from source text only. It neither verifies course identity
  * nor awards approval; callers bind the result to an owned request receipt and
@@ -491,6 +681,7 @@ export async function discoverSourceAssessments(
   let qualificationAmbiguity = false;
   let resolution: AssessmentScopeResolution | undefined;
   let scopeIssue: AssessmentDiscoveryResult["scopeIssue"];
+  const optionHeadings: NonNullable<AssessmentDiscoveryResult["optionHeadings"]> = [];
   const found = documents
     .flatMap((document) => {
       const edition = sourceEdition(document.pages);
@@ -516,8 +707,14 @@ export async function discoverSourceAssessments(
         // AS/A-level comparison table. The student can supply its assessment brief.
         if (scope.qualification?.trim()) return [];
       }
-      return scoped.fragments.flatMap((fragment) =>
-        collectPage(document, fragment.page, fragment.text).map(
+      const verifiedOptions = !scoped.ambiguous ? collectReferencedOptions(document, scoped.fragments,
+        scope.qualification || (scoped.qualifications.length === 1 ? scoped.qualifications[0] : undefined),
+        scope.sourcePages,
+      ) : undefined;
+      if (verifiedOptions) optionHeadings.push(...verifiedOptions.optionHeadings);
+      return [...scoped.fragments.flatMap((fragment) =>
+        collectPage(document, fragment.page, fragment.text)
+          .filter(assessment => !assessment.base || !verifiedOptions?.parents.has(assessment.base)).map(
           (assessment) => {
             if (edition) assessment.edition = edition;
             if (fragment.qualification)
@@ -541,7 +738,7 @@ export async function discoverSourceAssessments(
             return assessment;
           },
         ),
-      );
+      ), ...(verifiedOptions?.options.map(assessment => ({ ...assessment, edition })) ?? [])];
     })
     .filter((assessment) => {
       const course = scope.course?.trim();
@@ -549,13 +746,12 @@ export async function discoverSourceAssessments(
       if (
         !course ||
         !/^[A-Za-z0-9]{3,12}$/.test(course) ||
-        !/\d/.test(course) ||
-        !assessment.componentCode
+        !/\d/.test(course)
       )
         return true;
-      const matches =
-        assessment.componentCode.split("/")[0].toLowerCase() ===
-        course.toLowerCase();
+      const declaredCourse = assessment.courseCode ?? assessment.componentCode?.match(explicitComponentCode)?.[1].split("/")[0];
+      if (!declaredCourse) return true;
+      const matches = declaredCourse.toLowerCase() === course.toLowerCase();
       if (!matches)
         warnings.push(
           "Some source components belong to a different course code and were not offered for this selection.",
@@ -570,6 +766,8 @@ export async function discoverSourceAssessments(
       kind: assessment.kind,
       qualification: assessment.qualification ?? "",
       edition: assessment.edition ?? "",
+      ...(assessment.courseCode ? { course: assessment.courseCode } : {}),
+      ...(assessment.nonExamAssessment ? { nonExamAssessment: true } : {}),
     });
     const existing = groups.get(key);
     if (existing) mergeAssessment(existing, assessment);
@@ -694,7 +892,7 @@ export async function discoverSourceAssessments(
       ...(scopeIssue ? { scopeIssue } : {}),
     };
   const candidates = await Promise.all(
-    collapsed.map(async (assessment) => {
+    collapsed.map(async (assessment): Promise<DiscoveredAssessment> => {
       const sameBase = assessment.base ? collapsed.filter(other =>
         other.base === assessment.base && other.qualification === assessment.qualification) : [];
       const canonicalComponent = assessment.componentCode ??
@@ -734,8 +932,12 @@ export async function discoverSourceAssessments(
         ...(assessment.componentCode
           ? { componentCode: assessment.componentCode }
           : {}),
-        ...sourceCourseCode(assessment, documents),
+        ...(assessment.courseCode && assessment.courseCodeReference
+          ? { courseCode: assessment.courseCode, courseCodeReference: assessment.courseCodeReference }
+          : sourceCourseCode(assessment, documents)),
         kind: assessment.kind,
+        ...(assessment.assessmentOption ? { assessmentOption: assessment.assessmentOption } : {}),
+        ...(assessment.nonExamAssessment ? { nonExamAssessment: true } : {}),
         ...(assessment.qualification
           ? { qualification: assessment.qualification }
           : {}),
@@ -761,6 +963,7 @@ export async function discoverSourceAssessments(
     warnings: [...new Set(warnings)],
     needsManualEntry: !candidates.length,
     ambiguous,
+    ...(optionHeadings.length ? { optionHeadings } : {}),
     ...(scopeIssue ? { scopeIssue } : {}),
     ...(resolution ? { resolution } : {}),
   };
