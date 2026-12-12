@@ -32,6 +32,7 @@ import {
   discoverSourceAssessments,
   normaliseAssessmentAlias,
   resolveSourceAssessment,
+  type AssessmentDiscoveryResult,
   type DiscoveredAssessment,
 } from "./profile-assessment-discovery.ts";
 import {
@@ -158,6 +159,8 @@ export interface SourceAssessmentChoice {
   componentCode?: string;
   canonicalComponent?: string;
   courseCode?: string;
+  parentComponent?: string;
+  nonExamAssessment?: true;
 }
 export interface SourceMissingItem {
   field: "assessment" | "module" | "source_pages" | "source" | "tier";
@@ -180,6 +183,7 @@ export interface SourceJobView {
   guidedAssessment?: true;
   assessmentReview?: true;
   assessmentScopeConflict?: true;
+  assessmentUnsupported?: true;
   suggestedAssessmentId?: string;
   confirmedAssessmentId?: string;
   canIdentifyAssessment?: true;
@@ -246,6 +250,7 @@ export interface SourceJobData {
   selectedAssessmentId?: string;
   /** Reconstructed from owned source text, never accepted client aliases. */
   sourceAssessment?: DiscoveredAssessment;
+  sourceOptionHeadings?: AssessmentDiscoveryResult["optionHeadings"];
   manualComponentCode?: SourceJobView["manualComponentCode"];
   manualCourseCode?: SourceJobView["manualCourseCode"];
   guidedAssessment?: true;
@@ -491,6 +496,8 @@ export function sourceJobView(r: SourceJobRecord): SourceJobView {
     ...(r.data.guidedAssessment ? { guidedAssessment: true } : {}),
     ...(r.data.assessmentReview ? { assessmentReview: true } : {}),
     ...(r.data.assessmentScopeConflict ? { assessmentScopeConflict: true } : {}),
+    ...(r.data.guidedAssessment && evidence?.facts.selection === "optional" && !evidence.conflicts.length
+      ? { assessmentUnsupported: true } : {}),
     ...(r.data.suggestedAssessmentId ? { suggestedAssessmentId: r.data.suggestedAssessmentId } : {}),
     ...(r.data.confirmedAssessmentId ? { confirmedAssessmentId: r.data.confirmedAssessmentId } : {}),
     ...(r.data.assessmentName ? { assessmentName: r.data.assessmentName } : {}),
@@ -1094,6 +1101,8 @@ const assessmentChoice = (assessment: DiscoveredAssessment): SourceAssessmentCho
   canonicalComponent: assessment.canonicalComponent,
   ...(assessment.componentCode ? { componentCode: assessment.componentCode } : {}),
   ...(assessment.courseCodeReference && assessment.courseCode ? { courseCode: assessment.courseCode } : {}),
+  ...(assessment.assessmentOption ? { parentComponent: assessment.assessmentOption.parentComponent } : {}),
+  ...(assessment.nonExamAssessment ? { nonExamAssessment: true } : {}),
 });
 function reviewableAssessments(candidates: readonly DiscoveredAssessment[]) {
   return candidates.filter((candidate) =>
@@ -1126,7 +1135,8 @@ async function prepareAssessmentReview(data: SourceJobData, documents: SourceDoc
   const discovery = await discoverSourceAssessments(sources, data.identity);
   const scopeConflict = discovery.scopeIssue?.conflict;
   const candidates = scopeConflict ? [] : reviewableAssessments(discovery.candidates);
-  const suggested = resolveSourceAssessment(candidates, data.selectedAssessmentId ?? data.identity.component);
+  const selectable = candidates.filter(assessment => !assessment.nonExamAssessment);
+  const suggested = resolveSourceAssessment(selectable, data.selectedAssessmentId ?? data.identity.component);
   const choices = candidates.map(assessmentChoice);
   // A concise, already scoped brief may have no numbered heading to discover.
   // Keep the existing identity only when the same deterministic index accepts it.
@@ -1144,7 +1154,8 @@ async function prepareAssessmentReview(data: SourceJobData, documents: SourceDoc
   }
   data.assessmentReview = true;
   data.assessmentChoices = choices;
-  data.suggestedAssessmentId = suggested?.id ?? (choices.length === 1 ? choices[0].id : undefined);
+  const available = choices.filter(choice => !choice.nonExamAssessment);
+  data.suggestedAssessmentId = suggested?.id ?? (available.length === 1 ? available[0].id : undefined);
   data.missingItems = [assessmentReviewQuestion(choices, scopeConflict)];
   if (!choices.length && discovery.scopeIssue) data.needs = [discovery.scopeIssue.message];
   if (scopeConflict) data.assessmentScopeConflict = true;
@@ -1179,12 +1190,16 @@ async function bindSourceAssessment(data: SourceJobData, documents: SourceDocume
       resolveSourceAssessment(candidates, data.identity.component)?.id !== selected.id))
     throw new SourceAssessmentSelectionError("The selected assessment could not be verified in these files. Choose its matching assessment again.");
   if (selected) {
+    if (selected.nonExamAssessment)
+      throw new SourceAssessmentSelectionError("This component is coursework. Choose a written assessment to build an exam profile.");
     if (selected.componentCode && !resolveSourceAssessment(candidates, selected.componentCode))
       throw new SourceAssessmentSelectionError("These sources give conflicting details for the selected assessment code. Add its focused assessment overview.");
     data.sourceAssessment = {
       ...selected,
       aliases: selected.aliases.filter((alias) => resolveSourceAssessment(candidates, alias)?.id === selected.id),
     };
+    if (selected.assessmentOption) data.sourceOptionHeadings = discovery.optionHeadings;
+    else delete data.sourceOptionHeadings;
     data.selectedAssessmentId = selected.id;
     data.identity.component = selected.canonicalComponent ?? selected.componentCode ?? selected.label;
     data.selectionIdentity = { ...data.identity };
@@ -1219,6 +1234,13 @@ function ownedDocumentSelection(data: SourceJobData, document?: SourceDocument):
   if (source) selection.componentAliases = [...new Set([
     ...(selection.componentAliases ?? []), source.canonicalComponent ?? source.label, ...source.aliases,
   ])];
+  if (source?.assessmentOption) selection.optionParent = source.assessmentOption.parentComponent;
+  if (document && source?.assessmentOption && data.sourceOptionHeadings?.length)
+    selection.optionHeadings = data.sourceOptionHeadings
+      .filter(({ reference }) => reference.documentId === document.id && reference.checksum === document.checksum)
+      .map(({ componentCode, reference }) => ({
+        page: reference.page, text: reference.quote, selected: componentCode === source.componentCode,
+      }));
   if (document && data.assistedAssessments?.length)
     selection.assessmentHeadings = data.assistedAssessments.flatMap(assessment =>
       assessment.references.filter(reference =>
@@ -1451,7 +1473,7 @@ export async function prepareSourceJob(
       for (const doc of documents) {
         const index = indexDocumentPages(
           doc.pages.map((p) => p.text),
-          ownedDocumentSelection(data),
+          ownedDocumentSelection(data, doc),
         );
         if (!index.coverage.complete) {
           componentMissing ||=
@@ -2434,7 +2456,15 @@ export async function answerSourceJob(
         ...discovery.candidates, ...(data.assistedAssessments ?? []),
       ]), answer);
       if (match) chosen = assessmentChoice(match);
+      else {
+        const parent = normaliseAssessmentAlias(answer).match(/^(?:paper|unit|component)\s+\d{1,2}(?=$|[\s:-])/)?.[0];
+        if (parent && discovery.candidates.some(assessment => assessment.assessmentOption &&
+          normaliseAssessmentAlias(assessment.assessmentOption.parentComponent) === parent))
+          throw new SourceAssessmentSelectionError("Choose the specific option you study for this component.");
+      }
     }
+    if (chosen?.nonExamAssessment)
+      throw new SourceAssessmentSelectionError("This component is coursework. Choose a written assessment to build an exam profile.");
     const component = chosen?.canonicalComponent ?? chosen?.componentCode ?? chosen?.label ?? answer;
     if (
       !chosen &&

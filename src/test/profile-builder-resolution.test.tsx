@@ -1615,6 +1615,80 @@ it("lets students correct conflicting course settings and check the same attachm
   expect(calls[1].requestId).not.toBe(calls[0].requestId);
 });
 
+it("groups long assessment lists and shows the checked read for an unsupported question-choice layout", async () => {
+  const choices = [
+    ["1C", "The Tudors"], ["1D", "Stuart Britain"], ["1F", "Industrialisation"],
+    ["1G", "Britain transformed"], ["1H", "Tsarist Russia"], ["2B", "The Wars of the Roses"],
+    ["2E", "The English Revolution"], ["2F", "The Sun King"], ["2G", "The Birth of the USA"],
+  ].map(([code, title]) => ({
+    id: `history-${code}`, label: `${code} ${title}`, componentCode: code,
+    courseCode: "7042", kind: "component" as const, parentComponent: `Component ${code[0]}`,
+  }));
+  const coursework = {
+    id: "history-investigation", label: "Component 3 — Historical investigation",
+    kind: "component" as const, courseCode: "7042", nonExamAssessment: true as const,
+  };
+  const tudors = choices[0];
+  const identity = {
+    ...builderInitialIdentity({ subject: "History", board: "AQA", level: "level3", region: "GB" }),
+    course: "7042", component: "1C", specificationVersion: "Version 1.6", tier: "not_tiered" as const,
+  };
+  let jobId = "";
+  const api = vi.fn<BuilderApi>(async input => {
+    const common = {
+      identity, mode: "full_mock" as const, guidedAssessment: true as const,
+      assessmentChoices: [...choices, coursework], progress: { completed: 0, total: 1 },
+    };
+    if (input.action === "prepare_source") {
+      jobId = String(input.requestId);
+      return { job: { ...common, jobId, stage: "needs_details", revision: 1,
+        message: "Check the assessment details.", assessmentReview: true } };
+    }
+    expect(input.jobId).toBe(jobId);
+    if (input.action === "answer_source") {
+      expect(input.answers).toEqual({ assessment: tudors.id });
+      return { job: { ...common, jobId, stage: "identifying", revision: 2,
+        message: "Read the selected assessment.", assessmentConfirmed: true, confirmedAssessmentId: tudors.id } };
+    }
+    if (input.action === "advance_source") return { job: {
+      ...common, jobId, stage: "needs_details", revision: 3, assessmentUnsupported: true, canAdvance: false,
+      assessmentFacts: { marks: 80, durationMinutes: 150, topicCount: 4 },
+      message: "The source has a question-choice layout.",
+      missingItems: [{ field: "source", question: "Add the assessment overview for the selected course." }],
+    } };
+    throw Error(`Unexpected request ${String(input.action)}`);
+  });
+  render(<ExamProfileBuilder {...base} subjectName="History" examBoard="AQA" api={api} />);
+  const bytes = new TextEncoder().encode("AQA A-level History\n1C The Tudors");
+  fireEvent.change(screen.getByLabelText("Syllabus or assessment brief"), { target: { files: [
+    { name: "history.txt", type: "text/plain", size: bytes.length, arrayBuffer: async () => bytes.buffer },
+  ] } });
+  await findAssessments();
+  const picker = await screen.findByRole("combobox", { name: "Choose an assessment" });
+  const breadth = within(picker).getByRole("group", { name: "Component 1" });
+  const depth = within(picker).getByRole("group", { name: "Component 2" });
+  expect(within(breadth).getByRole("option", { name: tudors.label })).toBeEnabled();
+  expect(within(depth).getByRole("option", { name: "2B The Wars of the Roses" })).toBeEnabled();
+  expect(within(picker).getByRole("option", { name: /Historical investigation.*Coursework/ })).toBeDisabled();
+
+  fireEvent.change(picker, { target: { value: tudors.id } });
+  editAssessmentDetails();
+  expect(screen.getByLabelText("Course / specification code")).toHaveValue("7042");
+  expect(screen.getByLabelText("Paper / component code")).toHaveValue("1C");
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Read assessment" }));
+  expect(await screen.findByText(/Examly currently has no mock format for these question choices/)).toBeVisible();
+  expect(screen.getByText("80", { exact: true })).toBeVisible();
+  expect(screen.getByText("150 minutes")).toBeVisible();
+  expect(screen.getByText("4", { selector: "dd" })).toBeVisible();
+  expect(screen.queryByLabelText("Syllabus or assessment brief")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Review profile" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Choose another assessment" }));
+  expect(await screen.findByRole("combobox", { name: "Choose an assessment" })).toHaveValue(tudors.id);
+  expect(api.mock.calls.map(([input]) => input.action)).toEqual(["prepare_source", "answer_source", "advance_source"]);
+});
+
 it("allows a detected assessment without a code to continue with the code left blank", async () => {
   const { calls, assessment } = await assessmentReviewFixture();
   editAssessmentDetails();
