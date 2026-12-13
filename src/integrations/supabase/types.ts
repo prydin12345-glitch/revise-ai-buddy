@@ -752,6 +752,9 @@ export type Database = {
       exam_submissions: {
         Row: {
           created_at: string | null
+          exam_choice_marking: Json | null
+          exam_choice_revision: number
+          exam_choice_selection: string[] | null
           exam_id: string
           exam_started_at: string | null
           id: string
@@ -771,6 +774,9 @@ export type Database = {
         ComputedFields: never
         Insert: {
           created_at?: string | null
+          exam_choice_marking?: Json | null
+          exam_choice_revision?: number
+          exam_choice_selection?: string[] | null
           exam_id: string
           exam_started_at?: string | null
           id?: string
@@ -789,6 +795,9 @@ export type Database = {
         }
         Update: {
           created_at?: string | null
+          exam_choice_marking?: Json | null
+          exam_choice_revision?: number
+          exam_choice_selection?: string[] | null
           exam_id?: string
           exam_started_at?: string | null
           id?: string
@@ -3543,10 +3552,20 @@ export type Database = {
         Args: { p_exam_id: string; p_time_taken: number; p_user_id: string }
         Returns: Json
       }
-      claim_exam_responses: {
-        Args: { p_exam_id: string; p_time_taken: number; p_user_id: string }
-        Returns: Json
-      }
+      claim_exam_responses:
+        | {
+            Args: { p_exam_id: string; p_time_taken: number; p_user_id: string }
+            Returns: Json
+          }
+        | {
+            Args: {
+              p_exam_id: string
+              p_expected_choice_revision: number
+              p_time_taken: number
+              p_user_id: string
+            }
+            Returns: Json
+          }
       claim_practice_response: {
         Args: {
           p_contract_id: string
@@ -3653,6 +3672,10 @@ export type Database = {
         Args: { p_exam_id: string; p_user_id?: string }
         Returns: Json
       }
+      exam_choice_snapshot: {
+        Args: { p_exam_id: string; p_selected_parent_ids: string[] }
+        Returns: Json
+      }
       fail_exam_marking: {
         Args: { p_exam_id: string; p_token: string; p_user_id: string }
         Returns: undefined
@@ -3743,6 +3766,16 @@ export type Database = {
         }
         Returns: Json
       }
+      publish_exam_question_choices: {
+        Args: {
+          p_context: Json
+          p_exam_id: string
+          p_insert_figures: Json
+          p_rows: Json
+          p_user_id: string
+        }
+        Returns: Json
+      }
       read_profile_builder_job: {
         Args: { p_owner: string; p_request: string }
         Returns: Json
@@ -3788,6 +3821,15 @@ export type Database = {
       save_exam_progress_secure: {
         Args: { p_exam_id: string; p_remaining?: number; p_user_id: string }
         Returns: undefined
+      }
+      save_exam_question_choices: {
+        Args: {
+          p_exam_id: string
+          p_expected_revision: number
+          p_selected_parent_ids: string[]
+          p_user_id: string
+        }
+        Returns: Json
       }
       save_question_response_draft: {
         Args: {
