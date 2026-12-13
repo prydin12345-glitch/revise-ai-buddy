@@ -1,4 +1,4 @@
-import { legacyResponseCandidate, generatedResponse, validateGeneratedResponses, commitGeneratedResponses, loadGeneratedExamDrafts, responseSourceSnapshot } from '../_shared/response-generation.ts';
+import { legacyResponseCandidate, generatedResponse, validateGeneratedResponses, commitGeneratedResponses, loadGeneratedExamDrafts, responseSourceSnapshot, responseWritePayload } from '../_shared/response-generation.ts';
 import { responseFormatsEnabled } from '../_shared/response-format-policy.ts';
 import { paperPlanForAttempt } from '../_shared/course-selection.ts';
 import { biologyScopeFromContext } from '../_shared/gcse-biology-scope.ts';
@@ -78,6 +78,19 @@ serve(async (req) => {
       return new Response(JSON.stringify({ error: 'Exam not found' }), {
         status: 404,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const plan = paperPlanForAttempt(exam.generation_context);
+    const hasChoices = Boolean(plan?.choiceSections?.length);
+    if (hasChoices && exam.status === 'archived') {
+      return new Response(JSON.stringify({ error: 'Restore this archived exam before starting it.' }), {
+        status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (hasChoices && exam.extraction_status !== 'completed') {
+      return new Response(JSON.stringify({ error: 'Finish generating all the question alternatives before starting this paper.' }), {
+        status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
@@ -168,7 +181,6 @@ serve(async (req) => {
     // "default the MCQ answer to A" fallback any more — a missing or ambiguous
     // key blocks completion instead of inventing a grade.
     validateGeneratedResponses(drafts,exam.generation_context);
-    const plan = paperPlanForAttempt(exam.generation_context);
     const candidates = drafts.map(legacyResponseCandidate);
     const gate = validateQuestionCandidates(candidates, {
       physicsGeneration:usesPhysicsGenerationContract(exam.generation_context),
@@ -208,10 +220,13 @@ serve(async (req) => {
     if (defects.length) {
       const detail = describeDefects(defects);
       console.error('Publish blocked by answerability gate:', detail);
-      await supabase.from('exams').update({
-        extraction_status: 'failed',
-        extraction_error: `Blocked at final check: ${detail}`.slice(0, 1000),
-      }).eq('id', draftId);
+      if (!hasChoices || exam.status !== 'published') {
+        const failed = supabase.from('exams').update({
+          extraction_status: 'failed',
+          extraction_error: `Blocked at final check: ${detail}`.slice(0, 1000),
+        }).eq('id', draftId);
+        await (hasChoices ? failed.eq('extraction_status', 'completed').neq('status', 'published').neq('status', 'archived') : failed);
+      }
       return new Response(JSON.stringify({
         error: 'This paper has blocking defects and cannot be started.',
         defects,
@@ -390,6 +405,24 @@ serve(async (req) => {
         profile_id: (exam as any).profile_id ?? null,
       };
     });
+
+    if (hasChoices) {
+      const commitRows = questionInserts.map((row, index) => responseWritePayload({ ...row, source_draft: sourceDrafts[index] }));
+      const { data: committed, error } = await supabase.rpc('publish_exam_question_choices', {
+        p_exam_id: draftId,
+        p_user_id: user.id,
+        p_context: exam.generation_context,
+        p_insert_figures: exam.insert_figures ?? null,
+        p_rows: commitRows,
+      });
+      if (error || committed?.count !== plan!.partCount) {
+        console.error('Exam choice publication failed:', error?.message ?? 'printed count mismatch');
+        throw new Error('The saved question alternatives could not be published. Check the paper and try again.');
+      }
+      return new Response(JSON.stringify({ examId: draftId, questionsPublished: committed.count }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     if(responseFormatsEnabled(exam.generation_context)) {
       const commitRows=questionInserts.map((row:any,index:number)=>({...row,source_draft:sourceDrafts[index]}));

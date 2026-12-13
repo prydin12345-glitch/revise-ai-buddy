@@ -15,6 +15,7 @@ import {
 import { discoverSourceAssessments } from "../functions/_shared/profile-assessment-discovery";
 import { checksum } from "../functions/_shared/profile-template";
 import { prepareProfileSave } from "../functions/_shared/profile-builder-service";
+import { hasQuestionChoiceCount, sourceChoicePassages } from "../functions/_shared/profile-source-choice";
 import { memoryJobStore, ownerKey } from "./profile-builder-jobs-fixtures";
 import { ownerEvidence, templateFixture } from "./profile-builder-fixtures";
 
@@ -44,6 +45,21 @@ const paperOneFacts = [
   "Answer all questions.",
   "No calculator allowed.",
 ].join("\n");
+
+it("uses explicit positive choice counts without inferring negated or conditional rules", () => {
+  const positive = "Section B – answer two of the three essays (2 x 25 marks).";
+  expect(hasQuestionChoiceCount(positive)).toBe(true);
+  expect(sourceChoicePassages(positive)[0]?.rule).toEqual({ section: "Section B", answerCount: 2, groupCount: 3, marksPerGroup: 25 });
+  for (const instruction of [
+    "Do not answer two of the three essays (2 x 25 marks).",
+    "Answer up to two of the three essays (2 x 25 marks).",
+    "Answer two of the three essays (2 x 25 marks) unless you chose the optional topic.",
+  ]) {
+    const text = `Section B – ${instruction}`;
+    expect(hasQuestionChoiceCount(text)).toBe(false);
+    expect(sourceChoicePassages(text)).toEqual([]);
+  }
+});
 
 /** Original synthetic text reproducing the reported headings, not a real exam. */
 function businessPages(withCodes = false) {
@@ -176,29 +192,54 @@ describe("owned assessment identity and manually confirmed component codes", () 
   it.each([
     { qualification: "A-level", course: "7042", marks: 80, duration: 150,
       marksQuote: "80 marks", durationQuote: "Written exam: 2 hours 30 minutes",
-      choiceQuote: "Section B – two from three essays", topic: "Elizabethan government" },
+      choiceQuote: "Section B – two from three essays", topic: "Elizabethan government", answerCount: 2,
+      groupCount: 3, compulsoryMarks: 30, markRule: "(2 x 25 marks)" },
     { qualification: "AS", course: "7041", marks: 50, duration: 90,
       marksQuote: "50 marks", durationQuote: "Written exam: 1 hour 30 minutes",
-      choiceQuote: "Section B – one essay from two", topic: "Early Tudor government" },
-  ])("reads the selected $qualification option and reports the verified choice format", async (expected) => {
+      choiceQuote: "Section B – one essay from two", topic: "Early Tudor government", answerCount: 1,
+      groupCount: 2, compulsoryMarks: 25, markRule: "(25 marks)" },
+  ])("reads, recovers and saves the selected $qualification option with its choice format", async (expected) => {
     const construction = [
       "AQA AS and A-level History\nAS (7041)\nA-level (7042)\nSpecification",
       "2 Specification at a glance\nComponent 1: Breadth study\n1C The Tudors: England, 1485–1603 (page 6)\n1D Stuart Britain, 1603–1702 (A-level only) (page 8)",
-      "2.2 AS\nAssessments\nComponent 1: Breadth study\nWritten exam: 1 hour 30 minutes\n50 marks\nSection B – one essay from two\n1C The Tudors: England, 1485–1547",
-      "2.3 A-level\nAssessments\nComponent 1: Breadth study\nWritten exam: 2 hours 30 minutes\n80 marks\nSection B – two from three essays\nComponent 3: Historical investigation (non-exam assessment)\nCoursework: 40 marks",
+      "2.2 AS\nAssessments\nComponent 1: Breadth study\nWritten exam: 1 hour 30 minutes\n50 marks\nSection A – one compulsory question (25 marks). Three extracts will be provided.\nSection B – one essay from two (25 marks)\n1C The Tudors: England, 1485–1547",
+      "2.3 A-level\nAssessments\nComponent 1: Breadth study\nWritten exam: 2 hours 30 minutes\n80 marks\nSection A – one compulsory question (30 marks). Three extracts will be provided.\nSection B – two from three essays (2 x 25 marks)\nComponent 3: Historical investigation (non-exam assessment)\nCoursework: 40 marks",
       "3 Subject content",
       "1C The Tudors: England, 1485–1603\nPart one: The Tudor dynasty\nEarly Tudor government\n• The role of the council",
       "Part two: The later Tudor dynasty (A-level only)\nElizabethan government\n• Parliament and ministers",
       "1D Stuart Britain, 1603–1702 (A-level only)\nStuart government",
     ];
     const memory = memoryJobStore();
+    const part = (id: string, marks: number, passage = false) => ({
+      id, marks, topic: expected.topic, response: "long_form" as const, demand: "AO1",
+      resource: passage ? "passage" as const : "none" as const,
+      ...(passage ? { passageCount: 3 } : {}),
+    });
     const model = vi.fn<SourceJobDeps["model"]>(async (_system, raw, _timeout, stage) => {
-      expect(stage).toBe("extraction");
       const payload = raw as { identity: Awaited<ReturnType<typeof ownerEvidence>>["identity"];
-        documents: Array<{ id: string; checksum: string; pages: Array<{ page: number; text: string }> }> };
+        documents: Array<{ id: string; checksum: string; pages: Array<{ page: number; text: string }> }>;
+        verifiedOptionalLayout?: unknown };
+      if (stage === "draft") {
+        expect(payload.verifiedOptionalLayout).toEqual({
+          choices: [{ section: "Section B", answerCount: expected.answerCount, groupCount: expected.groupCount, marksPerGroup: 25 }],
+          extracts: [{ section: "Section A", passageCount: 3 }],
+          compulsory: [{ section: "Section A", marks: expected.compulsoryMarks }],
+        });
+        return { value: {
+          ...templateFixture(), identity: payload.identity, mode: "full_mock", marks: expected.marks,
+          durationMinutes: expected.duration, topics: [expected.topic], calculator: "unknown",
+          sections: [
+            { id: "a", title: "Section A — interpretations", groups: [{ id: "extracts", parts: [part("required", expected.compulsoryMarks, true)] }] },
+            { id: "b", title: "Section B — essays", answerCount: expected.answerCount, groups: Array.from({ length: expected.groupCount }, (_, index) =>
+              ({ id: `essay-${index}`, parts: [part(`essay-part-${index}`, 25)] })) },
+          ],
+        }, promptTokens: 10, completionTokens: 10 };
+      }
+      expect(stage).toBe("extraction");
       const doc = payload.documents[0];
       const supplied = doc.pages.map(page => page.text).join("\n");
       expect(supplied).toContain(expected.durationQuote);
+      expect(supplied).toContain(`${expected.choiceQuote} ${expected.markRule}`);
       expect(supplied).not.toContain(expected.qualification === "AS" ? "80 marks" : "50 marks");
       expect(supplied).not.toContain("Stuart government");
       if (expected.qualification === "AS") expect(supplied).not.toContain("Elizabethan government");
@@ -251,12 +292,38 @@ describe("owned assessment identity and manually confirmed component codes", () 
     expect(confirmed).toMatchObject({ stage: "identifying", identity: { component: "1C", course: expected.course } });
     expect(model).not.toHaveBeenCalled();
     const checked = await advanceSourceJob(owner, input.requestId, deps);
-    expect(checked).toMatchObject({ stage: "needs_details", assessmentUnsupported: true, assessmentFacts: {
+    expect(checked).toMatchObject({ stage: "ready", assessmentFacts: {
       marks: expected.marks, durationMinutes: expected.duration, topicCount: 1,
     } });
+    expect(checked.assessmentUnsupported).toBeUndefined();
     expect(checked.validationIssues).toBeUndefined();
     expect(model).toHaveBeenCalledOnce();
     expect(deps.parsePdf).toHaveBeenCalledOnce();
+
+    // Reproduce a pre-upgrade receipt with its original terse citation.
+    const record = memory.records.get(ownerKey(owner, input.requestId))!;
+    const stored = record.data.evidence!;
+    stored.claims = stored.claims.filter(claim => !claim.locationId.includes("-choice-"));
+    for (const document of stored.documents)
+      document.locations = document.locations.filter(location => !location.id.includes("-choice-"));
+    record.data.needs = ["This assessment uses question choices that need a reviewed Examly adapter."];
+    record.data.missingItems = [{ field: "source", question: record.data.needs[0] }];
+    const recovered = await getSourceJob(owner, input.requestId, deps);
+    expect(recovered).toMatchObject({ stage: "ready", revision: checked.revision });
+    expect(model).toHaveBeenCalledOnce();
+    await expect(confirmSourceJob(owner, input.requestId, { identity: recovered.identity!, mode: recovered.mode }, deps))
+      .resolves.toMatchObject({ stage: "drafting" });
+    const proposed = await advanceSourceJob(owner, input.requestId, deps);
+    expect(proposed.stage).toBe("complete");
+    const proposal = proposed.proposal!;
+    const saved = prepareProfileSave(proposal, proposal.template);
+    expect(saved.context.template.marks).toBe(expected.marks);
+    expect(saved.context.template.sections[1]).toMatchObject({ answerCount: expected.answerCount });
+    expect(saved.settings.question_count).toBe(expected.groupCount + 1);
+    expect(model.mock.calls.map(call => call[3])).toEqual(["extraction", "draft"]);
+    const invalid = structuredClone(proposal.template);
+    invalid.sections[1].groups.push({ id: "extra-essay", parts: [part("extra-essay-part", 25)] });
+    expect(() => prepareProfileSave(proposal, invalid)).toThrow(/Section choice counts or alternative marks differ from the source/);
   });
 
   it("uses explicit, owned, bounded identification once and isolates verified international sibling headings", async () => {

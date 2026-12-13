@@ -1,0 +1,138 @@
+import { foldSourceText } from "./source-text-match.ts";
+
+const numberWords = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+const number = `(?:${numberWords.join("|")}|\\d{1,2})`;
+const question = "(?:questions?|essays?(?:\\s+questions?)?|alternatives?|options?)";
+const fromPool = new RegExp(
+  `\\b(${number})(?:\\s+(${question}))?\\s+(?:from|out of|of)\\s+(?:(?:the|following|available)\\s+){0,2}(${number})(?:\\s+(${question}))?\\b`, "g",
+);
+const poolThenAnswer = new RegExp(
+  `\\b(${number})\\s+${question}\\s+[^.!?]{0,90}?\\b(?:answer|choose|select)\\s+(${number})\\b`, "g",
+);
+const listedPool = new RegExp(
+  `\\b(?:answer|choose|select)\\s+(?:any\\s+)?(${number})(?:\\s+${question})?\\s+(?:from|of)\\s+questions\\s+(\\d{1,2}(?:\\s*(?:,\\s*(?:and|or)?|and|or)\\s*\\d{1,2})+)`, "g",
+);
+const eachMarks = new RegExp(
+  `\\beach\\s+${question}(?: in this section)?\\s+(?:is worth|carries|has|is allocated)\\s+(\\d{1,2})\\s+marks?\\b|\\b(\\d{1,2})\\s+marks?\\s+(?:per|for each)\\s+${question}\\b`, "g",
+);
+const namedSection = /(?:^|\n)[ \t]*(?:[•●][ \t]*)?(?:(?:in|there (?:is|will be) a compulsory question in)[ \t]+)?(section|part)[ \t]+([a-z]|\d{1,2})\b/gi;
+const nextAssessment = /\n[ \t]*(?:paper|unit|component)[ \t]+\d{1,2}[a-z]?\b/i;
+const explicitExtracts = new RegExp(
+  `\\b(${number})\\s+(?:(?:short |written |historical |primary |secondary |source )?extracts?|(?:written |primary |secondary )?sources?)\\s+(?:(?:will|shall|must) be (?:provided|given|supplied|set for evaluation)|are (?:provided|given|supplied))\\b`, "g",
+);
+const negatedChoice = /\b(?:(?:do|does|did|must|should|may|can|could|will|shall)\s+not|don't|doesn't|mustn't|shouldn't|can't|cannot|never|not\s+(?:allowed|permitted)\s+to)(?:\s+[\w'-]+){0,4}\s+(?:answer|choose|select|attempt)\b/;
+const conditionalChoice = new RegExp(`\\b(?:(?:not|up to|at most|at least|no more than|no fewer than)\\s+${number}|except|unless|excluding|subject to)\\b`);
+
+const count = (s: string) => /^\d+$/.test(s) ? Number(s) : numberWords.indexOf(s) + 1;
+
+export interface VerifiedChoiceSection {
+  section: string;
+  answerCount: number;
+  groupCount: number;
+  marksPerGroup: number;
+}
+
+export interface WrittenExtractSection {
+  section: string;
+  passageCount: number;
+}
+
+interface ChoicePassage {
+  section: string;
+  text: string;
+  ambiguous: boolean;
+  answerCount?: number;
+  groupCount?: number;
+  rule: VerifiedChoiceSection | null;
+}
+
+export interface CompulsorySourceSection {
+  section: string;
+  marks: number;
+}
+
+function sectionPassages(text: string) {
+  const anchors = [...text.matchAll(namedSection)];
+  return anchors.map((anchor, i) => ({
+    section: `${anchor[1].toLowerCase() === "part" ? "Part" : "Section"} ${anchor[2].toUpperCase()}`,
+    text: text.slice(anchor.index, Math.min(anchors[i + 1]?.index ?? text.length, anchor.index + 650)).split(nextAssessment)[0].trim(),
+  }));
+}
+
+/** Template headings may add a descriptive suffix to the literal section ID. */
+export function sourceSectionName(title: string): string | null {
+  const m = foldSourceText(title).match(/^(section|part)\s+([a-z]|\d{1,2})\b/);
+  return m ? `${m[1] === "part" ? "Part" : "Section"} ${m[2].toUpperCase()}` : null;
+}
+
+function questionCounts(text: string) {
+  const pairs = [
+    ...[...text.matchAll(fromPool)].flatMap(([, take, first, pool, last]) => first || last ? [[count(take), count(pool)]] : []),
+    ...[...text.matchAll(poolThenAnswer)].map(([, pool, take]) => [count(take), count(pool)]),
+    ...[...text.matchAll(listedPool)].flatMap(([, take, list]) => {
+      const names = list.match(/\d+/g) ?? [];
+      return new Set(names).size === names.length ? [[count(take), names.length]] : [];
+    }),
+  ];
+  return new Map(pairs.filter(([take, pool]) => take > 0 && take < pool && pool <= 50).map(pair => [pair.join("/"), pair]));
+}
+
+function positiveChoiceText(text: string) {
+  return text.split(/[.!?;]+/).filter(clause =>
+    !negatedChoice.test(clause) && !conditionalChoice.test(clause)).join(". ");
+}
+
+export function hasQuestionChoiceCount(text: string): boolean {
+  return questionCounts(positiveChoiceText(foldSourceText(text))).size > 0;
+}
+
+/** Locate literal section spans; parse only a fixed count and an equal mark tariff. */
+export function sourceChoicePassages(source: string): ChoicePassage[] {
+  return sectionPassages(source).flatMap<ChoicePassage>(passage => {
+    const notes = positiveChoiceText(foldSourceText(passage.text));
+    const counts = questionCounts(notes);
+    if (!counts.size) return [];
+    if (counts.size !== 1) return [{ ...passage, ambiguous: true, rule: null }];
+    const [answerCount, groupCount] = counts.values().next().value!;
+    const marks = (() => {
+      const marks = new Set([
+        ...[...notes.matchAll(eachMarks)].map(([, before, after]) => Number(before ?? after)),
+        ...[...notes.matchAll(/\b(\d{1,2})\s*[x×]\s*(\d{1,2})\s+marks?\b/g)]
+          .filter(([, taken]) => Number(taken) === answerCount).map(([, , per]) => Number(per)),
+      ]);
+      if (answerCount === 1 && !marks.size) {
+        // On a choose-one rule the parenthesised marks are what the single
+        // chosen question is worth. A heading's other marks mean nothing here.
+        const row = notes.match(/^(?:in )?(?:section|part)\s+[a-z0-9]+[^.;]{0,125}\(\s*(\d{1,2})\s+marks?\s*\)/);
+        if (row) marks.add(Number(row[1]));
+      }
+      return marks;
+    })();
+    const marksPerGroup = marks.values().next().value;
+    const rule: VerifiedChoiceSection | null = marks.size === 1 && marksPerGroup && marksPerGroup <= 99
+      ? { section: passage.section, answerCount, groupCount, marksPerGroup } : null;
+    return [{ ...passage, answerCount, groupCount, ambiguous: marks.size > 1, rule }];
+  });
+}
+
+export function sourceWrittenExtractPassages(source: string) {
+  return sectionPassages(source).flatMap(passage => {
+    const notes = foldSourceText(passage.text);
+    const counts = new Set([...notes.matchAll(explicitExtracts)].map(([, value]) => count(value)));
+    const passageCount = counts.values().next().value;
+    return counts.size === 1 && passageCount && passageCount <= 5 ? [{ ...passage, passageCount }] : [];
+  });
+}
+
+export function sourceCompulsoryPassages(source: string) {
+  return sectionPassages(source).flatMap(passage => {
+    const notes = foldSourceText(passage.text);
+    if (!/\b(?:one|a|1)\s+compulsory\s+question\b/.test(notes) || questionCounts(notes).size) return [];
+    const marks = new Set([
+      ...[...notes.matchAll(/\b(?:this |the )?question\s+(?:is worth|carries|has|is allocated)\s+(\d{1,2})\s+marks?\b/g)].map(([, value]) => Number(value)),
+      ...[...notes.matchAll(/\(\s*(\d{1,2})\s+marks?\s*\)/g)].map(([, value]) => Number(value)),
+    ]);
+    const total = marks.values().next().value;
+    return marks.size === 1 && total ? [{ ...passage, marks: total }] : [];
+  });
+}

@@ -24,6 +24,7 @@ interface Question extends ResponseQuestionView {
   questionText: string;
   questionType: string;
   marks: number;
+  countsTowardsResult?: boolean;
   correctAnswer: string | null;
   diagram_config?: unknown;
   table_data?: string | null;
@@ -243,8 +244,9 @@ const StudentExamReview = () => {
       {/* Questions and Answers */}
       <ScrollArea className="h-[calc(100vh-300px)]">
         <div className="space-y-4">
-          {questions.map((question, index) => {
+          {questions.map((question) => {
             const answer = getAnswerForQuestion(question.id);
+            const notSelected = question.countsTowardsResult === false;
             
             return (
               <Card key={question.id} ref={element => { questionRefs.current[question.id] = element; }}>
@@ -271,7 +273,7 @@ const StudentExamReview = () => {
                         )
                       )}
                       <Badge variant="secondary">
-                        {answer?.score ?? "—"}/{question.marks} marks
+                        {notSelected ? "Not selected" : `${answer?.score ?? "—"}/${question.marks} marks`}
                       </Badge>
                     </div>
                   </div>
@@ -298,14 +300,14 @@ const StudentExamReview = () => {
                     solutionsReleased={!!question.correctAnswer} />
 
                   {/* Student's Answer */}
-                  <div>
+                  {(!notSelected || answer?.answerText) && <div>
                     <p className="text-sm font-medium text-muted-foreground mb-1">Student's Answer</p>
                     <div className="p-3 rounded-md bg-muted/50 border">
                       <p className="text-sm whitespace-pre-wrap">
                         {answer?.answerText || <span className="italic text-muted-foreground">No answer provided</span>}
                       </p>
                     </div>
-                  </div>
+                  </div>}
 
                   {/* Correct Answer (for MCQ/short answer) */}
                   {question.correctAnswer && (

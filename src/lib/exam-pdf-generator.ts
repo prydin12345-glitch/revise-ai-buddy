@@ -18,6 +18,7 @@ import { isPhysicsDiagramType } from '../../supabase/functions/_shared/physics-d
 import { readPublicGuidedStimulus } from '../../supabase/functions/_shared/guided-stimulus';
 import { normalisePlainNotation } from '../../supabase/functions/_shared/plain-notation';
 import { drawPDFNotation, measurePDFNotation, wrapPDFNotation } from './pdf-notation';
+import type { PlanChoiceSection } from '../../supabase/functions/_shared/paper-contract-types';
 
 // ============= Type Definitions =============
 interface ExamQuestion extends ResponseQuestionView {
@@ -52,6 +53,7 @@ interface ExamData {
   exam_board?: string;
   qualification_level?: string;
   total_marks?: number;
+  choiceSections?: PlanChoiceSection[];
   time_allowed?: number;
   questions: ExamQuestion[];
 }
@@ -689,7 +691,12 @@ export async function generateExamPDF(
   const display = biologyPaperDisplay(examData.generation_context);
   const paperLabel = display && (display.plan.courseId === 'pearson_edexcel_alevel_biology_b_9bi0' || display.plan.courseId === OCR_ALEVEL_BIOLOGY_ID || (display.plan.courseId === 'aqa_alevel_biology_7402' && ['paper_2','paper_3'].includes(display.plan.paperId))) ? display.label : edexcelBiologyBPaperLabel(examData.generation_context)??ocrUnifiedPaperLabel(examData.generation_context);
   const questionGroups = groupQuestionsByMain(examData.questions);
-  const totalMarks = examData.questions.reduce((sum, q) => sum + (q.marks || 0), 0);
+  const choiceSections = display?.plan.choiceSections ?? examData.choiceSections ?? [];
+  const totalMarks = choiceSections.length
+    ? display?.plan.totalMarks ?? examData.total_marks
+    : examData.questions.reduce((sum, q) => sum + (q.marks || 0), 0);
+  if (choiceSections.length && (totalMarks === undefined || !Number.isInteger(totalMarks) || totalMarks <= 0))
+    throw Error("A choice paper needs a verified mark total.");
 
   // ============= Helpers =============
   const setColor = (color: readonly number[], type: "text" | "draw" | "fill" = "text") => {
@@ -859,7 +866,8 @@ export async function generateExamPDF(
 
     drawSection("Instructions", [
       "Use black ink or ball-point pen.",
-      examData.questions.some(q => readBiologyEssay(q).essay) ? "Answer all structured questions and ONE essay title (A or B)." : "Answer all questions.",
+      choiceSections.length ? "Answer the required number in each choice section. Answer every question outside those sections."
+        : examData.questions.some(q => readBiologyEssay(q).essay) ? "Answer all structured questions and ONE essay title (A or B)." : "Answer all questions.",
       ...(booklet.length ? ["Use the resource insert when a question directs you to it."] : []),
       "Answer the questions in the spaces provided — there may be more space than you need.",
       "Show all stages of your working clearly.",
@@ -874,7 +882,7 @@ export async function generateExamPDF(
 
     drawSection("Advice", [
       "Read each question carefully before you start to answer it.",
-      "Try to answer every question.",
+      ...(choiceSections.length ? [] : ["Try to answer every question."]),
       "Check your answers if you have time at the end.",
     ]);
 
@@ -1186,12 +1194,18 @@ export async function generateExamPDF(
       if(getRemainingSpace()<Math.min(needed,A4_HEIGHT-FOOTER_HEIGHT-HEADER_Y-8)) {addNewPage();drawPageHeader();}
     }else if(first?.table_data || extractEmbeddedTable(first?.question_text ?? '').tableData)ensureSpace(140);
     const firstNumber = group.questions[0]?.question_number ?? '';
+    const choice = choiceSections.find(section => section.parentIds[0] === String(group.mainNumber));
     const heading = gatewaySectionHeading(examData.generation_context, firstNumber, previousPaperQuestion);
-    if (heading) {
+    if (choice || heading) {
       ensureSpace(35);
       doc.setFontSize(12); doc.setFont('helvetica', 'bold'); setColor(COLORS.primary);
-      doc.text(heading.replace('—', '-'), MARGIN, yPosition);
+      doc.text(choice?.title ?? heading!.replace('—', '-'), MARGIN, yPosition);
       yPosition += 10;
+      if (choice) {
+        doc.setFontSize(10); doc.setFont('helvetica', 'normal');
+        doc.text(`Answer ${choice.answerCount} of ${choice.parentIds.length} questions in this section.`, MARGIN, yPosition);
+        yPosition += 8;
+      }
     }
     previousPaperQuestion = group.questions[group.questions.length - 1]?.question_number;
     // Question number header

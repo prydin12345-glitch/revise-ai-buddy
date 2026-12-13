@@ -124,9 +124,9 @@ export async function extract(scenario: boolean | ExtractionScenario = false, mo
 export async function boundaryHandler(name: string, rows: any[], mode: 'full_mock'|'short_practice' = 'full_mock', paper: 'paper_1'|'paper_2'|'paper_3' = 'paper_1', savedContext?:any, responseDrafts:any[] = [], visualFixtures=false, examOverrides: Record<string, unknown> = {}) {
   const writes: Array<{table:string; value:any}>=[];
   const contextSnapshot=savedContext??(paper==='paper_3'?alevelPaper3Snapshot:paper==='paper_2'?alevelPaper2Snapshot:alevelSnapshot)(mode);
-  const client={rpc:async(name:string,args:any)=>{if(name!=='commit_generated_responses')throw new Error('Unexpected RPC');writes.push({table:'commit_generated_responses',value:args});return {data:{count:args.p_rows.length,replayed:false},error:null};},auth:{getUser:async()=>({data:{user:{id:'owner'}}})},from(table:string){
+  const client={rpc:async(name:string,args:any)=>{if(!['commit_generated_responses','publish_exam_question_choices'].includes(name))throw new Error('Unexpected RPC');writes.push({table:name,value:args});return {data:{count:args.p_rows.length,replayed:false},error:null};},auth:{getUser:async()=>({data:{user:{id:'owner'}}})},from(table:string){
     const q:any={};
-    for(const method of ['select','eq','in','order','single','maybeSingle','upsert','update','insert','delete'])q[method]=(value:any)=>{
+    for(const method of ['select','eq','neq','in','order','single','maybeSingle','upsert','update','insert','delete'])q[method]=(value:any)=>{
       if(['upsert','update','insert'].includes(method)) writes.push({table,value});return q;
     };
     q.then=(resolve:any,reject:any)=>Promise.resolve({data:table==='exams'?{id:'exam',subject_id:'Biology',exam_board:contextSnapshot.exam_board,qualification_level:'level3',extraction_status:'completed',generation_context:contextSnapshot,...examOverrides}:table==='question_response_generation_drafts'?responseDrafts:table==='question_response_contracts'?[]:rows,error:null}).then(resolve,reject);

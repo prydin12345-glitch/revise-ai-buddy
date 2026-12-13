@@ -195,6 +195,9 @@ export default function CreateExam() {
   const [currentMessage, setCurrentMessage] = useState("");
   const [showGenerationComplete, setShowGenerationComplete] = useState(false);
   const [generatedDraftId, setGeneratedDraftId] = useState("");
+  const [generatedWithChoices, setGeneratedWithChoices] = useState(false);
+  const [choicePublishFailed, setChoicePublishFailed] = useState(false);
+  const [publishingChoices, setPublishingChoices] = useState(false);
   const [totalQuestionsGenerated, setTotalQuestionsGenerated] = useState(0);
   const [duration, setDuration] = useState(60);
   
@@ -548,6 +551,9 @@ export default function CreateExam() {
       if (uploadError) throw uploadError;
 
       const draftId = uploadData.draftId;
+      const hasQuestionChoices = uploadData.hasQuestionChoices === true;
+      setGeneratedWithChoices(hasQuestionChoices);
+      setChoicePublishFailed(false);
 
       // Scopeless upload: derive topics from the paper, user confirms scope.
       let confirmedTopics: string[] | null = null;
@@ -676,9 +682,11 @@ export default function CreateExam() {
           // without clicking any of the action buttons. The modal becomes pure
           // navigation choices (review / begin / save & go to My Exams).
           try {
-            await supabase.functions.invoke('publish-exam', { body: { draftId } });
+            const { error } = await supabase.functions.invoke('publish-exam', { body: { draftId } });
+            if (error) throw error;
           } catch (autoPublishErr) {
             console.warn('Auto-publish failed (will rely on modal action):', autoPublishErr);
+            if (hasQuestionChoices) setChoicePublishFailed(true);
           }
 
           // Show completion modal
@@ -735,16 +743,17 @@ export default function CreateExam() {
   };
 
   const handleBeginExam = async () => {
-    setShowGenerationComplete(false);
+    if (!generatedWithChoices) setShowGenerationComplete(false);
     await publishExamAndNavigate(generatedDraftId, 'begin');
   };
 
   const handleSaveAndPublish = async () => {
-    setShowGenerationComplete(false);
+    if (!generatedWithChoices) setShowGenerationComplete(false);
     await publishExamAndNavigate(generatedDraftId, 'save');
   };
 
   const publishExamAndNavigate = async (draftId: string, action: 'begin' | 'save') => {
+    if (generatedWithChoices) setPublishingChoices(true);
     try {
       // Check if already published (auto-publish runs after extraction)
       const { data: existing } = await supabase
@@ -760,6 +769,8 @@ export default function CreateExam() {
         if (error) throw error;
       }
 
+      if (generatedWithChoices) clearSetupDraft();
+      setShowGenerationComplete(false);
       if (action === 'save') {
         toast({
           title: "Exam Saved",
@@ -770,11 +781,14 @@ export default function CreateExam() {
         navigate(`/exam/${draftId}/live?mode=student`);
       }
     } catch (error: any) {
+      if (generatedWithChoices) setChoicePublishFailed(true);
       toast({
         title: "Publish Failed",
         description: error.message || "Failed to publish exam",
         variant: "destructive",
       });
+    } finally {
+      if (generatedWithChoices) setPublishingChoices(false);
     }
   };
 
@@ -835,7 +849,9 @@ export default function CreateExam() {
     },
   });
   const clearSetupDraft = setupDraft.clear;
-  useEffect(() => { if (showGenerationComplete) clearSetupDraft(); }, [showGenerationComplete, clearSetupDraft]);
+  useEffect(() => {
+    if (showGenerationComplete && !choicePublishFailed) clearSetupDraft();
+  }, [showGenerationComplete, choicePublishFailed, clearSetupDraft]);
 
   return (
     <DashboardLayout>
@@ -1488,9 +1504,12 @@ export default function CreateExam() {
           totalQuestions={totalQuestionsGenerated}
           subjectColor={subjectColor}
           examName={examName}
-          onReview={handleReviewQuestions}
+          onReview={generatedWithChoices ? undefined : handleReviewQuestions}
           onBeginExam={handleBeginExam}
           onSaveAndPublish={handleSaveAndPublish}
+          publishFailed={choicePublishFailed}
+          publishing={publishingChoices}
+          onDismiss={() => setShowGenerationComplete(false)}
         />
       )}
 

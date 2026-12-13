@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select";
 // PDF libraries are dynamically imported when user triggers generation
 import { toast } from "sonner";
+import { biologyPaperDisplay } from "@/lib/biology-paper-display";
 
 interface ExamQuestion {
   id: string;
@@ -70,7 +71,8 @@ export function ExamPDFPreviewModal({
   const [answerStyle, setAnswerStyle] = useState<AnswerStyle>('auto');
   const [generating, setGenerating] = useState(false);
 
-  const totalMarks = examData.questions.reduce((sum, q) => sum + q.marks, 0);
+  const plan = biologyPaperDisplay(examData.generation_context)?.plan;
+  const totalMarks = plan?.choiceSections?.length ? plan.totalMarks : examData.questions.reduce((sum, q) => sum + q.marks, 0);
   const mcqCount = examData.questions.filter(q => q.question_type === "MCQ").length;
   const writtenCount = examData.questions.length - mcqCount;
   const diagramCount = examData.questions.filter(q => q.diagramConfig).length;

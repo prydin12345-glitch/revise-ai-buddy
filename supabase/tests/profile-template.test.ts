@@ -4,7 +4,12 @@ import {
   compileTemplate,
   validateTemplate,
   canonical,
+  templateAchievableMarks,
+  templateInstructions,
+  type ProfileTemplate,
 } from "../functions/_shared/profile-template";
+import { achievablePlanMarks, printedPlanMarks } from "../functions/_shared/paper-contract-types";
+import { evidenceFingerprint } from "../functions/_shared/profile-evidence";
 import { validateQuestionCandidates } from "../functions/_shared/question-contract-validator";
 import { validateGenericPlan } from "../functions/_shared/profile-template-plan-validator";
 import {
@@ -29,7 +34,7 @@ import {
   biologyMarkingInstructions,
   biologyQuestionResourceContext,
 } from "../functions/_shared/biology-marking";
-import { templateFixture, genericRows } from "./profile-builder-fixtures";
+import { templateFixture, genericRows, ownerEvidence } from "./profile-builder-fixtures";
 const proposal = (): BuilderProposal => ({
   proposalVersion: 1,
   promptVersion: 1,
@@ -47,7 +52,7 @@ it("compiles a reusable blueprint into the real planned-question contract", () =
   expect(plan.parts[1].resource).toBe("data_table");
   expect(validateQuestionCandidates(genericRows(), { plan }).ok).toBe(true);
 });
-it("computes achievable optional marks and blocks unsupported selection adapters", () => {
+it("keeps multipart alternatives together while enforcing equal marks and a possible answer count", () => {
   const t = templateFixture();
   t.sections[0].groups.push({
     id: "alternative",
@@ -58,9 +63,95 @@ it("computes achievable optional marks and blocks unsupported selection adapters
   t.sections[0].answerCount = 1;
   expect(validateTemplate(t).printedMarks).toBe(12);
   expect(validateTemplate(t).effectiveMarks).toBe(6);
-  expect(() => compileTemplate(t)).toThrow(/selection/);
+  const plan = compileTemplate(t);
+  expect(plan.parts.map(p => [p.parentId, p.questionNumber])).toEqual([["1", "1(a)"], ["1", "1(b)"], ["2", "2"]]);
+  expect(plan.choiceSections).toEqual([{ id: "section", title: "Core concepts", answerCount: 1, parentIds: ["1", "2"] }]);
   t.sections[0].groups[1].parts[0].marks = 5;
+  expect(templateAchievableMarks(t)).toBeNull();
   expect(() => validateTemplate(t)).toThrow(/equal/);
+  t.sections[0].answerCount = 3;
+  expect(() => compileTemplate(t)).toThrow(/exceeds available alternatives/);
+});
+
+const historyTemplate = (): ProfileTemplate => ({
+  ...templateFixture(),
+  identity: {
+    country: "UK", educationSystem: "England", stage: "Secondary", qualification: "A-level", subject: "History",
+    organisation: "AQA", course: "7042", component: "1E", specificationVersion: "1.6", tier: "not_tiered",
+  },
+  mode: "full_mock", marks: 80, durationMinutes: 150, topics: ["Russian government"],
+  sections: [{ id: "a", title: "Section A — interpretations", groups: [{ id: "a1", parts: [
+    { id: "a1p", topic: "Russian government", marks: 30, response: "long_form", demand: "AO3", resource: "passage", passageCount: 3 },
+  ] }] }, { id: "b", title: "Section B — essays", answerCount: 2, groups: [1, 2, 3].map(n => ({ id: `b${n}`, parts: [
+    { id: `b${n}p`, topic: "Russian government", marks: 25, response: "long_form", demand: "AO1", resource: "none" },
+  ] })) }],
+  designDecisions: [],
+});
+
+it("checks the 105 printed marks separately from the 80 achievable marks and preserves every History alternative", () => {
+  const template = historyTemplate(), plan = compileTemplate(template);
+  const tasks = [
+    "Assess the reliability of the provided interpretations of imperial administration.",
+    "Evaluate the significance of naval reform under Peter I.",
+    "Assess the effectiveness of the Emancipation proposals under Catherine II.",
+    "Discuss the influence of provincial officials on the collection of taxation.",
+  ];
+  const rows = plan.parts.map((part, i) => ({
+    question_number: part.questionNumber, root_question_number: part.parentId, parent_question_number: part.parentId,
+    marks: part.marks, question_type: "long_form", question_text: tasks[i], topic_tag: part.topic,
+    correct_answer: "Credit relevant knowledge, a reasoned judgement and specific supporting evidence.",
+  }));
+  expect(templateAchievableMarks(template)).toBe(80);
+  expect(achievablePlanMarks(plan)).toBe(80);
+  expect(printedPlanMarks(plan)).toBe(105);
+  expect(plan.choiceSections).toEqual([{ id: "b", title: "Section B — essays", answerCount: 2, parentIds: ["2", "3", "4"] }]);
+  expect(plan.parts[0]).toMatchObject({ resource: "passage", passageCount: 3 });
+  expect(templateInstructions(plan)).toContain("The whole printed question pool contains 105 marks.");
+  const options = { plan, expectedTotalMarks: 80, expectedPartCount: 4, checkRepetition: false };
+  expect(validateQuestionCandidates(rows, options).defects).toEqual([]);
+  expect(validateQuestionCandidates(rows.slice(0, 3), options).ok).toBe(false);
+  const wrongGroup = rows.map((row, i) => i === 1 ? { ...row, root_question_number: "1" } : row);
+  expect(validateQuestionCandidates(wrongGroup, options).defects).toEqual(expect.arrayContaining([
+    expect.objectContaining({ detail: "Question group differs from the saved choice plan." }),
+  ]));
+  const repeatedParent = { ...plan, choiceSections: [{ ...plan.choiceSections![0], parentIds: ["2", "2", "4"] }] };
+  expect(() => achievablePlanMarks(repeatedParent)).toThrow(/more than one choice section/);
+  expect(() => achievablePlanMarks({ ...plan, choiceSections: [] })).toThrow(/planned choice sections/);
+});
+
+it("freezes source choice and extract rules without exposing private passages in an attempt", async () => {
+  const template = historyTemplate();
+  const evidence = await ownerEvidence();
+  evidence.identity = template.identity;
+  const choice = "Section B — two from three essays (2 × 25 marks).";
+  const compulsory = "Section A — one compulsory question (30 marks).";
+  const passages = "Three written extracts will be provided.";
+  const brief = evidence.documents[0];
+  brief.version = template.identity.specificationVersion;
+  brief.locations[0].text = ["Untiered. 80 marks in 150 minutes. Russian government. No calculator allowed.",
+    compulsory, passages, choice].join("\n");
+  evidence.facts = { ...evidence.facts, marks: 80, durationMinutes: 150, topics: template.topics,
+    selection: "optional", formats: ["long_form"] };
+  evidence.claims = [["marks", "80 marks"], ["durationMinutes", "150 minutes"], ["tier", "untiered"],
+    ["topics", "Russian government"], ["calculator", "No calculator allowed"], ["formats", "essays"],
+    ["selection", choice], ["assessment_layout", compulsory], ["assessment_layout", passages]].map(([field, quote]) => ({
+      field, quote, documentId: brief.id, locationId: "brief", rule: "mandatory",
+    }));
+  const p = { ...proposal(), template, evidence, evidenceVersion: await evidenceFingerprint(evidence),
+    origin: "source_backed_ai" as const };
+  const save = prepareProfileSave(p, template);
+  const snapshot = snapshotTemplate({ ...save.settings, profile_template: save.context })!;
+  expect(JSON.stringify(snapshot)).not.toContain(choice);
+  expect(JSON.stringify(snapshot)).not.toContain(passages);
+  expect(JSON.stringify(snapshot)).not.toContain(brief.title);
+  expect(templateSnapshotPlan(JSON.parse(JSON.stringify(snapshot)))?.totalMarks).toBe(80);
+  const changedRules = structuredClone(snapshot);
+  changedRules.context.evidence!.choiceSections![0].answerCount = 1;
+  expect(() => templateSnapshotPlan(changedRules)).toThrow(/Frozen evidence binding/);
+  const renamed = structuredClone(snapshot);
+  renamed.context.template.sections[1].title = "Section C — essays";
+  renamed.plan = compileTemplate(renamed.context.template);
+  expect(() => templateSnapshotPlan(renamed)).toThrow(/choice counts/);
 });
 it.each(["marks", "topic", "id", "resource"] as const)(
   "blocks invalid edited %s",

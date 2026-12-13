@@ -384,10 +384,30 @@ serve(async (req) => {
 
     console.log('Extracting questions for exam:', draftId);
 
-    const {data:ownedExam,error:ownedError}=await supabase.from('exams').select('id,status,generation_context').eq('id',draftId).eq('user_id',user.id).maybeSingle();
+    const {data:ownedExam,error:ownedError}=await supabase.from('exams').select('id,status,extraction_status,generation_context').eq('id',draftId).eq('user_id',user.id).maybeSingle();
     if(ownedError || !ownedExam)return new Response(JSON.stringify({error:'Exam not found'}),{status:404,headers:{...corsHeaders,'Content-Type':'application/json'}});
+    const hasChoices = ownedExam.generation_context?.profile_template?.plan?.choiceSections !== undefined;
+    if (hasChoices && ['published', 'archived'].includes(ownedExam.status)) return new Response(JSON.stringify({ error: 'Create a fresh exam to change the optional questions in this paper.' }), {
+      status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
     if(responseFormatsEnabled(ownedExam.generation_context) && ownedExam.status==='published')return new Response(JSON.stringify({error:'Create a fresh exam instead of replacing a published interactive paper.'}),{status:409,headers:{...corsHeaders,'Content-Type':'application/json'}});
-    await supabase.from('exams').update({ extraction_status: 'extracting' }).eq('id', draftId);
+    const processing = () => new Response(JSON.stringify({ status: 'processing', message: 'Question extraction started' }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+    if (hasChoices) {
+      const plan = paperPlanForAttempt(ownedExam.generation_context);
+      if (!plan?.choiceSections?.length) throw new Error('The saved exam choice layout could not be verified.');
+      if (ownedExam.extraction_status === 'extracting') return processing();
+      const claim = supabase.from('exams').update({ extraction_status: 'extracting' })
+        .eq('id', draftId).eq('user_id', user.id).neq('status', 'published').neq('status', 'archived');
+      const { data: started, error: startError } = await (ownedExam.extraction_status == null
+        ? claim.is('extraction_status', null) : claim.eq('extraction_status', ownedExam.extraction_status))
+        .select('id').maybeSingle();
+      if (startError) throw new Error('The exam generation request could not be started.');
+      if (!started) return processing();
+    } else {
+      await supabase.from('exams').update({ extraction_status: 'extracting' }).eq('id', draftId);
+    }
 
     EdgeRuntime.waitUntil(
       processExamExtraction(draftId, user.id, supabase, lovableApiKey, includeInsert !== false, Array.isArray(bodyTopics) ? bodyTopics : null)
@@ -400,9 +420,7 @@ serve(async (req) => {
         })
     );
 
-    return new Response(JSON.stringify({ status: 'processing', message: 'Question extraction started' }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return processing();
   } catch (error) {
     console.error('Error in extract-exam-questions:', error);
     return new Response(JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }), {
@@ -435,6 +453,8 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   const authoritativeTier = storedAssessmentTier(storedContext);
   const generationScope = biologyScopeFromContext(storedContext, {subject: exam.subject_id, educationalLevel: exam.qualification_level, examBoard: exam.exam_board});
   const guidedPlan = paperPlanForAttempt(storedContext, formatData?.profile_metadata?.paperBlueprint);
+  if (guidedPlan?.choiceSections?.length && ['published', 'archived'].includes(exam.status))
+    throw new Error('Create a fresh exam to change the optional questions in this paper.');
   const physicsGeneration = usesPhysicsGenerationContract(storedContext);
   const physicsPlan = physicsGeneration && guidedPlan
     ? (storedContext.physics_paper_plan ?? buildPhysicsPaperPlan(guidedPlan, {subject:generationScope.subject ?? undefined})) as PhysicsPaperPlan | null : null;
@@ -997,7 +1017,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   // ── MARK-CAP GATE (Phase 4) ──────────────────────────────────────────────
   // Skipped when a user blueprint is active — it is authoritative (it may
   // deliberately contain e.g. a 40-mark writing task).
-  const userBlueprintActive = (() => {
+  const userBlueprintActive = !guidedPlan?.choiceSections?.length && (() => {
     try {
       // Read the SAME source the blueprint prompt uses (formatData), with the
       // exam-join as fallback — a mismatch here once let this gate delete a

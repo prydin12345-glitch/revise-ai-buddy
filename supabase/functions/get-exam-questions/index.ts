@@ -1,4 +1,6 @@
 import {projectResponseQuestions} from '../_shared/response-service.ts';
+import {paperPlanForAttempt} from '../_shared/course-selection.ts';
+import {choiceParentIds,choiceQuestionParents,validChoiceRevision} from '../_shared/exam-question-choices.ts';
 import { requireExamAccess, mayReadSolutions, studentQuestion, stripSolutionData, ExamRequestError } from '../_shared/exam-access.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -47,11 +49,19 @@ serve(async (req) => {
     }
 
     // Check if user is exam creator
-    const { data: exam } = await supabase
+    const { data: exam, error: examError } = await supabase
       .from('exams')
-      .select('user_id, paper_blueprint')
+      .select('user_id, paper_blueprint, generation_context')
       .eq('id', examId)
       .single();
+    if (examError) throw new ExamRequestError(503, 'The exam layout could not be loaded. Please retry.');
+    const storedChoices = exam?.generation_context?.profile_template?.plan?.choiceSections;
+    const plan = storedChoices !== undefined
+      ? paperPlanForAttempt(exam.generation_context)
+      : null;
+    const choiceSections = plan?.choiceSections ?? [];
+    const hasChoices = choiceSections.length > 0;
+    if (storedChoices !== undefined && !hasChoices) throw new ExamRequestError(503, 'The exam choice layout could not be verified.');
 
     const isTeacher = access.isManager;
 
@@ -78,12 +88,21 @@ serve(async (req) => {
       .maybeSingle();
 
     // Check if student has already submitted
-    const { data: submission } = await supabase
+    const { data: submission, error: submissionError } = await supabase
       .from('exam_submissions')
-      .select('submitted_at, total_score, total_marks, status, time_taken_seconds, time_remaining_seconds, exam_started_at, marking_started_at, marking_error')
+      .select('submitted_at, total_score, total_marks, status, time_taken_seconds, time_remaining_seconds, exam_started_at, marking_started_at, marking_error' +
+        (hasChoices ? ', exam_choice_selection, exam_choice_revision' : ''))
       .eq('exam_id', examId)
       .eq('student_id', answerUserId)
       .maybeSingle();
+    if (hasChoices && submissionError) throw new ExamRequestError(503, 'Saved question choices could not be loaded. Please retry.');
+    const selectedParentIds = submission?.exam_choice_selection ?? [];
+    const choiceRevision = submission?.exam_choice_revision ?? 0;
+    const optionalParents = new Set(choiceSections.flatMap(section => section.parentIds));
+    if (hasChoices && (!choiceParentIds(selectedParentIds) || !validChoiceRevision(choiceRevision) ||
+        selectedParentIds.some((id: string) => !optionalParents.has(id)) ||
+        choiceSections.some(section => section.parentIds.filter(id => selectedParentIds.includes(id)).length > section.answerCount)))
+      throw new ExamRequestError(503, 'Saved question choices could not be loaded. Please retry.');
 
     // Calculate remaining time for timer
     let timeRemaining = timerData?.duration_minutes ? timerData.duration_minutes * 60 : 0;
@@ -152,26 +171,41 @@ serve(async (req) => {
     };
 
     const sortedQuestions = sortQuestions(questions || []);
+    const questionParents = plan && hasChoices
+      ? choiceQuestionParents(plan, sortedQuestions) : new Map<string, string>();
+    const selectedParents = new Set<string>(selectedParentIds);
+    const choicesFrozen = hasChoices && !isPreview && ['marking', 'marking_failed', 'graded'].includes(submission?.status);
+    const counts = (questionId: string) => {
+      const parent = questionParents.get(questionId);
+      return !choicesFrozen || !parent || !optionalParents.has(parent) || selectedParents.has(parent);
+    };
 
     // Preview is a presentation mode, never a permission grant.
     const canRead = mayReadSolutions(access, submission?.status);
-    const decorated = await projectResponseQuestions(supabase, 'exam', sortedQuestions, answerUserId, () => canRead);
+    const decorated = await projectResponseQuestions(supabase, 'exam', sortedQuestions, answerUserId, q => canRead && counts(q.id));
     const responseQuestions = decorated.map(q => ({
       ...(canRead ? q : studentQuestion(q)),
+      ...(choicesFrozen ? {countsTowardsResult:counts(q.id)} : {}),
       ...(q.response_definition ? {response_definition:q.response_definition,response_resources:q.response_resources,
         ...(isPreview ? {} : {response_snapshot:q.response_snapshot}),
         ...(canRead && q.response_key ? {response_key:q.response_key,response_result:q.response_result} : {})} : {}),
     }));
-    const safeAnswers = (existingAnswers || []).map((answer: any) => canRead ? answer : {
+    const safeAnswers = (existingAnswers || []).map((answer: any) => canRead && counts(answer.question_id) ? answer : {
       ...answer, score: null, feedback: null, is_correct: null,
     });
     const safeSubmission = submission ? {...submission,
       total_score: canRead ? submission.total_score : null,
       total_marks: canRead ? submission.total_marks : null,
     } : null;
+    if (safeSubmission && hasChoices) {
+      delete safeSubmission.exam_choice_selection;
+      delete safeSubmission.exam_choice_revision;
+    }
 
     return new Response(JSON.stringify({ 
       paperBlueprint: canRead ? (exam as any)?.paper_blueprint ?? null : stripSolutionData((exam as any)?.paper_blueprint ?? null),
+      ...(hasChoices ? { choiceSections, choiceTotalMarks: plan!.totalMarks,
+        selectedParentIds: isPreview ? [] : selectedParentIds, choiceRevision: isPreview ? 0 : choiceRevision } : {}),
       scoresHidden: !canRead,
       isAssigned: access.isAssigned,
       questions: responseQuestions,

@@ -116,9 +116,16 @@ export function ProfilePaperPreview({
       >
         {plan ? (
           <div className="space-y-4">
-            {groups.map((group, index) => (
+            {groups.map((group, index) => {
+              const choice = plan.choiceSections?.find(section => section.parentIds[0] === group.id);
+              return (
               <div key={group.id} className="space-y-3">
-                {group.parts[0]?.section &&
+                {choice ? (
+                  <div className="border-b border-border pb-2">
+                    <h4 className="text-sm font-medium">{choice.title}</h4>
+                    <p className="mt-1 text-xs text-muted-foreground">Answer {choice.answerCount} of {choice.parentIds.length} questions</p>
+                  </div>
+                ) : group.parts[0]?.section &&
                   (index === 0 ||
                     groups[index - 1].parts[0]?.section !==
                       group.parts[0].section) && (
@@ -159,7 +166,8 @@ export function ProfilePaperPreview({
                   </div>
                 ))}
               </div>
-            ))}
+              );
+            })}
           </div>
         ) : sections?.length ? (
           <div className="space-y-4">
@@ -171,7 +179,7 @@ export function ProfilePaperPreview({
                 {section.answerCount &&
                   section.answerCount < section.questions.length && (
                     <p className="mb-2 text-xs text-muted-foreground">
-                      Answer {section.answerCount} of {section.questions.length}
+                      Answer {section.answerCount} of {section.questions.length} questions
                     </p>
                   )}
                 <div className="space-y-3">

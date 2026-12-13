@@ -71,6 +71,20 @@
       "when": 1796846106799,
       "tag": "0009_deleted_subject_assigned_response_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797177600000,
+      "tag": "0010_exam_question_choices",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797177600001,
+      "tag": "0011_publish_optional_exams",
+      "breakpoints": true
     }
   ]
 }

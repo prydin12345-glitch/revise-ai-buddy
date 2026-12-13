@@ -23,7 +23,7 @@ beforeAll(async () => {
   code = bundle.outputFiles[0].text;
 });
 
-function setup(owned: boolean, output: Record<string, unknown>) {
+function setup(owned: boolean, output: Record<string, unknown>, choice = false, status = 'draft') {
   const template = templateFixture();
   template.identity = { ...template.identity, subject: 'Geography', course: 'GEO', component: 'Practical geography' };
   template.mode = 'short_practice';
@@ -33,20 +33,29 @@ function setup(owned: boolean, output: Record<string, unknown>) {
     { id: 'first', topic: 'Fieldwork', marks: 2, response: 'short_answer', demand: 'AO2', resource: 'none' },
     { id: 'second', topic: 'Fieldwork', marks: 2, response: 'short_answer', demand: 'AO2', resource: 'none' },
   ] }] }];
+  if (choice) {
+    template.marks += 3;
+    template.sections.push({ id: 'application', title: 'Section B', answerCount: 1,
+      groups: [1, 2].map(n => ({ id: `group${n}`, parts: [{ id: `option${n}`, topic: 'Fieldwork',
+        marks: 3, response: 'short_answer', demand: 'AO2', resource: 'none' }] })) });
+  }
   const plan = compileTemplate(template);
   const slots = planGuidedStimulus(plan, template);
-  const booklet = parseGuidedStimulus({ stimuli: [{
+  const booklet = choice ? [] : parseGuidedStimulus({ stimuli: [{
     slotId: slots[0].slotId, type: 'data_table', title: 'North Beck field readings',
     columns: ['Site', 'Depth (cm)'], rows: [['North', 34], ['Centre', 42], ['South', 19]],
   }] }, slots);
   const draft = {
     id: 'draft-question', exam_id: 'exam', question_number: '1(a)', parent_question_number: '1',
     marks: 2, topic_tag: 'Fieldwork', question_type: 'short_answer',
-    question_text: 'Using Booklet Investigation A, describe how the depth varies across the three sites.',
+    question_text: choice ? 'Describe two methods for measuring river depth.'
+      : 'Using Booklet Investigation A, describe how the depth varies across the three sites.',
+    root_question_number: '1',
     correct_answer: 'The centre is deepest and the south is shallowest.',
   };
   const exam = {
     id: 'exam', owner: owned ? 'owner' : 'other', extraction_status: 'completed',
+    status,
     insert_figures: booklet, subject_id: 'Geography',
     generation_context: {
       context_version: 2, resolved_by: 'server',
@@ -119,4 +128,22 @@ it('requires exam ownership before sending any question material to the model', 
   expect((await run()).status).toBe(404);
   expect(calls).toEqual([]);
   expect(writes).toEqual([]);
+});
+
+it('validates a replacement within its saved question without treating other alternatives as absent', async () => {
+  const output = {
+    question_text: 'Explain how you could compare river depth at two chosen fieldwork sites.',
+    correct_answer: 'Measure depth at comparable locations in the channel and record the conditions at each site.',
+  };
+  const { run, calls, writes } = setup(true, output, true);
+  expect((await run()).status).toBe(200);
+  expect(calls).toHaveLength(1);
+  expect(writes).toEqual([{ ...output, question_latex: null, generation_status: 'ai_generated' }]);
+});
+
+it.each(['published', 'archived'])('prevents regenerating a %s choice paper before any provider call', async status => {
+  const { run, calls, writes } = setup(true, good, true, status);
+  expect((await run()).status).toBe(409);
+  expect(calls).toHaveLength(0);
+  expect(writes).toHaveLength(0);
 });

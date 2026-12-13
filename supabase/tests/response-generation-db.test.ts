@@ -8,18 +8,25 @@ const context={resolved_by:'server',response_formats:'interactive_v1'};
 beforeAll(async()=>{
  db=new PGlite();await db.exec(`CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role BYPASSRLS;
  CREATE SCHEMA auth;CREATE TABLE auth.users(id uuid PRIMARY KEY);
- CREATE TABLE exams(id uuid PRIMARY KEY,user_id uuid,generation_context jsonb,status text);
+ CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql AS $$SELECT current_setting('request.jwt.claim.role',true)$$;
+ CREATE TYPE exam_status AS ENUM ('draft','published','archived');
+ CREATE TABLE exams(id uuid PRIMARY KEY,user_id uuid,generation_context jsonb,status exam_status,
+   insert_figures jsonb,paper_blueprint jsonb,extraction_status text,total_questions_extracted integer);
  CREATE TABLE exam_question_drafts(id uuid PRIMARY KEY,exam_id uuid,question_number text,question_text text,marks integer,correct_answer text,diagram_config jsonb);
- CREATE TABLE exam_questions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),exam_id uuid REFERENCES exams,question_number text,question_text text,marks integer,correct_answer text,diagram_config jsonb,created_at timestamptz NOT NULL DEFAULT now());
+ CREATE TABLE exam_questions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),exam_id uuid REFERENCES exams ON DELETE CASCADE,
+   question_number text,root_question_number text,question_text text,marks integer,correct_answer text,diagram_config jsonb,created_at timestamptz NOT NULL DEFAULT now());
  CREATE TABLE practice_question_sets(id uuid PRIMARY KEY,user_id uuid,generation_context jsonb,extraction_status text,extraction_error text,total_questions_generated integer);
  CREATE TABLE practice_questions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),set_id uuid REFERENCES practice_question_sets,question_number text,question_text text,marks integer,correct_answer text,diagram_config jsonb,created_at timestamptz NOT NULL DEFAULT now());
  CREATE TABLE exam_submissions(exam_id uuid,student_id uuid,status text);
  CREATE TABLE student_answers(exam_id uuid,question_id uuid,student_id uuid);
  CREATE TABLE practice_question_answers(set_id uuid,question_id uuid,user_id uuid,score integer);
  CREATE FUNCTION exam_access_info(uuid,uuid) RETURNS jsonb LANGUAGE sql AS $$SELECT '{"hasAccess":true}'::jsonb$$;
+ GRANT SELECT,UPDATE ON exams TO authenticated;
  INSERT INTO auth.users VALUES('${user}'),('${other}');`);
  await db.exec(readFileSync('docs/pending-migrations/20261001090000_response_foundation.sql','utf8'));
- await db.exec(readFileSync('docs/pending-migrations/20261003180000_response_generation.sql','utf8'));
+ await db.exec(readFileSync('drizzle/migrations/0001_response_generation.sql','utf8'));
+ await db.exec(readFileSync('drizzle/migrations/0010_exam_question_choices.sql','utf8'));
+ await db.exec(readFileSync('drizzle/migrations/0011_publish_optional_exams.sql','utf8'));
 });
 afterAll(async()=>db?.close());
 async function rpc(source:string,parent:string,rows:any[],owner=user,ctx:any=context,role='service_role'){
@@ -30,7 +37,7 @@ async function setup(source='practice'){
  const q={question_number:'1(a)',question_text:'Tick the cells.',marks:2,correct_answer:null,diagram_config:null,[source==='exam'?'exam_id':'set_id']:parent};
  const sourceDraft={id:draft,question_text:q.question_text,marks:2,correct_answer:'original private key',diagram_config:null,options:null,table_data:null,question_type:null,topic_tag:null};
  if(source==='exam'){
- await db.query('INSERT INTO exams VALUES($1,$2,$3,$4)',[parent,user,context,'draft']);
+ await db.query('INSERT INTO exams(id,user_id,generation_context,status) VALUES($1,$2,$3,$4)',[parent,user,context,'draft']);
  await db.query('INSERT INTO exam_question_drafts VALUES($1,$2,$3,$4,$5,$6,$7)',[draft,parent,'1(a)',q.question_text,2,sourceDraft.correct_answer,null]);
  await db.query('INSERT INTO question_response_generation_drafts(draft_id,source_snapshot,carrier) VALUES($1,$2,$3)',[draft,sourceDraft,{format:'examly_response_v1',original_answer:sourceDraft.correct_answer,definition:f.definition,key:f.key}]);
  }else await db.query('INSERT INTO practice_question_sets(id,user_id,generation_context,extraction_status) VALUES($1,$2,$3,$4)',[parent,user,context,'extracting']);
@@ -79,4 +86,101 @@ it.each(['anon','authenticated'])('keeps generated draft keys inaccessible to %s
 });
 it('rejects a missing private candidate rather than publishing an unbound input',async()=>{
  const s=await setup('exam');await db.query('DELETE FROM question_response_generation_drafts WHERE draft_id=$1',[s.rows[0].sourceDraft!.id]);await expect(rpc('exam',s.parent,s.rows)).rejects.toThrow('Private response draft');
+});
+
+async function setupOptionalExam() {
+  const examId = id();
+  const figures = [{ title: 'Extract A' }, { title: 'Extract B' }, { title: 'Extract C' }];
+  const parts = [30, 25, 25, 25].map((marks, index) => {
+    const number = String(index + 1);
+    return { questionNumber: number, parentId: number, marks };
+  });
+  const savedContext = {
+    ...context,
+    context_version: 2,
+    profile_template: {
+      plan: { parts, totalMarks: 80, choiceSections: [{ id: 'B', title: 'Section B', answerCount: 2, parentIds: ['2', '3', '4'] }] },
+    },
+  };
+  await db.query(
+    "INSERT INTO exams(id,user_id,generation_context,status,insert_figures,extraction_status,total_questions_extracted) VALUES($1,$2,$3,'draft',$4,'completed',4)",
+    [examId, user, savedContext, figures],
+  );
+  const rows = [];
+  for (const part of parts) {
+    const draftId = id();
+    const question = {
+      exam_id: examId,
+      question_number: part.questionNumber,
+      root_question_number: part.parentId,
+      question_text: `History task ${part.questionNumber}`,
+      marks: part.marks,
+      correct_answer: 'Marking notes',
+      diagram_config: null,
+    };
+    const sourceDraft = {
+      id: draftId, question_text: question.question_text, marks: part.marks,
+      correct_answer: question.correct_answer, diagram_config: null, options: null,
+      table_data: null, question_type: null, topic_tag: null,
+    };
+    await db.query('INSERT INTO exam_question_drafts VALUES($1,$2,$3,$4,$5,$6,$7)',
+      [draftId, examId, part.questionNumber, sourceDraft.question_text, part.marks, sourceDraft.correct_answer, null]);
+    rows.push({ question, response: null, sourceDraft });
+  }
+  return { examId, figures, rows, savedContext };
+}
+
+async function publishOptionalExam(fixture: Awaited<ReturnType<typeof setupOptionalExam>>, role = 'service_role') {
+  await db.exec(`SET ROLE ${role}`);
+  try {
+    const published = await db.query('SELECT publish_exam_question_choices($1,$2,$3,$4,$5) AS result',
+      [fixture.examId, user, fixture.savedContext, fixture.figures, fixture.rows]);
+    return published.rows[0].result;
+  } finally { await db.exec('RESET ROLE'); }
+}
+
+it('publishes the whole optional pool atomically and preserves it when archived, restored or republished', async () => {
+  const fixture = await setupOptionalExam();
+  const { examId, rows, savedContext } = fixture;
+  await expect(publishOptionalExam(fixture, 'authenticated')).rejects.toThrow('permission denied');
+  await expect(db.query("UPDATE exams SET status='archived' WHERE id=$1", [examId])).rejects.toThrow('publication transaction');
+  await expect(db.query("UPDATE exams SET status='published' WHERE id=$1", [examId])).rejects.toThrow('publication transaction');
+  await expect(rpc('exam', examId, rows, user, savedContext)).rejects.toThrow('protected exam choice layout');
+  expect(await publishOptionalExam(fixture)).toEqual({ count: 4, replayed: false });
+  const publishedRows = await db.query('SELECT id,marks FROM exam_questions WHERE exam_id=$1 ORDER BY question_number', [examId]);
+  expect(publishedRows.rows.map(row => row.marks)).toEqual([30, 25, 25, 25]);
+  const snapshot = await db.query("SELECT exam_choice_snapshot($1,ARRAY['2','4']) AS result", [examId]);
+  expect(snapshot.rows[0].result).toEqual({ totalMarks: 80, markCaps: {
+    [String(publishedRows.rows[0].id)]: 30, [String(publishedRows.rows[1].id)]: 25, [String(publishedRows.rows[3].id)]: 25,
+  } });
+  await db.exec('SET ROLE authenticated');
+  try {
+    await db.query("UPDATE exams SET status='archived' WHERE id=$1", [examId]);
+    await expect(db.query("UPDATE exams SET status='draft' WHERE id=$1", [examId])).rejects.toThrow('layout cannot change');
+    await expect(db.query("UPDATE exams SET status='published',insert_figures='[]' WHERE id=$1", [examId])).rejects.toThrow('layout cannot change');
+  } finally { await db.exec('RESET ROLE'); }
+  await expect(db.query('DELETE FROM exam_questions WHERE exam_id=$1', [examId])).rejects.toThrow('protected exam choice layout');
+  await expect(publishOptionalExam(fixture)).rejects.toThrow('Restore this archived exam');
+  await db.exec('SET ROLE authenticated');
+  try { await db.query("UPDATE exams SET status='published' WHERE id=$1", [examId]); }
+  finally { await db.exec('RESET ROLE'); }
+  expect(await publishOptionalExam(fixture)).toEqual({ count: 4, replayed: true });
+  expect((await db.query('SELECT id,marks FROM exam_questions WHERE exam_id=$1 ORDER BY question_number', [examId])).rows)
+    .toEqual(publishedRows.rows);
+  await db.query('DELETE FROM exams WHERE id=$1', [examId]);
+  expect((await db.query('SELECT id FROM exam_questions WHERE exam_id=$1', [examId])).rows).toEqual([]);
+});
+
+it('rolls back optional publication if the saved draft changes or loses an alternative', async () => {
+  const fixture = await setupOptionalExam();
+  const { examId } = fixture;
+  await expect(publishOptionalExam({ ...fixture, figures: [] })).rejects.toThrow('layout or resources changed');
+  await db.query("UPDATE exams SET extraction_status='extracting' WHERE id=$1", [examId]);
+  await expect(publishOptionalExam(fixture)).rejects.toThrow('layout or resources changed');
+  await db.query("UPDATE exams SET extraction_status='completed' WHERE id=$1", [examId]);
+  const rows = fixture.rows.slice(0, -1);
+  await db.query("DELETE FROM exam_question_drafts WHERE exam_id=$1 AND question_number='4'", [examId]);
+  await expect(publishOptionalExam({ ...fixture, rows })).rejects.toThrow('no longer match their choice plan');
+  expect((await db.query('SELECT status FROM exams WHERE id=$1', [examId])).rows).toEqual([{ status: 'draft' }]);
+  expect((await db.query('SELECT id FROM exam_questions WHERE exam_id=$1', [examId])).rows).toEqual([]);
 });

@@ -56,18 +56,20 @@ serve(withAIQuota('regenerate-question', async (req) => {
     if (draftError) return jsonError('Could not load the saved question.', 500);
     if (!draft) return jsonError('Question not found.', 404);
     const { data: exam, error: examError } = await supabase.from('exams')
-      .select('generation_context, insert_figures, extraction_status, subject_id, qualification_level, exam_board')
+      .select('generation_context, insert_figures, status, extraction_status, subject_id, qualification_level, exam_board')
       .eq('id', draft.exam_id).eq('user_id', user.id).maybeSingle();
     if (examError) return jsonError('Could not load the saved exam.', 500);
     if (!exam) return jsonError('Question not found.', 404);
 
     const snapshot = exam.generation_context?.profile_template;
     const plan = snapshot?.plan ? paperPlanForAttempt(exam.generation_context) : null;
+    if (plan?.choiceSections?.length && ['published', 'archived'].includes(exam.status))
+      return jsonError('Create a fresh exam before changing this choice paper.', 409);
     if (plan && isGenericPlan(plan)) {
       const stimulus = readSavedGuidedStimulus(exam.insert_figures, plan, snapshot.context.template);
       const existingRefs = guidedStimulusReferences(draft.question_text);
       if (existingRefs.length && !stimulus.length) return jsonError('The saved booklet could not be loaded.', 409);
-      if (stimulus.length) {
+      if (stimulus.length || plan.choiceSections?.length) {
         const part = plan.parts.find((item) => item.questionNumber === draft.question_number);
         if (!part || exam.extraction_status === 'extracting' || exam.extraction_status === 'failed') {
           return jsonError('Generate the complete exam before replacing this question.', 409);
@@ -125,7 +127,7 @@ serve(withAIQuota('regenerate-question', async (req) => {
           subject: exam.subject_id, examBoard: exam.exam_board, educationalLevel: exam.qualification_level,
         });
         const gate = validateQuestionCandidates([replacement], {
-          plan: { ...plan, parts: [part] }, scope, physicsGeneration,
+          plan: { ...plan, choiceSections: undefined, parts: [part] }, scope, physicsGeneration,
         });
         const labels = guidedStimulusReferences(questionText);
         if (!gate.ok || guidedStimulusIssues(stimulus, plan, replacement).length ||

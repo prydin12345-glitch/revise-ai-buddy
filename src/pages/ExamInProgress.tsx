@@ -1,5 +1,6 @@
 import {unifiedPlottingData} from '@/lib/ocr-unified-plotting';
 import {useResponseDrafts} from '@/hooks/useResponseDrafts';
+import {useExamQuestionChoices} from '@/hooks/useExamQuestionChoices';
 import {ResponseEditor} from '@/components/responses/ResponseEditor';
 import type {ResponseQuestionView} from '@/lib/response-view';
 import {useLegacyResponseState} from '@/hooks/useLegacyResponseState';
@@ -153,6 +154,7 @@ interface Question extends ResponseQuestionView {
   question_type: string;
   question_text: string;
   marks: number;
+  root_question_number?: string | null;
   options?: string[];
   figure_urls?: string[];
   correct_answer?: string;
@@ -161,14 +163,22 @@ interface Question extends ResponseQuestionView {
   question_latex?: string;
 }
 
+const questionParent = (question: Question) => question.root_question_number ?? question.question_number;
+const choiceExpiryKey = (examId: string, ownerId: string) => `exam:${examId}:user:${ownerId}:choice-time-expired`;
+
 const ExamInProgress = () => {
   const { examId } = useParams();
+  const activeExamId = useRef(examId);
+  activeExamId.current = examId;
   const structuredDrafts = useResponseDrafts('exam',examId);
+  const choices = useExamQuestionChoices();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const modeParam = searchParams.get('mode');
   const [questions, setQuestions] = useState<Question[]>([]);
   const [paperBlueprint, setPaperBlueprint] = useState<any>(null);
+  const [choiceTotalMarks, setChoiceTotalMarks] = useState<number | null>(null);
+  const [choiceReloadRequired, setChoiceReloadRequired] = useState(false);
   const [loading, setLoading] = useState(true);
   const responseOwner = useRef<string|null>(null);
   const responseHydrating = useRef(true);
@@ -196,6 +206,7 @@ const ExamInProgress = () => {
   const [timeRemaining, setTimeRemaining] = useState(0);
   const [timeElapsed, setTimeElapsed] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitting = useRef(false);
   const isReadOnly = (isTeacher && !treatAsStudent) || isSubmitting;
   const [isAutoSubmit, setIsAutoSubmit] = useState(false);
   const [showSubmitDialog, setShowSubmitDialog] = useState(false);
@@ -238,6 +249,8 @@ const ExamInProgress = () => {
     }
   ),[examId]);
   const startTime = useRef<number>(Date.now());
+  const remainingTime = useRef(0);
+  const autoSubmitNow = useRef<() => void>(() => {});
   const timerInterval = useRef<NodeJS.Timeout | null>(null);
   const [showSelfMarkReview, setShowSelfMarkReview] = useState(false);
   const [selfMarkScores, setSelfMarkScores] = useState<Record<string, number>>({});
@@ -312,18 +325,19 @@ const ExamInProgress = () => {
     if (!examId) return;
     
     try {
-      await supabase.functions.invoke('save-exam-progress', {
+      const { error } = await supabase.functions.invoke('save-exam-progress', {
         body: { 
           examId, 
-          timeRemainingSeconds: timerEnabled ? timeRemaining : null 
+          timeRemainingSeconds: timerEnabled ? remainingTime.current : null
         }
       });
+      if (error) throw error;
       console.log('[Progress] Saved to backend');
     } catch (error) {
       console.error('Failed to save exam progress:', error);
       throw error; // Propagate for proper error handling
     }
-  }, [examId, timeRemaining, timerEnabled]);
+  }, [examId, timerEnabled]);
 
   const saveTimerState = useCallback(async () => {
     if (!examId) return;
@@ -331,7 +345,7 @@ const ExamInProgress = () => {
     try {
       // Save to localStorage for timed exams (immediate, synchronous)
       if (timerEnabled) {
-        localStorage.setItem(`exam_${examId}_time_remaining`, timeRemaining.toString());
+        localStorage.setItem(`exam_${examId}_time_remaining`, remainingTime.current.toString());
         localStorage.setItem(`exam_${examId}_last_saved`, Date.now().toString());
       }
       
@@ -340,7 +354,7 @@ const ExamInProgress = () => {
     } catch (error) {
       console.error('Failed to save timer state:', error);
     }
-  }, [examId, timeRemaining, timerEnabled, saveExamProgress]);
+  }, [examId, timerEnabled, saveExamProgress]);
 
   // Auto-save timer every 30 seconds
   useEffect(() => {
@@ -413,9 +427,20 @@ const ExamInProgress = () => {
   }, []);
 
   useEffect(() => {
+    let active = true;
     setCurrentPage(0);
-    loadQuestions();
-    return ()=>{Object.values(saveTimeouts.current).forEach(clearTimeout);saveTimeouts.current={};};
+    choices.reset();
+    setChoiceTotalMarks(null);
+    setChoiceReloadRequired(false);
+    setTimerEnabled(false);
+    setIsAutoSubmit(false);
+    remainingTime.current = 0;
+    void loadQuestions(() => active);
+    return () => {
+      active = false;
+      Object.values(saveTimeouts.current).forEach(clearTimeout);
+      saveTimeouts.current = {};
+    };
   }, [examId]);
 
   useEffect(() => {
@@ -429,44 +454,28 @@ const ExamInProgress = () => {
       
       timerInterval.current = setInterval(() => {
         setTimeElapsed(Math.floor((Date.now() - startTime.current) / 1000));
-        
-        if (timerEnabled) {
-          setTimeRemaining(prev => {
-            // Trigger final minute alert
-            if (prev === 60) {
-              toast({
-                title: "⏰ Final Minute!",
-                description: "Your exam will auto-submit at 0:00",
-                variant: "destructive",
-                duration: 10000
-              });
-            }
-            
-            if (prev <= 1) {
-              if (timerInterval.current) clearInterval(timerInterval.current);
-              
-              // Check if this is a stale timer (user was away)
-              const lastSaved = parseInt(
-                localStorage.getItem(`exam_${examId}_last_saved`) || '0'
-              );
-              const timeSinceLastSave = Date.now() - lastSaved;
-              
-              // If more than 2 minutes since last save, this is stale data
-              if (timeSinceLastSave > 120000) {
-                toast({
-                  title: "Session Expired",
-                  description: "Your exam session timed out. Progress has been saved.",
-                  variant: "destructive"
-                });
-                navigate('/my-exams');
-                return 0;
-              }
-              
-              handleAutoSubmit();
-              return 0;
-            }
-            return prev - 1;
-          });
+        const prev = remainingTime.current;
+        if (prev === 60) {
+          toast({ title: "⏰ Final Minute!", description: "Your exam will auto-submit at 0:00",
+            variant: "destructive", duration: 10000 });
+        }
+        remainingTime.current = Math.max(0, prev - 1);
+        setTimeRemaining(remainingTime.current);
+        if (prev <= 1) {
+          if (timerInterval.current) clearInterval(timerInterval.current);
+          const lastSaved = Number(localStorage.getItem(`exam_${examId}_last_saved`) ?? 0);
+          const hasChoiceLayout = choices.savedRevision() !== undefined;
+          if (hasChoiceLayout && examId && responseOwner.current) {
+            try { sessionStorage.setItem(choiceExpiryKey(examId, responseOwner.current), 'true'); } catch { /* Save through the server below. */ }
+            void saveTimerState();
+          }
+          if (Date.now() - lastSaved > 120000 && !hasChoiceLayout) {
+            toast({ title: "Session Expired", description: "Your exam session timed out. Progress has been saved.",
+              variant: "destructive" });
+            navigate('/my-exams');
+          } else {
+            queueMicrotask(() => autoSubmitNow.current());
+          }
         }
       }, 1000);
       
@@ -481,13 +490,14 @@ const ExamInProgress = () => {
     }
   }, [isReadOnly, loading, timerEnabled, isSubmitting, timerNeedsReinit]);
 
-  const loadQuestions = async () => {
+  const loadQuestions = async (isActive: () => boolean) => {
     setLoading(true);
     responseHydrating.current=true;
     responseState.reset();
     dirtyResponseIds.current.clear();
     try {
       const {data:{user:responseUser},error:responseAuthError}=await supabase.auth.getUser();
+      if (!isActive()) return;
       if(responseAuthError||!responseUser)throw new Error("Please sign in again before loading answers.");
       responseOwner.current=responseUser.id;
       // Fetch exam metadata to get subject, name, and resource pack
@@ -496,6 +506,7 @@ const ExamInProgress = () => {
         .select('subject_id, title, resource_pack_id, insert_figures, generation_context')
         .eq('id', examId)
         .single();
+      if (!isActive()) return;
       
       if (examData) {
         setExamSubject(examData.subject_id || '');
@@ -505,6 +516,7 @@ const ExamInProgress = () => {
         
         // Fetch subject color from user_subjects table
         const { data: { user } } = await supabase.auth.getUser();
+        if (!isActive()) return;
         if (user && examData.subject_id) {
           const { data: subjectData } = await supabase
             .from('user_subjects')
@@ -512,6 +524,7 @@ const ExamInProgress = () => {
             .eq('user_id', user.id)
             .ilike('subject_name', examData.subject_id)
             .maybeSingle();
+          if (!isActive()) return;
           
           if (subjectData?.subject_color) {
             console.log('[Subject Color] Loaded:', subjectData.subject_color, 'for subject:', examData.subject_id);
@@ -528,6 +541,7 @@ const ExamInProgress = () => {
             .select("*")
             .eq("id", examData.resource_pack_id)
             .single();
+          if (!isActive()) return;
 
           if (packData) {
             const { data: itemsData } = await supabase
@@ -535,6 +549,7 @@ const ExamInProgress = () => {
               .select("*")
               .eq("pack_id", packData.id)
               .order("display_order");
+            if (!isActive()) return;
 
             setResourcePack({
               id: packData.id,
@@ -563,6 +578,7 @@ const ExamInProgress = () => {
       const { data, error } = await supabase.functions.invoke('get-exam-questions', {
         body: { examId }
       });
+      if (!isActive()) return;
 
       if (error) throw error;
 
@@ -574,6 +590,11 @@ const ExamInProgress = () => {
         navigate(`/exam/${examId}/review`);
         return;
       }
+
+      const frozenChoiceAttempt = !!data.choiceSections?.length && ['marking', 'marking_failed'].includes(data.submission?.status);
+      const editableChoices = !(Boolean(data.isTeacher) && !treatAsStudent) && !frozenChoiceAttempt;
+      choices.initialise(examId!, responseUser.id, editableChoices, data);
+      setChoiceTotalMarks(Number.isSafeInteger(data.choiceTotalMarks) && data.choiceTotalMarks > 0 ? data.choiceTotalMarks : null);
 
       // Client-side fallback: Re-sort questions to ensure correct order
       const parseQuestionNumber = (numStr: string) => {
@@ -660,7 +681,12 @@ const ExamInProgress = () => {
         const isStale = lastSaved > 0 && (Date.now() - lastSaved > 3600000);
         
         // Priority: Backend > Fresh LocalStorage > Full Duration
-        const initialTime = (data.timer.time_remaining_seconds ?? (!isStale && localStorageTime > 0 ? localStorageTime : null)) ?? (data.timer.duration_minutes * 60);
+        let choiceTimerExpired = false;
+        if (choices.savedRevision() !== undefined && examId) {
+          try { choiceTimerExpired = sessionStorage.getItem(choiceExpiryKey(examId, responseUser.id)) === 'true'; } catch { /* Use the saved time. */ }
+        }
+        const initialTime = choiceTimerExpired ? 0 : (data.timer.time_remaining_seconds ?? (!isStale && localStorageTime > 0 ? localStorageTime : null)) ?? (data.timer.duration_minutes * 60);
+        if (initialTime === 0 && choices.savedRevision() !== undefined) setIsAutoSubmit(true);
         
         // Detect if this is a resume
         const isResume = data.timer.time_remaining_seconds && 
@@ -677,6 +703,7 @@ const ExamInProgress = () => {
           localStorage.removeItem(`exam_${examId}_last_saved`);
         }
         
+        remainingTime.current = initialTime;
         setTimeRemaining(initialTime);
         
         // ALWAYS recalculate start time based on elapsed time to prevent timer stuck issues
@@ -801,7 +828,7 @@ const ExamInProgress = () => {
       setBlankAnswers(blankAnswersMap);
       // Scoped full snapshots also preserve intentionally cleared selections.
       // Do not restore edits into a marked/locked paper.
-      if(!['graded','marking','submitted','completed'].includes(data.submission?.status)){
+      if(!frozenChoiceAttempt && !['graded','marking','submitted','completed'].includes(data.submission?.status)){
         for(const question of sortedQuestions){
           try{
             const value=sessionStorage.getItem(`exam:${examId}:user:${responseUser.id}:draft:${question.id}`);
@@ -815,7 +842,7 @@ const ExamInProgress = () => {
           }catch{/* ignore corrupt local cache, retain the server answer */}
         }
       }
-      structuredDrafts.initialise(sortedQuestions,responseUser.id,!['marking','graded','submitted','completed'].includes(data.submission?.status));
+      structuredDrafts.initialise(sortedQuestions,responseUser.id,!frozenChoiceAttempt && !['marking','graded','submitted','completed'].includes(data.submission?.status));
       setSavedAnswers(savedSet);
       responseHydrating.current=false;
 
@@ -838,9 +865,9 @@ const ExamInProgress = () => {
       }
 
     } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
+      if (isActive()) toast({ title: "Error", description: error.message, variant: "destructive" });
     } finally {
-      setLoading(false);
+      if (isActive()) setLoading(false);
     }
   };
 
@@ -947,9 +974,17 @@ const ExamInProgress = () => {
   
   // Flush saves for current page questions before navigation
   const flushCurrentPageSaves = async () => {
-    try { await structuredDrafts.flushAll(); } catch(error) { toast({title:'Save Failed',description:(error as Error).message,variant:'destructive'});return false; }
+    if (choices.savedRevision() !== undefined && ['marking', 'marking_failed'].includes(submission?.status)) return true;
+    try {
+      if (choices.savedRevision() === undefined) await structuredDrafts.flushAll();
+      else await Promise.all(questions.filter(q => choices.includesParent(questionParent(q))).map(q => structuredDrafts.flush(q.id)));
+    } catch (error) {
+      toast({ title: 'Save Failed', description: (error as Error).message, variant: 'destructive' });
+      return false;
+    }
     const currentQuestions = questionGroups[currentPage]?.questions || [];
     for (const question of currentQuestions) {
+      if (!choices.includesParent(questionParent(question))) continue;
       if (saveTimeouts.current[question.id] || dirtyResponseIds.current.has(question.id)) {
         clearTimeout(saveTimeouts.current[question.id]);
         const answerData = responseState.current.current[question.id];
@@ -966,6 +1001,7 @@ const ExamInProgress = () => {
   };
 
   const handleAutoSubmit = () => {
+    if (submitting.current) return;
     // Time is up — drop unsaved-drawing flags so submission isn't blocked
     unsavedDrawingQuestionsRef.current.clear();
     setUnsavedDrawingQuestions(new Set());
@@ -973,16 +1009,19 @@ const ExamInProgress = () => {
     toast({ title: "Time's Up!", description: "Auto-submitting exam...", variant: "destructive" });
     submitExam();
   };
+  autoSubmitNow.current = handleAutoSubmit;
 
   // Retrying a whole paper automatically repeats paid work. The server is idempotent;
   // surface its retry/wait message and let the student retry deliberately.
-  const submitExamWithRetry = async (selfMarkScores: Record<string, number> = {}): Promise<any> => {
+  const submitExamWithRetry = async (selfMarkScores: Record<string, number>, expectedChoiceRevision?: number): Promise<any> => {
     const {data,error} = await supabase.functions.invoke('submit-exam', {
-      body:{examId,timeTakenSeconds:timeElapsed,selfMarkScores},
+      body:{examId,timeTakenSeconds:Math.max(0, Math.floor((Date.now() - startTime.current) / 1000)),selfMarkScores,
+        ...(expectedChoiceRevision !== undefined && {expectedChoiceRevision})},
     });
     if(error) {
       const context=(error as any).context;
       const body=context instanceof Response ? await context.clone().json().catch(()=>null) : null;
+      if (body?.choiceConflict) setChoiceReloadRequired(true);
       throw new Error(body?.error ?? 'Marking could not finish. Please retry shortly.');
     }
     if(!data?.success)throw new Error(data?.error ?? 'Marking did not finish.');
@@ -990,6 +1029,8 @@ const ExamInProgress = () => {
   };
 
   const submitExam = async (selfMarkScoresOverride?: Record<string, number>) => {
+    if (submitting.current) return;
+    submitting.current = true;
     setIsSubmitting(true);
     try {
       // Resolve an earlier successful/timed-out attempt before writing any more answers.
@@ -1003,6 +1044,12 @@ const ExamInProgress = () => {
       const retrySavedAttempt=latest.submission?.status === 'marking';
       if(retrySavedAttempt && Date.now()-new Date(latest.submission.marking_started_at ?? 0).getTime()<300_000)
         throw new Error('This paper is already being marked. Please wait, then check its status.');
+      const hasChoiceLayout = choices.savedRevision() !== undefined;
+      const frozenChoices = hasChoiceLayout && (retrySavedAttempt || latest.submission?.status === 'marking_failed');
+      if (!frozenChoices) await choices.flush();
+      const expectedChoiceRevision = frozenChoices ? latest.choiceRevision : choices.savedRevision();
+      if (hasChoiceLayout && (typeof expectedChoiceRevision !== 'number' || !Number.isSafeInteger(expectedChoiceRevision) || expectedChoiceRevision < 0))
+        throw new Error('Could not verify the saved question choices. Please reopen the exam before submitting.');
 
       // 1. Clear any pending debounced saves
       Object.keys(saveTimeouts.current).forEach(questionId => {
@@ -1012,21 +1059,30 @@ const ExamInProgress = () => {
         }
       });
 
-      await structuredDrafts.flushAll();
-      // 2. Save ALL answers synchronously before submission
-      const answersToSave = Object.entries(responseState.current.current).filter(([id])=>!questions.find(q=>q.id===id)?.response_definition);
+      const includedQuestions = hasChoiceLayout ? questions.filter(q => choices.includesParent(questionParent(q))) : questions;
+      if (!frozenChoices) {
+        if (hasChoiceLayout) await Promise.all(includedQuestions.map(q => structuredDrafts.flush(q.id)));
+        else await structuredDrafts.flushAll();
+      }
+      // 2. Save the responses that may count toward this sitting.
+      const answersToSave = hasChoiceLayout
+        ? includedQuestions.filter(q => !q.response_definition && responseState.current.current[q.id]).map(q => q.id)
+        : Object.keys(responseState.current.current).filter(id => !questions.find(q => q.id === id)?.response_definition);
       
       console.log(`[Submit] Saving ${answersToSave.length} answers before submission...`);
-      const saved = retrySavedAttempt ? [] : await Promise.all(answersToSave.map(([qId]) => handleSaveAnswer(qId)));
+      const saved = retrySavedAttempt || frozenChoices ? [] : await Promise.all(answersToSave.map(handleSaveAnswer));
       if(saved.some(result => result === false))throw new Error('Some answers could not be saved. Retry before submitting.');
 
       // 3. Submit once, passing self-mark scores for drawing questions
       const scoresPayload = selfMarkScoresOverride ?? selfMarkScores;
-      const data = await submitExamWithRetry(scoresPayload);
+      const data = await submitExamWithRetry(scoresPayload, expectedChoiceRevision);
 
       // 4. Clear localStorage timer state
       localStorage.removeItem(`exam_${examId}_time_remaining`);
       localStorage.removeItem(`exam_${examId}_last_saved`);
+      if (hasChoiceLayout && examId && responseOwner.current) {
+        try { sessionStorage.removeItem(choiceExpiryKey(examId, responseOwner.current)); } catch { /* Submission has succeeded. */ }
+      }
 
       // 5. Handle score visibility based on tutor settings
       if (data.alreadyGraded) {
@@ -1048,13 +1104,14 @@ const ExamInProgress = () => {
       navigate(`/exam/${examId}/review`);
     } catch (error: any) {
       console.error('[Submit] Final failure:', error);
-      setTimerEnabled(false); // Do not repeatedly auto-submit a failed marking request.
+      if (choices.savedRevision() === undefined || remainingTime.current === 0) setTimerEnabled(false);
       toast({ 
         title: "Submission Failed", 
         description: error.message,
         variant: "destructive" 
       });
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
       setShowSubmitDialog(false);
     }
@@ -1062,6 +1119,11 @@ const ExamInProgress = () => {
 
   const handleQuitExam = async () => {
     try {
+      if (choices.savedRevision() !== undefined && ['marking', 'marking_failed'].includes(submission?.status)) {
+        navigate('/my-exams');
+        return;
+      }
+      await choices.flush();
       // 1. Clear any pending debounced saves
       Object.keys(saveTimeouts.current).forEach(questionId => {
         if (saveTimeouts.current[questionId]) {
@@ -1124,10 +1186,29 @@ const ExamInProgress = () => {
   const hasQuestionResponse=(q:Question)=>q.response_definition ? (structuredDrafts.get(q.id)?.completeness() ?? 'empty') !== 'empty' : readBiologyEssay(q).essay
     ? hasBiologyEssayText(responseState.current.current[q.id]?.text?.finalAnswer)
     : legacyDraftHasAnswer(responseState.current.current[q.id]);
-  const answeredCount = questions.filter(hasQuestionResponse).length;
+  const hasChoiceLayout = choices.sections.length > 0;
+  const choiceParents = new Set(choices.sections.flatMap(section => section.parentIds));
+  const countsForAttempt = (question: Question) => !choiceParents.has(questionParent(question)) || choices.selected.has(questionParent(question));
+  const choiceLocked = hasChoiceLayout && ['marking', 'marking_failed'].includes(submission?.status);
+  const choiceEditsLocked = choiceLocked || (hasChoiceLayout && isAutoSubmit) || choiceReloadRequired;
+  const isCompleteForAttempt = (question: Question) => countsForAttempt(question) && (
+    hasChoiceLayout && question.response_definition
+      ? structuredDrafts.get(question.id)?.completeness() === 'complete'
+      : hasQuestionResponse(question));
+  const questionCompletion = new Map<string, boolean>();
+  if (hasChoiceLayout) {
+    for (const question of questions) {
+      const parent = questionParent(question);
+      questionCompletion.set(parent, isCompleteForAttempt(question) && (questionCompletion.get(parent) ?? true));
+    }
+  }
+  const answeredCount = hasChoiceLayout
+    ? [...questionCompletion.values()].filter(Boolean).length : questions.filter(hasQuestionResponse).length;
   // Choice sections ("answer TWO of the three") lower the number of answers
   // actually required — a student exercising their choice must not be warned.
   const requiredAnswerCount = (() => {
+    if (hasChoiceLayout) return [...questionCompletion.keys()].filter(parent => !choiceParents.has(parent)).length
+      + choices.sections.reduce((total, section) => total + section.answerCount, 0);
     const sections = paperBlueprint?.sections;
     if (!Array.isArray(sections) || sections.length === 0) return questions.length;
     const fromBlueprint = sections.reduce((n: number, s: any) => {
@@ -1152,6 +1233,7 @@ const ExamInProgress = () => {
   const resolvedParents = (() => {
     let last = '';
     return questions.map((q) => {
+      if (hasChoiceLayout) return questionParent(q);
       const m = String(q.question_number ?? '').match(/^(\d+)/);
       if (m) { last = m[1]; return m[1]; }
       return last || String(q.question_number ?? '');
@@ -1166,11 +1248,11 @@ const ExamInProgress = () => {
     
     // Determine if we should start a new group. Same-parent sub-questions
     // stay together even when their types differ (text part + sketch part).
-    const shouldStartNewGroup = 
+    const shouldStartNewGroup = hasChoiceLayout ? currentParent !== prevParent : (
       index === 0 || // First question
       (question.question_type === 'mcq') !== (prevQuestion?.question_type === 'mcq') || // crossing MCQ boundary
       (question.question_type === 'mcq') || // Always group MCQs separately
-      (question.question_type !== 'mcq' && currentParent !== prevParent); // Different parent for non-MCQ
+      (question.question_type !== 'mcq' && currentParent !== prevParent)); // Different parent for non-MCQ
     
     if (shouldStartNewGroup) {
       const groupKey = `group_${Object.keys(acc).length}`;
@@ -1188,7 +1270,9 @@ const ExamInProgress = () => {
     const lastQ = qs[qs.length - 1];
     
     let label = '';
-    if (qs.length === 1) {
+    if (hasChoiceLayout) {
+      label = `Question ${questionParent(firstQ)}`;
+    } else if (qs.length === 1) {
       label = `Question ${firstQ.question_number}`;
     } else if (firstQ.question_type === 'mcq') {
       label = `Questions ${firstQ.question_number}-${lastQ.question_number}`;
@@ -1207,6 +1291,7 @@ const ExamInProgress = () => {
 
   // Toggle flag for a question and persist to backend
   const toggleFlag = async (questionId: string) => {
+    if (hasChoiceLayout && (choiceEditsLocked || !questions.some(q => q.id === questionId && countsForAttempt(q)))) return;
     const newFlagged = !flaggedQuestions.has(questionId);
     
     // Optimistic update
@@ -1241,8 +1326,40 @@ const ExamInProgress = () => {
   };
 
   const currentGroup = questionGroups[currentPage] || { parent: '1', questions: [] };
+  const activeChoice = choices.sections.find(section => currentGroup.questions.some(question => section.parentIds.includes(questionParent(question))));
+  const visibleChoiceSections = activeChoice ? [activeChoice] : currentPage === 0 ? choices.sections : [];
+  const refreshChoices = async () => {
+    try {
+      const { data, error } = await supabase.functions.invoke('get-exam-questions', { body: { examId } });
+      if (activeExamId.current !== examId) return;
+      if (error || !responseOwner.current || !data?.choiceSections?.length) throw new Error('Your saved question choices could not be loaded.');
+      const status = data.submission?.status;
+      if (['submitted', 'graded', 'completed'].includes(status)) {
+        navigate(`/exam/${examId}/review`);
+        return;
+      }
+      choices.initialise(examId!, responseOwner.current, !['marking', 'marking_failed'].includes(status), data);
+      setSubmission(data.submission ?? null);
+      setChoiceReloadRequired(false);
+    } catch (error) {
+      toast({ title: 'Could not reload choices', description: (error as Error).message, variant: 'destructive' });
+    }
+  };
   const hasNextPage = currentPage < questionGroups.length - 1;
   const hasPrevPage = currentPage > 0;
+  const drawingQuestionsForReview = (): DrawQuestionForReview[] => choiceLocked ? [] : questions
+    .filter(q => {
+      if (!countsForAttempt(q)) return false;
+      const currentAnswer = userAnswers[q.id];
+      const stored = currentAnswer?.workingOut || currentAnswer?.finalAnswer || '';
+      return isDrawingAnswer(stored) ||
+        detectDrawQuestion(q.question_text ?? '', (q as any).subject ?? '', q.question_type).needsDrawingCanvas;
+    })
+    .map(q => ({
+      id: q.id, questionText: q.question_text ?? '', subject: (q as any).subject ?? '',
+      questionType: q.question_type, marks: q.marks ?? 4,
+      studentDrawingDataUrl: userAnswers[q.id]?.workingOut || userAnswers[q.id]?.finalAnswer || '',
+    }));
 
   if (!loading && !isSubmitting && submission?.status === 'marking') {
     return <div className="max-w-xl mx-auto p-8 space-y-4">
@@ -1399,7 +1516,7 @@ const ExamInProgress = () => {
           <div
             className="h-full transition-all duration-500"
             style={{
-              width: `${(answeredCount / Math.max(questions.length, 1)) * 100}%`,
+              width: `${(answeredCount / Math.max(hasChoiceLayout ? requiredAnswerCount : questions.length, 1)) * 100}%`,
               background: 'hsl(var(--primary))',
             }}
           />
@@ -1435,20 +1552,16 @@ const ExamInProgress = () => {
                   // Build tree: { rootNum: Question[] }
                   const tree: Record<string, Question[]> = {};
                   questions.forEach(q => {
-                    const root = q.question_number.match(/^(\d+)/)?.[1] || q.question_number;
+                    const root = hasChoiceLayout ? questionParent(q) : q.question_number.match(/^(\d+)/)?.[1] || q.question_number;
                     if (!tree[root]) tree[root] = [];
                     tree[root].push(q);
                   });
                   
                   return Object.entries(tree).map(([rootNum, subQuestions]) => {
                     const isMultiPart = subQuestions.length > 1 || subQuestions[0].question_number !== rootNum;
-                    const totalMarks = subQuestions.reduce((sum, q) => sum + q.marks, 0);
-                    const allAnswered = subQuestions.every(q => {
-                      return hasQuestionResponse(q);
-                    });
-                    const someAnswered = subQuestions.some(q => {
-                      return hasQuestionResponse(q);
-                    });
+                    const unselected = choiceParents.has(rootNum) && !choices.selected.has(rootNum);
+                    const allAnswered = subQuestions.every(isCompleteForAttempt);
+                    const someAnswered = subQuestions.some(isCompleteForAttempt);
                     
                     return (
                       <div key={rootNum} className="mb-1">
@@ -1462,12 +1575,13 @@ const ExamInProgress = () => {
                                 }}>
                                   {rootNum}
                                 </span>
+                                {unselected && <span className="text-[10px] text-muted-foreground">Unselected</span>}
                               </div>
                               <ChevronDown className="h-3 w-3 text-muted-foreground transition-transform" />
                             </CollapsibleTrigger>
                             <CollapsibleContent className="pl-4 space-y-0.5 mt-0.5">
                               {subQuestions.map((q, subIdx) => {
-                                const hasAnswer = hasQuestionResponse(q);
+                                const hasAnswer = isCompleteForAttempt(q);
                                 const isFlagged = flaggedQuestions.has(q.id);
                                 // Extract sub-label robustly: prefer any letter inside parens,
                                 // fall back to alphabetical position when the tail is empty or "(".
@@ -1505,7 +1619,7 @@ const ExamInProgress = () => {
                         ) : (
                           (() => {
                             const q = subQuestions[0];
-                            const hasAnswer = hasQuestionResponse(q);
+                            const hasAnswer = isCompleteForAttempt(q);
                             const isFlagged = flaggedQuestions.has(q.id);
                             
                             return (
@@ -1526,6 +1640,7 @@ const ExamInProgress = () => {
                                 }}>
                                   {rootNum}
                                 </span>
+                                {unselected && <span className="text-[10px] text-muted-foreground">Unselected</span>}
                                 {/* marks label removed for cleaner sidebar */}
                                 {isFlagged && <Flag className="w-2.5 h-2.5 text-yellow-500 ml-auto" fill="currentColor" />}
                               </button>
@@ -1541,8 +1656,8 @@ const ExamInProgress = () => {
               {/* Total Marks Summary */}
               <div className="mt-4 pt-3 border-t border-border">
                 <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>{questions.length} questions</span>
-                  <span>{questions.reduce((sum, q) => sum + q.marks, 0)} marks</span>
+                  <span>{hasChoiceLayout ? `${requiredAnswerCount} required` : `${questions.length} questions`}</span>
+                  <span>{hasChoiceLayout ? (choiceTotalMarks === null ? 'Marks unavailable' : `${choiceTotalMarks} marks`) : `${questions.reduce((sum, q) => sum + q.marks, 0)} marks`}</span>
                 </div>
                 <div className="flex justify-between text-xs mt-1">
                   <span className="text-muted-foreground">{answeredCount} answered</span>
@@ -1671,12 +1786,46 @@ const ExamInProgress = () => {
           {/* Questions Container */}
           <div className={`flex-1 overflow-y-auto scrollbar-hide ${examView === 'insert' ? 'hidden' : ''}`}>
             <div className="container max-w-5xl py-4 sm:py-6 lg:py-8 px-3 sm:px-4 lg:px-8 space-y-4 sm:space-y-6 lg:space-y-8 min-h-[calc(100vh-12rem)] flex flex-col justify-start">
+              {hasChoiceLayout && (choiceReloadRequired || choices.message) && (
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-3 text-sm">
+                  <span>{choiceReloadRequired ? 'Your saved choices changed in another tab. Reload them before submitting.' : choices.message}</span>
+                  {choiceReloadRequired ? <Button variant="outline" size="sm" onClick={() => void refreshChoices()}>Reload choices</Button>
+                    : choices.hasPending && <Button variant="outline" size="sm" disabled={choices.saving} onClick={() => void choices.flush().catch(() => {})}>Retry saving choices</Button>}
+                </div>
+              )}
+              {visibleChoiceSections.map(section => {
+                const selectedCount = section.parentIds.filter(parent => choices.selected.has(parent)).length;
+                return (
+                  <section key={section.id} aria-label={`${section.title} question choices`} className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 sm:p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      <h3 className="text-sm font-semibold">{section.title} <span className="text-muted-foreground">· Choose {section.answerCount} of {section.parentIds.length} questions to answer</span></h3>
+                      <span role="status" className="text-xs text-muted-foreground">{choices.saving ? 'Saving choices…' : `${selectedCount} of ${section.answerCount} selected`}</span>
+                    </div>
+                    <div className="flex gap-2 flex-wrap">
+                      {section.parentIds.map(parent => {
+                        const selected = choices.selected.has(parent);
+                        return (
+                          <Button key={parent} type="button" size="sm" variant={selected ? 'secondary' : 'outline'}
+                            aria-label={`Choose question ${parent}`} aria-pressed={selected}
+                            className="min-h-11" disabled={isReadOnly || choiceEditsLocked || choices.hasPending || (!selected && selectedCount >= section.answerCount)}
+                            onClick={() => guardNavigation(() => choices.toggle(parent))}>
+                            {selected && <Check className="mr-1 h-4 w-4" aria-hidden="true" />} Question {parent}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                    {selectedCount >= section.answerCount && !choiceLocked && !isReadOnly && <p className="text-xs text-muted-foreground">Deselect a question to switch to another.</p>}
+                  </section>
+                );
+              })}
               {currentGroup.questions.map((question, qIdx) => {
                 // Determine if this is a sub-part (e.g., "1a", "2b") vs standalone ("1", "2")
                 // In a multi-part group, EVERY question gets a clean letter label (a, b, c)
                 // derived from its question_number suffix, or its position as fallback —
                 // this normalises messy extracted numbers like "1", "1(b)", "(b)".
-                const groupIsMultiPart = currentGroup.questions.length > 1 && question.question_type !== 'mcq';
+                const questionUnselected = !countsForAttempt(question);
+                const questionReadOnly = isReadOnly || choiceEditsLocked || questionUnselected;
+                const groupIsMultiPart = currentGroup.questions.length > 1 && (hasChoiceLayout || question.question_type !== 'mcq');
                 const numberStr = String(question.question_number ?? '');
                 const letterMatch = numberStr.match(/([a-z])\)?\s*$/i);
                 const parentNum = numberStr.match(/^\d+/)?.[0]
@@ -1716,7 +1865,8 @@ const ExamInProgress = () => {
 
 
                   <QuizQuestionErrorBoundary questionId={question.id}>
-                  {question.response_definition ? <ResponseEditor question={question} drafts={structuredDrafts} disabled={isReadOnly} setupFigure={<AssessmentPhysicsFigure generationContext={paperContext} question={question} subject={examSubject ?? undefined} isExam />}/> : <>
+                  {questionUnselected && <p className="mb-3 text-sm text-muted-foreground">Select Question {questionParent(question)} to answer.</p>}
+                  {question.response_definition ? <ResponseEditor question={question} drafts={structuredDrafts} disabled={questionReadOnly} setupFigure={<AssessmentPhysicsFigure generationContext={paperContext} question={question} subject={examSubject ?? undefined} isExam />}/> : <>
                   {/* Render question text - handle tick/X tables, tables, fill-in-blanks, or standard */}
                   {isTickXTable(ensureString(question.question_text)) ? (
                     <>
@@ -1745,7 +1895,7 @@ const ExamInProgress = () => {
                                 handleSaveAnswer(question.id);
                               }, 1000);
                             }}
-                            readOnly={isReadOnly}
+                            readOnly={questionReadOnly}
                             subjectColor={subjectColor}
                           />
                         );
@@ -1774,7 +1924,7 @@ const ExamInProgress = () => {
                             handleSaveAnswer(question.id);
                           }, 1000);
                         }}
-                        readOnly={isReadOnly}
+                        readOnly={questionReadOnly}
                         subjectColor={subjectColor}
                       />
                     </>
@@ -1793,7 +1943,7 @@ const ExamInProgress = () => {
                           handleSaveAnswer(question.id);
                         }, 1000);
                       }}
-                      readOnly={isReadOnly}
+                      readOnly={questionReadOnly}
                       subjectColor={subjectColor}
                     />
                   ) : (
@@ -1865,7 +2015,7 @@ const ExamInProgress = () => {
                       (question as any).subject ?? '',
                       question.question_type,
                     );
-                    if (!drawInfo.needsDrawingCanvas) return null;
+                    if (!drawInfo.needsDrawingCanvas || (hasChoiceLayout && questionReadOnly)) return null;
                     return (
                       <DrawDiagramQuestion
                         key={question.id}
@@ -1977,7 +2127,7 @@ const ExamInProgress = () => {
                                 handleSaveAnswer(question.id);
                               }, 1000);
                             }}
-                            readOnly={isReadOnly}
+                            readOnly={questionReadOnly}
                             subjectColor={subjectColor}
                           />
                         </div>
@@ -2003,7 +2153,7 @@ const ExamInProgress = () => {
                                 handleSaveAnswer(question.id);
                               }, 1000);
                             }}
-                            readOnly={isReadOnly}
+                            readOnly={questionReadOnly}
                             showCorrectAnswers={false}
                           />
                         </div>
@@ -2031,7 +2181,7 @@ const ExamInProgress = () => {
                                 handleSaveAnswer(question.id);
                               }, 1000);
                             }}
-                            readOnly={isReadOnly}
+                            readOnly={questionReadOnly}
                             showCorrectAnswers={false}
                             subjectColor={subjectColor}
                           />
@@ -2139,7 +2289,7 @@ const ExamInProgress = () => {
                                 handleSaveAnswer(question.id);
                               }, 1000);
                             }}
-                            readOnly={isReadOnly}
+                            readOnly={questionReadOnly}
                             showCorrectAnswers={false}
                             subjectColor={subjectColor}
                             angleMeasurements={currentGraphAnswer.angleMeasurements || []}
@@ -2188,7 +2338,7 @@ const ExamInProgress = () => {
                         <RadioGroup 
                           value={userAnswers[question.id]?.finalAnswer || ''} 
                           onValueChange={(val) => handleAnswerChange(question.id, val)}
-                          disabled={isReadOnly}
+                          disabled={questionReadOnly}
                           className="space-y-2"
                         >
                           {question.options.map((option, idx) => {
@@ -2228,13 +2378,13 @@ const ExamInProgress = () => {
                               <NuclearEquationInput
                                 terms={data.terms}
                                 correctAnswer={data.correctAnswer}
-                                disabled={isReadOnly}
+                                disabled={questionReadOnly}
                                 onAnswerChange={(answer) => handleAnswerChange(question.id, answer)}
                               />
                             </div>
                           );
                         })() : (() => {
-                    if(readBiologyEssay(question).essay)return <BiologyEssayAnswer value={userAnswers[question.id]?.finalAnswer||''} onChange={value=>handleAnswerChange(question.id,value)} disabled={isReadOnly}/>;
+                    if(readBiologyEssay(question).essay)return <BiologyEssayAnswer value={userAnswers[question.id]?.finalAnswer||''} onChange={value=>handleAnswerChange(question.id,value)} disabled={questionReadOnly}/>;
                     // ─── Unified default answer surface (text + math text-based subjects) ───
                     // MCQ / nuclear / graph / drawing / table / physics-override branches are
                     // handled elsewhere and stay in their current shells until a focused audit.
@@ -2277,7 +2427,7 @@ const ExamInProgress = () => {
                           await handleSaveAnswer(question.id);
                         }}
                         className={`${getAnswerBoxHeight(question.marks, isMathExam, isMobileLayout)} resize-y text-[15px] leading-[1.6] transition-colors text-foreground bg-background`}
-                        disabled={isReadOnly}
+                        disabled={questionReadOnly}
                       />
                     );
 
@@ -2295,12 +2445,12 @@ const ExamInProgress = () => {
                         }}
                         onFocus={(e) => { e.target.style.borderColor = subjectColor; }}
                         placeholder="Enter your final answer"
-                        disabled={isReadOnly}
+                        disabled={questionReadOnly}
                         className="text-[15px] font-medium bg-background"
                       />
                     ) : undefined;
 
-                    const keypadSlot = activeQuestionForMath === question.id && !isReadOnly ? (
+                    const keypadSlot = activeQuestionForMath === question.id && !questionReadOnly ? (
                       <MathInsertKeypad
                         isOpen={true}
                         onClose={() => setActiveQuestionForMath(null)}
@@ -2362,7 +2512,7 @@ const ExamInProgress = () => {
                             onClick={() => setActiveQuestionForMath(
                               activeQuestionForMath === question.id ? null : question.id
                             )}
-                            disabled={isReadOnly}
+                            disabled={questionReadOnly}
                             className="rounded-token-sm gap-1.5 text-xs h-8"
                           >
                             <Calculator className="w-3.5 h-3.5" />
@@ -2444,7 +2594,8 @@ const ExamInProgress = () => {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Are you sure you want to submit?</AlertDialogTitle>
-            <AlertDialogDescription className="space-y-3">
+            <AlertDialogDescription asChild>
+              <div className="space-y-3">
               {unansweredCount > 0 ? (
                 <div className="flex items-start gap-2 p-3 rounded-lg bg-destructive/10 text-destructive">
                   <AlertCircle className="w-5 h-5 mt-0.5 shrink-0" />
@@ -2457,7 +2608,7 @@ const ExamInProgress = () => {
                 <div className="flex items-start gap-2 p-3 rounded-lg bg-primary/10 text-primary">
                   <Check className="w-5 h-5 mt-0.5 shrink-0" />
                   <span className="text-sm">
-                    You've answered all questions. Great job!
+                    {hasChoiceLayout ? "You've answered the required questions." : "You've answered all questions. Great job!"}
                   </span>
                 </div>
               )}
@@ -2469,28 +2620,14 @@ const ExamInProgress = () => {
                   Time remaining: <strong>{formatTime(timeRemaining)}</strong>
                 </p>
               )}
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isSubmitting}>Review Answers</AlertDialogCancel>
             <AlertDialogAction 
               onClick={() => {
-                const drawQs: DrawQuestionForReview[] = questions
-                  .filter(q => {
-                    const ans = userAnswers[q.id];
-                    const stored = ans?.workingOut || ans?.finalAnswer || '';
-                    return isDrawingAnswer(stored) || (
-                      detectDrawQuestion(q.question_text ?? '', (q as any).subject ?? '', q.question_type).needsDrawingCanvas
-                    );
-                  })
-                  .map(q => ({
-                    id: q.id,
-                    questionText: q.question_text ?? '',
-                    subject: (q as any).subject ?? '',
-                    questionType: q.question_type,
-                    marks: q.marks ?? 4,
-                    studentDrawingDataUrl: userAnswers[q.id]?.workingOut || userAnswers[q.id]?.finalAnswer || '',
-                  }));
+                const drawQs = drawingQuestionsForReview();
                 if (drawQs.length > 0) {
                   setShowSubmitDialog(false);
                   setShowSelfMarkReview(true);
@@ -2606,22 +2743,7 @@ const ExamInProgress = () => {
       {/* Self-mark review for diagram questions before submission */}
       {showSelfMarkReview && (
         <SelfMarkReviewModal
-          questions={questions
-            .filter(q => {
-              const ans = userAnswers[q.id];
-              const stored = ans?.workingOut || ans?.finalAnswer || '';
-              return isDrawingAnswer(stored) || (
-                detectDrawQuestion(q.question_text ?? '', (q as any).subject ?? '', q.question_type).needsDrawingCanvas
-              );
-            })
-            .map(q => ({
-              id: q.id,
-              questionText: q.question_text ?? '',
-              subject: (q as any).subject ?? '',
-              questionType: q.question_type,
-              marks: q.marks ?? 4,
-              studentDrawingDataUrl: userAnswers[q.id]?.workingOut || userAnswers[q.id]?.finalAnswer || '',
-            }))}
+          questions={drawingQuestionsForReview()}
           onComplete={async (scores) => {
             setSelfMarkScores(scores);
             setShowSelfMarkReview(false);

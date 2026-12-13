@@ -121,7 +121,9 @@ export function PrintExamButton({
         title: exam.title,
         subject: paper?.subject ?? exam.detected_subject ?? undefined,
         exam_board: exam.exam_board || undefined,
-        qualification_level: paper?.plan.courseId===EDEXCEL_ALEVEL_BIOLOGY_B_ID ? 'A Level · Untiered · 9BI0/01' : paper ? `GCSE · ${paper.plan.tier} · ${paper.plan.componentCode}` : exam.qualification_level || undefined,
+        qualification_level: paper?.plan.courseId.startsWith('profile_template:') ? exam.qualification_level || undefined
+          : paper?.plan.courseId===EDEXCEL_ALEVEL_BIOLOGY_B_ID ? 'A Level · Untiered · 9BI0/01'
+          : paper ? `GCSE · ${paper.plan.tier} · ${paper.plan.componentCode}` : exam.qualification_level || undefined,
         generation_context: exam.generation_context,
         insert_figures: exam.insert_figures,
         time_allowed: paper?.plan.durationMinutes,

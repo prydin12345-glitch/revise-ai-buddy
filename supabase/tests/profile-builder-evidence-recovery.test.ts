@@ -494,8 +494,9 @@ describe("reported A-level specification evidence failures", () => {
     const state = await advanceSourceJob(owner, input.requestId, runtime.deps);
     expect(state.stage).toBe("needs_details");
     expect(state.needs?.join(" ")).toMatch(
-      /question choices.*reviewed Examly adapter/,
+      /section, the number of questions offered and required, and the marks for each alternative/,
     );
+    expect(state.proposal).toBeUndefined();
     const evidence = runtime.memory.records.get(
       ownerKey(owner, input.requestId),
     )!.data.evidence!;

@@ -8,9 +8,12 @@ interface GenerationCompleteModalProps {
   totalQuestions: number;
   subjectColor: string;
   examName: string;
-  onReview: () => void;
+  onReview?: () => void;
   onBeginExam: () => void;
   onSaveAndPublish: () => void;
+  onDismiss?: () => void;
+  publishFailed?: boolean;
+  publishing?: boolean;
 }
 
 export function GenerationCompleteModal({
@@ -19,6 +22,9 @@ export function GenerationCompleteModal({
   onReview,
   onBeginExam,
   onSaveAndPublish,
+  onDismiss,
+  publishFailed,
+  publishing,
 }: GenerationCompleteModalProps) {
   const timestamp = new Date().toLocaleDateString('en-US', {
     month: 'long',
@@ -44,24 +50,32 @@ export function GenerationCompleteModal({
           <p className="text-muted-foreground">
             {totalQuestions} questions created • Generated on {timestamp}
           </p>
+          {publishFailed && (
+            <p role="status" className="mt-3 text-sm text-destructive">
+              Publishing did not finish. Choose Begin Exam or Save and Publish to retry with the questions already generated.
+            </p>
+          )}
         </div>
 
         <Separator className="my-6" />
 
         {/* Action Buttons */}
         <div className="space-y-3">
-          <Button 
-            onClick={onReview} 
-            size="lg" 
-            variant="outline" 
-            className="w-full h-14 text-lg hover:bg-accent transition-all hover-scale"
-          >
-            <Edit2 className="h-5 w-5 mr-2" />
-            Review Questions
-          </Button>
+          {onReview && (
+            <Button
+              onClick={onReview}
+              size="lg"
+              variant="outline"
+              className="w-full h-14 text-lg hover:bg-accent transition-all hover-scale"
+            >
+              <Edit2 className="h-5 w-5 mr-2" />
+              Review Questions
+            </Button>
+          )}
           
           <Button 
             onClick={onBeginExam} 
+            disabled={publishing}
             size="lg" 
             className="w-full h-14 text-lg button-glow"
             style={{ backgroundColor: subjectColor }}
@@ -72,6 +86,7 @@ export function GenerationCompleteModal({
           
           <Button 
             onClick={onSaveAndPublish} 
+            disabled={publishing}
             size="lg" 
             variant="secondary" 
             className="w-full h-14 text-lg hover:bg-secondary/80 transition-all hover-scale"
@@ -79,6 +94,11 @@ export function GenerationCompleteModal({
             <Save className="h-5 w-5 mr-2" />
             Save and Publish
           </Button>
+          {publishFailed && onDismiss && (
+            <Button onClick={onDismiss} disabled={publishing} variant="ghost" className="w-full">
+              Return to exam setup
+            </Button>
+          )}
         </div>
       </Card>
     </div>

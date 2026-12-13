@@ -1,8 +1,12 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { InsertPanel } from "@/components/insert/InsertPanel";
+import { ProfilePaperPreview } from "@/components/stats/profile/ProfilePaperPreview";
 import { generateExamPDF } from "@/lib/exam-pdf-generator";
+import { templateFixture } from "../../supabase/tests/profile-builder-fixtures";
 import type { GuidedStimulus } from "../../supabase/functions/_shared/guided-stimulus";
+import { prepareProfileSave } from "../../supabase/functions/_shared/profile-builder-service";
+import { snapshotTemplate } from "../../supabase/functions/_shared/profile-template-context";
 
 const sectionA = { kind: "section", id: "a", title: "Section A" } as const;
 const caseStudy = "Alder Looms rents specialist machinery for its fabric line. "
@@ -73,6 +77,37 @@ const paper = {
 };
 
 afterEach(cleanup);
+
+it("prints every option but displays the achievable choice-paper marks and instructions", async () => {
+  const template = templateFixture();
+  template.mode = "custom";
+  template.marks = 80;
+  const seedPart = template.sections[0].groups[0].parts[0];
+  const group = (id: string, marks: number) => ({ id, parts: [{ ...seedPart, id: `${id}-part`, marks }] });
+  template.sections = [
+    { id: "A", title: "Section A", groups: [group("compulsory", 30)] },
+    { id: "B", title: "Section B", answerCount: 2, groups: [group("option-2", 25), group("option-3", 25), group("option-4", 25)] },
+  ];
+  const saved = prepareProfileSave({ proposalVersion: 1, promptVersion: 1, template, origin: "model_knowledge_ai",
+    evidence: null, evidenceVersion: null, presetId: null, profileSettings: null }, template);
+  const snapshot = snapshotTemplate({ ...saved.settings, profile_template: saved.context })!;
+  const plan = snapshot.plan!;
+  render(<ProfilePaperPreview plan={plan} subjectName="Biology" structure="standalone"
+    writtenCount={4} mcqCount={0} parentCount={4} maxParts={1} />);
+  expect(screen.getByText("Answer 2 of 3 questions")).toBeVisible();
+  expect(screen.getByText("Q4")).toBeVisible();
+  const doc = await generateExamPDF({
+    title: "Original choice paper", subject: "Biology",
+    generation_context: { resolved_by: "server", context_version: 2, subject_name: "Biology", profile_template: snapshot },
+    questions: plan.parts.map(part => ({ id: part.partId, question_number: part.questionNumber,
+      question_type: "written", marks: part.marks, question_text: `Example question ${part.questionNumber}.` })),
+  }, { includeWorkingSpace: false });
+  const pdf = doc.output();
+  expect(pdf).toContain("The total mark for this paper is 80.");
+  expect(pdf).toContain("Answer 2 of 3 questions in this section.");
+  expect(pdf).toContain("Example question 4.");
+  expect(pdf).not.toContain("Total Marks: 105");
+});
 
 it("displays each shared resource and section title once alongside legacy figures", () => {
   render(<InsertPanel figures={[

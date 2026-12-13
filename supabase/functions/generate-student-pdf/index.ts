@@ -1,6 +1,7 @@
 import {projectResponseQuestions} from '../_shared/response-service.ts';
 import {studentQuestion} from '../_shared/exam-access.ts';
 import {readPublicGuidedStimulus} from '../_shared/guided-stimulus.ts';
+import {paperPlanForAttempt} from '../_shared/course-selection.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -93,6 +94,11 @@ serve(async (req) => {
       title = exam.title;
       subject = exam.subject_id;
 
+      const savedChoices = exam.generation_context?.profile_template?.plan?.choiceSections;
+      const choicePlan = savedChoices !== undefined ? paperPlanForAttempt(exam.generation_context) : null;
+      if (savedChoices !== undefined && !choicePlan?.choiceSections?.length)
+        throw Error("The saved exam choice layout could not be verified.");
+
       pdfData = {
         type: "student_exam",
         title: exam.title,
@@ -102,6 +108,8 @@ serve(async (req) => {
         totalQuestions: 0,
         dateGenerated: new Date().toISOString(),
         questions: [],
+        ...(choicePlan ? { choiceSections: choicePlan.choiceSections,
+          totalMarks: choicePlan.totalMarks, durationMinutes: choicePlan.durationMinutes } : {}),
       };
 
     } else if (contentType === "practice") {

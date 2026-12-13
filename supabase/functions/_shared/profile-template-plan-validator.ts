@@ -1,4 +1,4 @@
-import type { PaperPlan } from "./paper-contract-types.ts";
+import { achievablePlanMarks, type PaperPlan } from "./paper-contract-types.ts";
 import type {
   CandidatePart,
   QuestionDefect,
@@ -35,6 +35,15 @@ export function validateGenericPlan(
 ): QuestionDefect[] {
   const defects: QuestionDefect[] = [],
     seen = new Set<string>();
+  const hasChoicePlan = plan.choiceSections !== undefined;
+  if (hasChoicePlan) {
+    try {
+      if (achievablePlanMarks(plan) !== plan.totalMarks)
+        throw Error("Achievable marks differ from the choice plan total.");
+    } catch (error) {
+      return [{ partId: "paper", parentId: null, code: "plan_mismatch", detail: (error as Error).message }];
+    }
+  }
   for (const r of rows) {
     const number = String(r.question_number),
       p = plan.parts.find((p) => p.questionNumber === number);
@@ -53,6 +62,9 @@ export function validateGenericPlan(
       continue;
     }
     seen.add(number);
+    if (hasChoicePlan && [r.root_question_number, r.parent_question_number]
+      .some(value => value != null && value !== "" && String(value) !== p.parentId))
+      fail("Question group differs from the saved choice plan.");
     if (
       Number(r.marks) !== p.marks ||
       (r as CandidatePart & { topic_tag?: string }).topic_tag !== p.topic
