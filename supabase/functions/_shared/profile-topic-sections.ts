@@ -195,6 +195,23 @@ export function expandSectionTopics(
   const e = structuredClone(evidence);
   for (const label of [...e.facts.topics]) {
     if (!isSectionReferenceTopic(label)) continue;
+    // A literal named label already carries its numbering. Do not ask for
+    // another page solely because the reader also returned its bare alias.
+    const refs = parseSectionRefs(label);
+    const word = label.match(/^(topics?|sections?|units?|modules?|chapters?|parts?)\b/i)?.[1]
+      .replace(/s$/i, "");
+    const named = word && refs?.every(ref => {
+      const pattern = new RegExp(`^${esc(word)}s?\\s*${esc(ref)}(?![.\\d])\\s*[:\\u2013\\u2014-]\\s*\\S`, "i");
+      const candidates = e.facts.topics.filter(topic => pattern.test(topic) && !isSectionReferenceTopic(topic));
+      return candidates.length === 1 && e.claims.some(c => c.field === "topics" &&
+        sourceTextIncludes(candidates[0], c.quote) && sourceTextIncludes(c.quote, candidates[0]) &&
+        e.documents.some(d => d.authority === "owner_supplied" && d.id === c.documentId &&
+          d.locations.some(l => l.id === c.locationId && sourceTextIncludes(l.text, c.quote))));
+    });
+    if (named) {
+      e.facts.topics.splice(e.facts.topics.indexOf(label), 1);
+      continue;
+    }
     const claim =
       e.claims.find(
         (c) => c.field === "topics" && norm(label).includes(norm(c.quote)),
@@ -311,7 +328,10 @@ function citedSectionScope(
       ...text.matchAll(
         /\b(?:sections?|topics?|units?|modules?|chapters?|parts?)\s+\d{1,2}(?:\.\d{1,2}){0,2}(?:\s*(?:[-\u2013\u2014]|to|through|,|;|&|and)\s*\d{1,2}(?:\.\d{1,2}){0,2})*(?:\s*\([^)]{1,120}\))?/gi,
       ),
-    ].map((match) => match[0]);
+    // "Topic 1 – Proof" is a named heading, not a separate mandatory
+    // section pointer. Treating each heading as a range invents conflicts.
+    ].filter(match => !/^\s*[:\u2013\u2014-]\s*\p{L}/u.test(text.slice(match.index! + match[0].length)))
+      .map((match) => match[0]);
   for (const claim of evidence.claims) {
     if (
       claim.field !== "topics" ||
@@ -349,9 +369,14 @@ function citedSectionScope(
     const distinct = [...new Set(candidates.map((candidate) => candidate.trim()))];
     if (!distinct.length) continue;
     distinct.forEach((label) => labels.add(label));
+    // Only an explicit common-content statement can make a single passage
+    // authoritative for multiple papers. Merely mentioning siblings cannot.
+    const sharedContent = /\b(?:same|common|shared)\s+(?:syllabus\s+)?content\b|\bcontent\s+(?:is\s+)?(?:the\s+)?same\b/i.test(location.text) &&
+      !/\b(?:not|never|different|except|excluding|unless)\b/i.test(location.text) &&
+      /\b(?:papers?\s*\d+[a-z]?\s+(?:and|&)\s+(?:paper\s*)?\d+[a-z]?|both\s+papers)\b/i.test(location.text);
     passages.push({
       locationId: location.id,
-      assessments: assessmentNames,
+      assessments: sharedContent ? [] : assessmentNames,
     });
   }
   if (!labels.size) return null;

@@ -198,7 +198,7 @@ describe("owned assessment identity and manually confirmed component codes", () 
       marksQuote: "50 marks", durationQuote: "Written exam: 1 hour 30 minutes",
       choiceQuote: "Section B – one essay from two", topic: "Early Tudor government", answerCount: 1,
       groupCount: 2, compulsoryMarks: 25, markRule: "(25 marks)" },
-  ])("reads, recovers and saves the selected $qualification option with its choice format", async (expected) => {
+  ].flatMap(expected => [false, true].map(stimulusNote => ({ ...expected, stimulusNote }))))("reads, recovers and saves the selected $qualification option with its choice format ($stimulusNote)", async (expected) => {
     const construction = [
       "AQA AS and A-level History\nAS (7041)\nA-level (7042)\nSpecification",
       "2 Specification at a glance\nComponent 1: Breadth study\n1C The Tudors: England, 1485–1603 (page 6)\n1D Stuart Britain, 1603–1702 (A-level only) (page 8)",
@@ -260,6 +260,7 @@ describe("owned assessment identity and manually confirmed component codes", () 
         ...evidence.facts, marks: expected.marks, durationMinutes: expected.duration, tier: null,
         topics: [expected.topic], calculator: "unknown", formats: ["long_form"], selection: "optional",
       };
+      if (expected.stimulusNote) evidence.conflicts = ["Section A is a mandatory stimulus section requiring three written extracts."];
       return { value: { evidence, identityClaims: [] }, promptTokens: 10, completionTokens: 10 };
     });
     const deps = { store: memory.store, model, parsePdf: vi.fn(async () => construction) };
@@ -303,6 +304,7 @@ describe("owned assessment identity and manually confirmed component codes", () 
     // Reproduce a pre-upgrade receipt with its original terse citation.
     const record = memory.records.get(ownerKey(owner, input.requestId))!;
     const stored = record.data.evidence!;
+    if (expected.stimulusNote) stored.conflicts = ["Section A is a mandatory stimulus section requiring three written extracts."];
     stored.claims = stored.claims.filter(claim => !claim.locationId.includes("-choice-"));
     for (const document of stored.documents)
       document.locations = document.locations.filter(location => !location.id.includes("-choice-"));

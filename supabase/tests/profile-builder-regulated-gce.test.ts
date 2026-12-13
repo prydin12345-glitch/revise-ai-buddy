@@ -53,7 +53,7 @@ it.each([
   expect(resolveCatalogueTier({ ...identity, ...selection })).toBeNull();
 });
 
-it("keeps the documented Maths full mock through the tier check with no PDF tier quote", async () => {
+it.each([false, true])("keeps the documented Maths full mock through tier and duplicate-topic checks (%s)", async numberedAliases => {
   const source = [
     "Pearson Edexcel Level 3 Advanced GCE in Mathematics (9MA0)",
     "Qualification at a glance",
@@ -98,6 +98,13 @@ it("keeps the documented Maths full mock through the tier check with no PDF tier
       ...e.facts, marks: 100, durationMinutes: 120, tier: null, calculator: "allowed",
       topics: ["Proof", "Algebra and functions"],
     };
+    if (numberedAliases) {
+      e.facts.topics = ["Topic 1 – Proof", "Topic 1", "Topic 2 – Algebra and functions", "Topic 2"];
+      references.filter(([field]) => field === "topics").forEach(reference => {
+        reference[1] = reference[1] === "Proof" ? "Topic 1 – Proof" : "Topic 2 – Algebra and functions";
+      });
+      e.documents[0].locations.forEach((location, index) => { location.text = references[index][1]; });
+    }
     e.claims = references.map(([field, quote], index) => ({
       field, quote, documentId: document.id, locationId: `section-${index}`, rule: "mandatory",
     }));

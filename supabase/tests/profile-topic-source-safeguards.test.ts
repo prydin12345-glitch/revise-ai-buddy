@@ -44,6 +44,39 @@ async function selectedPaper(topics: string[]) {
 }
 
 describe("topic recovery preserves the selected paper scope", () => {
+  it("removes only bare aliases fully covered by literal numbered topic names", async () => {
+    const { evidence } = await selectedPaper(["Topic 1", "Topic 1 – Proof", "Topic 2", "Topics 1 - 2"]);
+    evidence.documents[0].locations[0].text = "Paper 1\nTopic 1 – Proof\nTopic 2";
+    evidence.claims = [{ field: "topics", documentId: evidence.documents[0].id,
+      locationId: "assessment", quote: "Topic 1 – Proof", rule: "mandatory" }];
+    expect(expandSectionTopics(evidence, []).facts.topics).toEqual([
+      "Topic 1 – Proof", "Topic 2", "Topics 1 - 2",
+    ]);
+    evidence.claims[0].quote = "Topic 1";
+    expect(expandSectionTopics(evidence, []).facts.topics).toContain("Topic 1");
+  });
+
+  it.each([true, false])("handles explicit shared content without treating sibling references as authority (%s)", async shared => {
+    const { evidence } = await selectedPaper(["Measurements and their errors"]);
+    const passage = `Paper 1 and Paper 2 ${shared ? "assess the same content" : "have different content"}.\nSections 1 - 2 and Section 8`;
+    evidence.documents[0].locations[0].text = passage;
+    evidence.claims[0].quote = "Sections 1 - 2";
+    evidence.claims.push({ ...evidence.claims[0], quote: "Section 8" });
+    const result = reconcileTopics(evidence, [{ id: evidence.documents[0].id, pages: [
+      { page: 9, text: passage },
+      { page: 11, text: "A-level\n3.1 Measurements and their errors\n3.2 Particles and radiation\n3.8 Nuclear physics" },
+    ] }], { qualification: "A-level", course: "7408" });
+    expect(result.evidence.conflicts.length).toBe(shared ? 0 : 1);
+  });
+  it("does not use a negated common-content claim to merge two paper scopes", async () => {
+    const { evidence } = await selectedPaper(["Sections 1 - 2", "Section 8"]);
+    const passage = "Paper 1 and Paper 2 do not assess the same content.\nSections 1 - 2 and Section 8";
+    evidence.documents[0].locations[0].text = passage;
+    evidence.claims.push({ ...evidence.claims[0], quote: "Section 8" });
+    const result = reconcileTopics(evidence, [{ id: evidence.documents[0].id, pages: [{ page: 9, text: passage }] }],
+      { qualification: "A-level", course: "7408" });
+    expect(result.evidence.conflicts).toHaveLength(1);
+  });
   it("does not rescue a topic merely because another paper covers it", async () => {
     const { evidence, passage } = await selectedPaper([
       "Measurements and their errors", "Particles and radiation", "Nuclear physics",

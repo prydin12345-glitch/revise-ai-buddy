@@ -17,6 +17,7 @@ import {
   verifiedOptionalLayout,
   evidenceFingerprint,
   EXTRACTION_SYSTEM,
+  MAX_EXTRACTED_TEXT,
   PROPOSAL_SYSTEM,
   type ProfileEvidence,
 } from "./profile-evidence.ts";
@@ -24,6 +25,7 @@ import {
   sourceChoicePassages,
   sourceCompulsoryPassages,
   sourceWrittenExtractPassages,
+  sourceSectionName,
 } from "./profile-source-choice.ts";
 import type { BuilderProposal } from "./profile-builder-service.ts";
 import {
@@ -1643,6 +1645,45 @@ const extractionSchema = z
   .strict();
 const sourceLocationTextSchema =
   modelEvidenceSchema.shape.documents.element.shape.locations.element.shape.text;
+// Keep the model and persisted schema at 1000 characters. A bounded oversized
+// response is verified in full before splitting its literal text and citations.
+const readingExtractionSchema = extractionSchema.extend({
+  evidence: modelEvidenceSchema.extend({
+    documents: z.array(modelEvidenceSchema.shape.documents.element.extend({
+      locations: z.array(modelEvidenceSchema.shape.documents.element.shape.locations.element.extend({
+        text: z.string().trim().min(1).max(MAX_EXTRACTED_TEXT),
+      })).max(40),
+    })).min(1).max(5),
+  }),
+});
+
+function boundExtractedLocations(parsed: z.infer<typeof readingExtractionSchema>, repairedLocationKeys: Set<string>) {
+  const limit = sourceLocationTextSchema.maxLength ?? 1000;
+  const claims = [...parsed.evidence.claims, ...parsed.identityClaims];
+  for (const document of parsed.evidence.documents) {
+    const usedIds = new Set(document.locations.map(location => location.id));
+    document.locations = document.locations.flatMap(location => {
+      if (location.text.length <= limit) return [location];
+      const slices: typeof document.locations = [];
+      for (let start = 0; start < location.text.length; start += limit - 199) {
+        let id = `${location.id.slice(0, 70)}-span-${slices.length + 1}`;
+        while (usedIds.has(id)) id += "x";
+        usedIds.add(id);
+        slices.push({ ...location, id, text: location.text.slice(start, start + limit).trim() });
+        if (start + limit >= location.text.length) break;
+      }
+      for (const claim of claims.filter(claim => claim.documentId === document.id && claim.locationId === location.id)) {
+        const slice = slices.find(candidate => sourceTextIncludes(candidate.text, claim.quote));
+        if (!slice) throw new UnmatchedSourceLocations([{ documentId: document.id, locationId: location.id }]);
+        claim.locationId = slice.id;
+      }
+      if (repairedLocationKeys.has(sourceLocationKey({ documentId: document.id, locationId: location.id })))
+        slices.forEach(slice => repairedLocationKeys.add(sourceLocationKey({ documentId: document.id, locationId: slice.id })));
+      return slices;
+    });
+  }
+  return extractionSchema.parse(parsed);
+}
 class SourceIdentityConflict extends SourceIdentityValidationError {
   constructor(message: string, field: SourceIdentityField = "specificationVersion", public trustedContext?: string) {
     super(field);
@@ -1786,12 +1827,13 @@ function checkExtracted(
   chunk: SourceChunk,
   repairedLocations: SourceLocationRef[] = [],
 ): ProfileEvidence {
-  const parsed = extractionSchema.parse(raw),
+  const parsed = readingExtractionSchema.parse(raw),
     uploaded = parsed.evidence;
   uploaded.identity = canonicaliseOwnedSourceIdentity(uploaded.identity, data.identity, data.sourceAssessment);
   const selected = data.selectionIdentity ?? data.requestedIdentity;
   const repairedLocationKeys = new Set(repairedLocations.map(sourceLocationKey));
   checkSourceLocations(parsed, data, chunk, repairedLocationKeys);
+  boundExtractedLocations(parsed, repairedLocationKeys);
   // A null source fact cannot establish a guessed tier. Preserve the selected
   // identity when the model omits it, or keep an unknown selection unknown.
   // Concrete contradictory selections and cited tier claims still validate.
@@ -2057,7 +2099,7 @@ async function repairSourceLocations(
   failure: UnmatchedSourceLocations,
   model: (system: string, payload: unknown) => Promise<unknown>,
 ) {
-  const extraction = extractionSchema.parse(raw);
+  const extraction = readingExtractionSchema.parse(raw);
   const claims = [...extraction.evidence.claims, ...extraction.identityClaims];
   const repairPages = new Map<string, {
     documentId: string;
@@ -2260,8 +2302,8 @@ export function fillFormatsFromCitedBlock(
  * Old ready receipts can retain terse model quotes while still keeping the
  * exact source passage needed to establish counts, marks and written extracts.
  */
-function recoverChoiceEvidence(evidence: ProfileEvidence, data: SourceJobData): ProfileEvidence {
-  if (evidence.facts.selection !== "optional" || evidence.conflicts.length) return evidence;
+export function recoverChoiceEvidence(evidence: ProfileEvidence, data: SourceJobData): ProfileEvidence {
+  if (evidence.facts.selection !== "optional") return evidence;
   const next = structuredClone(evidence);
   for (const document of next.documents) {
     if (document.authority !== "owner_supplied" || document.state !== "active" ||
@@ -2290,13 +2332,24 @@ function recoverChoiceEvidence(evidence: ProfileEvidence, data: SourceJobData): 
       }
     }
   }
+  // Written stimuli are supported. Only clear narrowly described notes after
+  // literal source rules prove the complete optional layout; never erase an
+  // actual contradiction, an unknown requirement or an unsupported resource.
+  const layout = verifiedOptionalLayout(next);
+  if (layout?.extracts.length) next.conflicts = next.conflicts.filter(note => {
+    if (!/\b(?:mandatory|compulsory)\s+(?:(?:written|source-based)\s+)?(?:stimulus|extract|source)(?:-based)?\s+(?:section|question)\b/i.test(note) ||
+        /\b(?:conflict\w*|contradict\w*|inconsistent|photographs?|images?|diagrams?|audio|video|grids?|cloze|conditional|multiple.response|missing|unknown)\b/i.test(note)) return true;
+    const section = sourceSectionName(note.replace(/^.*?\b(Section|Part)\s+([A-Z]|\d+)\b/i, "$1 $2"));
+    return section ? !layout.extracts.some(rule => rule.section === section)
+      : layout.extracts.length !== 1;
+  });
   return validateEvidence(next);
 }
 
 function reopenVerifiedChoiceRead(record: SourceJobRecord): SourceJobData {
   const { data } = record;
   if (record.stage !== "ready" || !data.guidedAssessment || !data.missingItems?.length ||
-      data.evidence?.facts.selection !== "optional" || data.evidence.conflicts.length) return data;
+      data.evidence?.facts.selection !== "optional") return data;
   const candidate = { ...data, evidence: recoverChoiceEvidence(data.evidence, data) };
   if (missingRequirements(candidate).length) return data;
   return { ...candidate, needs: [], missingItems: undefined };
