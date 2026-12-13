@@ -91,7 +91,7 @@ it("source contradictions and unsupported optional requirements remain visible a
     "Choose one question";
   optional.facts.selection = "optional";
   expect(() => validateEvidenceTemplate(templateFixture(), optional)).toThrow(
-    /adapter/,
+    /source does not establish a supported question-choice layout/,
   );
 });
 it("source version comparison never mutates the earlier saved profile", async () => {

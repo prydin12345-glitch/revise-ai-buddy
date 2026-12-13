@@ -34,7 +34,9 @@ export const useStudentPDF = () => {
         title: pdfData.title,
         subject: pdfData.subject,
         insert_figures: pdfData.insert_figures,
-        total_marks: pdfData.questions.reduce((sum: number, q: any) => sum + (q.marks || 1), 0),
+        total_marks: pdfData.totalMarks ?? pdfData.questions.reduce((sum: number, q: any) => sum + (q.marks || 1), 0),
+        time_allowed: pdfData.durationMinutes,
+        choiceSections: pdfData.choiceSections,
         questions: pdfData.questions.map((q: any) => ({
           response_definition: q.response_definition,
           response_resources: q.response_resources,

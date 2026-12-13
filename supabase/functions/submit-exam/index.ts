@@ -10,6 +10,7 @@ import {usesPhysicsGenerationContract} from '../_shared/physics-generation-polic
 import {validateBiologyEssayGrade} from '../_shared/biology-essay-marking.ts';
 import { biologyMarkingInstructions, biologyQuestionResourceContext, biologyEssayForMarking } from '../_shared/biology-marking.ts';
 import { requireExamAccess, ExamRequestError } from '../_shared/exam-access.ts';
+import { eligibleChoiceQuestions, validChoiceRevision } from '../_shared/exam-question-choices.ts';
 import { enforceRateLimit } from '../_shared/rate-limiter.ts';
 import { validatedGrade } from '../_shared/marking-result.ts';
 import { logAIUsage } from '../_shared/usage-logger.ts';
@@ -51,7 +52,9 @@ serve(async (req) => {
       });
     }
 
-    const { examId, timeTakenSeconds, selfMarkScores: rawSelfMarkScores } = await req.json();
+    const { examId, timeTakenSeconds, selfMarkScores: rawSelfMarkScores, expectedChoiceRevision } = await req.json();
+    if (expectedChoiceRevision !== undefined && !validChoiceRevision(expectedChoiceRevision))
+      throw new ExamRequestError(400, 'Invalid question choice revision.');
     const selfMarkScores: Record<string, number> =
       rawSelfMarkScores && typeof rawSelfMarkScores === 'object' ? rawSelfMarkScores : {};
     console.log('Submitting exam:', examId, 'for user:', user.id, 'self-mark questions:', Object.keys(selfMarkScores).length);
@@ -60,8 +63,20 @@ serve(async (req) => {
     const { data: claim, error: claimError } = await supabase.rpc('claim_exam_responses', {
       p_exam_id: examId, p_user_id: user.id,
       p_time_taken: Number.isFinite(timeTakenSeconds) ? Math.max(0, Math.round(timeTakenSeconds)) : 0,
+      ...(expectedChoiceRevision === undefined ? {} : {p_expected_choice_revision:expectedChoiceRevision}),
     });
-    if (claimError) throw new ExamRequestError(503, 'Marking could not start. Please retry.');
+    if (claimError) {
+      if (claimError.code === '42501') throw new ExamRequestError(403, 'You do not have access to this exam.');
+      if (claimError.code === '22023') throw new ExamRequestError(400, 'Check the questions you chose before submitting.');
+      if (claimError.code === '40001') throw new ExamRequestError(409, 'Your question choices changed in another session. Reload them before submitting.');
+      if (claimError.code === '55P03') throw new ExamRequestError(409, 'This paper is already being marked. Please wait before retrying.');
+      throw new ExamRequestError(503, 'Marking could not start. Please retry.');
+    }
+    if (claim?.state === 'choice_conflict') {
+      return new Response(JSON.stringify({error:'Your question choices changed in another session. Reload them before submitting.',choiceConflict:true}), {
+        status:409, headers:{...corsHeaders,'Content-Type':'application/json'},
+      });
+    }
     if (claim?.state === 'graded') {
       return new Response(JSON.stringify({success:true,alreadyGraded:true}), {
         headers:{...corsHeaders,'Content-Type':'application/json'},
@@ -116,13 +131,20 @@ serve(async (req) => {
     const isLate = access.deadline ? now > new Date(access.deadline) : false;
     const scoresHidden = !access.gradesReleased;
 
-    // Fetch all questions with correct answers
-    const { data: questions, error: questionsError } = await supabase
+    // Load the full paper to verify the server's marking claim before using any private keys.
+    const { data: paperQuestions, error: questionsError } = await supabase
       .from('exam_questions')
-      .select('id, question_number, question_text, question_type, correct_answer, marks, options, has_math, question_latex, diagram_config, table_data')
+      .select('id, question_number, root_question_number, question_text, question_type, correct_answer, marks, options, has_math, question_latex, diagram_config, table_data')
       .eq('exam_id', examId);
 
-    if (questionsError || !questions?.length) throw new Error('Questions could not be loaded');
+    if (questionsError || !paperQuestions?.length) throw new Error('Questions could not be loaded');
+    let questions = paperQuestions;
+    if (profilePlan?.choiceSections?.length) {
+      const eligibleIds = eligibleChoiceQuestions(profilePlan, paperQuestions, claim.selectedQuestionIds, claim.totalMarks);
+      questions = paperQuestions.filter(question => eligibleIds.has(question.id));
+    } else if (claim.selectedQuestionIds !== undefined || claim.totalMarks !== undefined) {
+      throw new Error('Question choices do not match the saved exam layout.');
+    }
     const responseContracts = await loadResponseContracts(supabase, 'exam', questions);
 
     // Fetch student answers including table_answers and answer_latex for math input
@@ -142,7 +164,7 @@ serve(async (req) => {
     const answerFormatMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.answer_format]) || []);
     const tableAnswerMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.table_answers]) || []);
     
-    // Preflight every essay choice/key and source before ANY paid marking call.
+    // Preflight every eligible essay choice/key and source before any paid marking call.
     const essayMarking = new Map(((questions || []) as any[]).map((question: any) => {
       if (responseContracts.has(question.id)) return [question.id, null] as const;
       biologyQuestionResourceContext(examData.generation_context, question);

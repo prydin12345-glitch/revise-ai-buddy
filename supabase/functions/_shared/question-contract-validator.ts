@@ -27,6 +27,7 @@ import { assembledModelText, canonicalMcqAnswer, mcqComparable, coerceMcqOptions
 export { coerceMcqOptions, flattenAnswerKey } from './model-question-normalization.ts';
 
 import type { PaperPlan } from './biology-paper-contract.ts';
+import { printedPlanMarks } from './paper-contract-types.ts';
 import { validateBiologyPlan } from './biology-plan-validator.ts';
 import { biologyQuestionIssues, statedFoodChain } from './biology-assessment-resources.ts';
 
@@ -278,7 +279,7 @@ export interface ValidateOptions {
   plan?: PaperPlan | null;
   /** Server-resolved qualification, distinct from difficulty. */
   scope?: BiologyScope;
-  /** Expected total marks from the plan; omitted when there is no plan. */
+  /** Expected achievable marks from the plan; omitted when there is no plan. */
   expectedTotalMarks?: number | null;
   /** Expected number of scored parts from the plan. */
   expectedPartCount?: number | null;
@@ -397,12 +398,22 @@ export function validateQuestionCandidates(
   });
 
   // 5. Mark / count totals against the plan
-  if (options.expectedTotalMarks != null && totalMarks !== options.expectedTotalMarks) {
+  const choicePlan = options.plan && options.plan.choiceSections !== undefined ? options.plan : null;
+  if (choicePlan && options.expectedTotalMarks != null && options.expectedTotalMarks !== choicePlan.totalMarks) {
     defects.push({
       partId: "paper",
       parentId: null,
       code: "incorrect_mark_total",
-      detail: `Total marks ${totalMarks} does not match planned ${options.expectedTotalMarks}.`,
+      detail: `Expected achievable marks ${options.expectedTotalMarks} differ from the saved choice plan ${choicePlan.totalMarks}.`,
+    });
+  }
+  const expectedPrintedMarks = choicePlan ? printedPlanMarks(choicePlan) : options.expectedTotalMarks;
+  if (expectedPrintedMarks != null && totalMarks !== expectedPrintedMarks) {
+    defects.push({
+      partId: "paper",
+      parentId: null,
+      code: "incorrect_mark_total",
+      detail: `Total marks ${totalMarks} does not match planned ${expectedPrintedMarks}.`,
     });
   }
   if (options.expectedPartCount != null) {

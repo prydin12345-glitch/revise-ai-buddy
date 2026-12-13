@@ -12,11 +12,12 @@ beforeAll(async()=>{
  CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role BYPASSRLS;
  CREATE SCHEMA auth;CREATE TABLE auth.users(id uuid PRIMARY KEY);
  CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$SELECT current_setting('request.jwt.claim.sub',true)::uuid$$;
- CREATE TABLE exams(id uuid PRIMARY KEY,user_id uuid);
- CREATE TABLE exam_questions(id uuid PRIMARY KEY,exam_id uuid REFERENCES exams,marks integer);
+ CREATE TABLE exams(id uuid PRIMARY KEY,user_id uuid,generation_context jsonb);
+ CREATE TABLE exam_questions(id uuid PRIMARY KEY,exam_id uuid REFERENCES exams,marks integer,question_number text,root_question_number text);
  CREATE TABLE exam_submissions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),exam_id uuid,student_id uuid,status text,
   submitted_at timestamptz,marking_token uuid,marking_started_at timestamptz,marking_error text,total_score numeric,total_marks integer,
-  time_taken_seconds integer,time_remaining_seconds integer,is_late boolean,UNIQUE(exam_id,student_id));
+  time_taken_seconds integer,time_remaining_seconds integer,is_late boolean,exam_started_at timestamptz,last_accessed_at timestamptz,
+  UNIQUE(exam_id,student_id));
  CREATE TABLE student_answers(exam_id uuid,question_id uuid,student_id uuid,answer_text text,answer_latex text,answer_format text,
   table_answers jsonb,score numeric,is_correct boolean,feedback text,submitted_at timestamptz,UNIQUE(question_id,student_id));
  CREATE TABLE practice_question_sets(id uuid PRIMARY KEY,user_id uuid);
@@ -38,14 +39,15 @@ beforeAll(async()=>{
  await db.exec(foundations.slice(foundations.indexOf('CREATE OR REPLACE FUNCTION public.guard_exam_answer_write'),foundations.indexOf('CREATE OR REPLACE FUNCTION public.save_exam_progress_secure')));
  await db.exec(readFileSync('docs/pending-migrations/20261001090000_response_foundation.sql','utf8'));
  await db.exec(readFileSync('docs/pending-migrations/20261001150000_response_formats.sql','utf8'));
+ await db.exec(readFileSync('drizzle/migrations/0010_exam_question_choices.sql','utf8'));
 });
 afterAll(async()=>db?.close());
 async function roleQuery(role:string,sql:string,args:any[]=[]){await db.exec(`SET ROLE ${role}`);try{return await db.query(sql,args);}finally{await db.exec('RESET ROLE');}}
 async function rpc(name:string,args:any[]){const r=await roleQuery('service_role',`SELECT ${name}(${args.map((_,i)=>'$'+(i+1)).join(',')}) result`,args);return (r.rows[0] as any).result;}
 async function setup(source:'exam'|'practice'='practice',kind:Parameters<typeof responseFixture>[0]='choice'){
  const parent=id(),q=id(),c=id(),f=responseFixture(kind);f.envelope.questionId=q;
- await db.query(`INSERT INTO ${source==='exam'?'exams':'practice_question_sets'} VALUES($1,$2)`,[parent,user]);
- await db.query(`INSERT INTO ${source==='exam'?'exam_questions':'practice_questions'} VALUES($1,$2,2)`,[q,parent]);
+ await db.query(`INSERT INTO ${source==='exam'?'exams':'practice_question_sets'}(id,user_id) VALUES($1,$2)`,[parent,user]);
+ await db.query(`INSERT INTO ${source==='exam'?'exam_questions(id,exam_id,marks)':'practice_questions(id,set_id,marks)'} VALUES($1,$2,2)`,[q,parent]);
  await db.query(`INSERT INTO question_response_contracts(id,${source==='exam'?'exam_question_id':'practice_question_id'},definition,marking_key) VALUES($1,$2,$3,$4)`,[c,q,JSON.stringify(f.definition),JSON.stringify(f.key)]);
  const save=(rev=0,envelope=f.envelope)=>rpc('save_question_response_draft',[c,user,JSON.stringify(envelope),rev,id()]);
  const result=await markResponse({questionId:q,marks:2,definition:f.definition,key:f.key,response:f.envelope},async()=>({units:[{unitId:'u1',score:1,feedback:'Partial.'}]}));
@@ -53,7 +55,7 @@ async function setup(source:'exam'|'practice'='practice',kind:Parameters<typeof 
 }
 it.each(['anon','authenticated'])('keeps private results and all marking RPCs inaccessible to %s',async role=>{
  await expect(roleQuery(role,'SELECT * FROM question_response_results')).rejects.toThrow(/permission denied/);
- for(const sql of ['SELECT claim_exam_responses(NULL,NULL,0)','SELECT finish_exam_responses(NULL,NULL,NULL,NULL,false)','SELECT claim_practice_response(NULL,NULL,0)','SELECT finish_practice_response(NULL,NULL,NULL,NULL)','SELECT fail_practice_response(NULL,NULL,NULL)'])await expect(roleQuery(role,sql)).rejects.toThrow(/permission denied/);
+ for(const sql of ['SELECT claim_exam_responses(NULL,NULL,0)','SELECT claim_exam_responses(NULL,NULL,0,0)','SELECT save_exam_question_choices(NULL,NULL,NULL,0)','SELECT exam_choice_snapshot(NULL,NULL)','SELECT finish_exam_responses(NULL,NULL,NULL,NULL,false)','SELECT claim_practice_response(NULL,NULL,0)','SELECT finish_practice_response(NULL,NULL,NULL,NULL)','SELECT fail_practice_response(NULL,NULL,NULL)'])await expect(roleQuery(role,sql)).rejects.toThrow(/permission denied/);
 });
 it('blocks forged practice scores, clearing and rebinding while preserving the legacy write path',async()=>{
  const s=await setup();
@@ -127,4 +129,134 @@ it('preserves the frozen answer when reclaiming an expired exam marking lease',a
  await db.query("UPDATE exam_submissions SET marking_started_at=now()-interval '6 minutes' WHERE exam_id=$1",[s.parent]);
  const second=await rpc('claim_exam_responses',[s.parent,user,1]);expect(second.token).not.toBe(first.token);
  expect(JSON.parse((await db.query('SELECT answer_text FROM student_answers WHERE question_id=$1',[s.q])).rows[0].answer_text as string)).toEqual(s.envelope);
+});
+
+async function setupOptionalExam(allOptional = false) {
+ const exam = id();
+ const sections = [{ id: 'B', title: 'Section B', answerCount: 2, parentIds: ['2', '3', '4'] }];
+ const parts = [
+  { parentId: '1', questionNumber: '1', marks: 30 },
+  { parentId: '2', questionNumber: '2(a)', marks: 10 },
+  { parentId: '2', questionNumber: '2(b)', marks: 15 },
+  { parentId: '3', questionNumber: '3', marks: 25 },
+  { parentId: '4', questionNumber: '4', marks: 25 },
+ ].slice(allOptional ? 1 : 0);
+ const context = { context_version: 2, resolved_by: 'server',
+  profile_template: { plan: { totalMarks: allOptional ? 50 : 80, choiceSections: sections, parts } } };
+ await db.query('INSERT INTO exams(id,user_id,generation_context) VALUES($1,$2,$3)', [exam, user, JSON.stringify(context)]);
+ const questions = [];
+ for (const part of parts) {
+  const questionId = id();
+  await db.query('INSERT INTO exam_questions(id,exam_id,marks,question_number,root_question_number) VALUES($1,$2,$3,$4,$5)',
+   [questionId, exam, part.marks, part.questionNumber, part.parentId]);
+  questions.push({ ...part, questionId });
+ }
+ const save = (parentIds: string[], revision: number) => rpc('save_exam_question_choices', [exam, user, parentIds, revision]);
+ const claim = (revision: number) => rpc('claim_exam_responses', [exam, user, 42, revision]);
+ const result = (question: typeof questions[number], score = question.marks) => ({
+  question_id: question.questionId, score, is_correct: score === question.marks, feedback: 'Graded.',
+ });
+ return { exam, questions, save, claim, result };
+}
+
+it('freezes only selected whole questions at a verified revision and excludes other responses from the 80-mark result', async () => {
+ const exam = await setupOptionalExam();
+ const skipped = exam.questions[4];
+ const compulsory = exam.questions[0];
+ await db.query('INSERT INTO student_answers(exam_id,question_id,student_id,answer_text) VALUES($1,$2,$3,$4)',
+  [exam.exam, skipped.questionId, user, 'A draft for a question I did not select.']);
+ await db.query('INSERT INTO student_answers(exam_id,question_id,student_id,answer_text) VALUES($1,$2,$3,$4)',
+  [exam.exam, compulsory.questionId, user, 'The submitted compulsory response.']);
+ await expect(rpc('save_exam_question_choices', [exam.exam, other, ['2'], 0])).rejects.toThrow(/forbidden/i);
+ await expect(exam.save(['2', '3', '4'], 0)).rejects.toThrow(/too many questions/i);
+ await expect(exam.save(['1'], 0)).rejects.toThrow(/distinct optional questions/i);
+ await expect(exam.save(['2', '2'], 0)).rejects.toThrow(/distinct optional questions/i);
+ expect(await exam.save(['3', '2'], 0)).toEqual({ selectedParentIds: ['2', '3'], revision: 1 });
+ expect(await exam.save(['2', '3'], 0)).toEqual({ selectedParentIds: ['2', '3'], revision: 1 });
+ expect(await exam.save(['2', '4'], 0)).toEqual({ selectedParentIds: ['2', '3'], revision: 1, conflict: true });
+ const conflict = { state: 'choice_conflict', selectedParentIds: ['2', '3'], choiceRevision: 1 };
+ expect(await rpc('claim_exam_responses', [exam.exam, user, 42])).toEqual(conflict);
+ expect(await exam.claim(0)).toEqual(conflict);
+ expect((await db.query('SELECT status,exam_started_at,exam_choice_marking FROM exam_submissions WHERE exam_id=$1', [exam.exam])).rows[0])
+  .toEqual({ status: 'in_progress', exam_started_at: expect.any(Date), exam_choice_marking: null });
+
+ const counted = exam.questions.slice(0, 4);
+ const expected = { state: 'claimed', selectedQuestionIds: counted.map(question => question.questionId).sort(), totalMarks: 80 };
+ const first = await exam.claim(1);
+ expect(first).toMatchObject(expected);
+ expect(await exam.claim(1)).toEqual({ state: 'busy' });
+ await rpc('fail_exam_marking', [exam.exam, user, first.token]);
+ await expect(exam.save(['3', '4'], 1)).rejects.toThrow(/locked/i);
+ await expect(db.query('UPDATE student_answers SET answer_text=$1 WHERE question_id=$2',
+  ['A late change.', compulsory.questionId])).rejects.toThrow(/locked/i);
+ const retry = await exam.claim(1);
+ expect(retry).toMatchObject(expected);
+ expect(retry.token).not.toBe(first.token);
+ const finish = (token: string, rows: ReturnType<typeof exam.result>[]) => rpc('finish_exam_responses', [exam.exam, user, token, rows, false]);
+ const scores = counted.map((question, index) => exam.result(question, index === 0 ? 24 : question.marks));
+ await expect(finish(first.token, scores)).rejects.toThrow(/expired/i);
+ await expect(finish(retry.token, [...scores.slice(0, 3), exam.result(skipped)])).rejects.toThrow(/invalid marking result/i);
+ expect(await finish(retry.token, scores)).toEqual({ totalScore: 74, totalMarks: 80 });
+ expect((await db.query('SELECT answer_text,score FROM student_answers WHERE question_id=$1', [compulsory.questionId])).rows[0])
+  .toEqual({ answer_text: 'The submitted compulsory response.', score: '24' });
+ expect((await db.query('SELECT score,feedback FROM student_answers WHERE question_id=$1', [skipped.questionId])).rows[0])
+  .toEqual({ score: null, feedback: null });
+});
+
+it('keeps the achievable total when a timer expires with fewer selected questions', async () => {
+ const exam = await setupOptionalExam();
+ await exam.save(['4'], 0);
+ const claim = await exam.claim(1);
+ const attempted = [exam.questions[0], exam.questions[4]];
+ expect(claim).toMatchObject({ state: 'claimed', selectedQuestionIds: attempted.map(question => question.questionId).sort(), totalMarks: 80 });
+ expect(await rpc('finish_exam_responses', [exam.exam, user, claim.token, attempted.map(question => exam.result(question)), true]))
+  .toEqual({ totalScore: 55, totalMarks: 80 });
+});
+
+it('freezes and records private structured responses only for the selected alternatives', async () => {
+ const exam = await setupOptionalExam();
+ const selected = exam.questions[3];
+ const skipped = exam.questions[4];
+ const contracts = new Map<string, string>();
+ for (const question of [selected, skipped]) {
+  const contract = id();
+  const { definition, key, envelope } = responseFixture('choice');
+  await db.query('INSERT INTO question_response_contracts(id,exam_question_id,definition,marking_key) VALUES($1,$2,$3,$4)',
+   [contract, question.questionId, definition, key]);
+  await rpc('save_question_response_draft', [contract, user, { ...envelope, questionId: question.questionId }, 0, id()]);
+  contracts.set(question.questionId, contract);
+ }
+ await exam.save(['3'], 0);
+ const claim = await exam.claim(1);
+ expect((await db.query('SELECT question_id FROM student_answers WHERE exam_id=$1', [exam.exam])).rows)
+  .toEqual([{ question_id: selected.questionId }]);
+ await rpc('fail_exam_marking', [exam.exam, user, claim.token]);
+ const { envelope } = responseFixture('choice');
+ await expect(rpc('save_question_response_draft', [contracts.get(selected.questionId), user,
+  { ...envelope, questionId: selected.questionId, value: { selectedIds: ['a', 'c'] } }, 1, id()])).rejects.toThrow(/locked/i);
+ const retry = await exam.claim(1);
+ expect(JSON.parse((await db.query('SELECT answer_text FROM student_answers WHERE question_id=$1', [selected.questionId])).rows[0].answer_text as string))
+  .toEqual({ ...envelope, questionId: selected.questionId });
+ const revision = responseFixture('choice').definition.revision;
+ const rows = [exam.result(exam.questions[0], 0), {
+  ...exam.result(selected, 18), response_result: { version: 1, definitionRevision: revision, score: 18, maxMarks: 25 },
+ }];
+ expect(await rpc('finish_exam_responses', [exam.exam, user, retry.token, rows, false])).toEqual({ totalScore: 18, totalMarks: 80 });
+ expect((await db.query('SELECT contract_id FROM question_response_results WHERE contract_id=ANY($1::uuid[])', [[...contracts.values()]])).rows)
+  .toEqual([{ contract_id: contracts.get(selected.questionId) }]);
+ expect((await db.query('SELECT count(*)::int AS drafts FROM question_response_drafts WHERE contract_id=$1', [contracts.get(skipped.questionId)])).rows[0])
+  .toEqual({ drafts: 1 });
+});
+
+it('can complete an entirely optional paper at zero without grading unselected questions', async () => {
+ const exam = await setupOptionalExam(true);
+ const claim = await exam.claim(0);
+ expect(claim).toMatchObject({ state: 'claimed', selectedQuestionIds: [], totalMarks: 50 });
+ expect(await rpc('finish_exam_responses', [exam.exam, user, claim.token, [], true])).toEqual({ totalScore: 0, totalMarks: 50 });
+});
+
+it('refuses to claim an optional paper whose printed question root no longer matches the plan', async () => {
+ const exam = await setupOptionalExam();
+ await db.query("UPDATE exam_questions SET root_question_number='3' WHERE id=$1", [exam.questions[1].questionId]);
+ await expect(exam.claim(0)).rejects.toThrow(/saved exam questions no longer match their choice plan/i);
 });

@@ -14,7 +14,8 @@ type Task = {
   answer: string;
   marks: number;
   response?: "short_answer" | "long_form";
-  resource?: "data_table" | "graph";
+  resource?: "data_table" | "graph" | "passage";
+  passageCount?: number;
   uses?: number[];
 };
 
@@ -86,7 +87,7 @@ const stockChart = {
 async function savedFixture(
   subject: string,
   tasks: Task[][],
-  options: { course: string; component: string; topic: string; sectionTitle?: string; business?: true },
+  options: { course: string; component: string; topic: string; sectionTitle?: string; business?: true; historyChoices?: true },
 ) {
   const template = templateFixture();
   template.identity = {
@@ -95,17 +96,17 @@ async function savedFixture(
     stage: "Secondary",
     qualification: "A-level",
     subject,
-    organisation: options.business ? "Pearson Edexcel" : "Example Assessment Board",
+    organisation: options.business ? "Pearson Edexcel" : options.historyChoices ? "AQA" : "Example Assessment Board",
     course: options.course,
     component: options.component,
     specificationVersion: options.business ? "Issue 1 September 2014" : "2026",
     tier: "not_tiered",
   };
-  template.mode = options.business ? "full_mock" : "short_practice";
+  template.mode = options.business || options.historyChoices ? "full_mock" : "short_practice";
   template.topics = [options.topic];
   template.calculator = "unknown";
-  template.marks = tasks.flat().reduce((sum, task) => sum + task.marks, 0);
-  template.durationMinutes = options.business ? 120 : 15;
+  template.marks = options.historyChoices ? 80 : tasks.flat().reduce((sum, task) => sum + task.marks, 0);
+  template.durationMinutes = options.business ? 120 : options.historyChoices ? 150 : 15;
   const groups: ProfileTemplate["sections"][number]["groups"] = tasks.map((group, groupIndex) => ({
     id: `group-${groupIndex + 1}`,
     parts: group.map((task, partIndex) => ({
@@ -115,6 +116,7 @@ async function savedFixture(
       response: task.response ?? "short_answer",
       demand: "AO2",
       resource: task.resource ?? "none",
+      ...(task.passageCount ? { passageCount: task.passageCount } : {}),
     })),
   }));
   template.sections = options.business
@@ -123,8 +125,13 @@ async function savedFixture(
         title: `Section ${String.fromCharCode(65 + index)}`,
         groups: [group],
       }))
-    : [{ id: "section", title: options.sectionTitle ?? "Written assessment", groups }];
-  const evidence = options.business ? await businessEvidence(template) : null;
+    : options.historyChoices
+      ? [
+          { id: "section-a", title: "Section A", groups: groups.slice(0, 1) },
+          { id: "section-b", title: "Section B", groups: groups.slice(1), answerCount: 2 },
+        ]
+      : [{ id: "section", title: options.sectionTitle ?? "Written assessment", groups }];
+  const evidence = options.business ? await businessEvidence(template) : options.historyChoices ? await historyEvidence(template) : null;
   const saved = prepareProfileSave({
     proposalVersion: 1,
     promptVersion: 1,
@@ -209,6 +216,39 @@ async function businessEvidence(template: ProfileTemplate) {
   return completeOwnedAssessmentEvidence(evidence);
 }
 
+async function historyEvidence(template: ProfileTemplate) {
+  const evidence = await ownerEvidence();
+  evidence.identity = { ...template.identity };
+  const document = evidence.documents[0];
+  const compulsory = "Section A – one compulsory question linked to historical interpretations (30 marks). Three extracts will be provided.";
+  const optional = "Section B – two from three essays (2 x 25 marks).";
+  const summary = `${compulsory}\n${optional}`;
+  const facts = [
+    ["durationMinutes", "Duration: 2 hours 30 minutes."],
+    ["marks", "80 marks available."],
+    ["topics", "Russia in the Age of Absolutism and Enlightenment, 1682–1796: Peter the Great."],
+    ["formats", optional, summary],
+    ["selection", optional, summary],
+  ];
+  document.title = "AQA A-level History 7042";
+  document.kind = "specification";
+  document.version = template.identity.specificationVersion;
+  document.locations = facts.map(([field, quote, text]) => ({ id: field, page: 14, section: "Component 1 overview", text: text ?? quote }));
+  evidence.facts = {
+    marks: 80,
+    durationMinutes: 150,
+    topics: template.topics,
+    tier: "not_tiered",
+    calculator: "unknown",
+    formats: ["long_form"],
+    selection: "optional",
+    mathsRequirement: null,
+    practicalRequirement: null,
+  };
+  evidence.claims = facts.map(([field, quote]) => ({ field, documentId: document.id, locationId: field, quote, rule: "mandatory" }));
+  return completeOwnedAssessmentEvidence(evidence);
+}
+
 const providerResponse = (content: unknown, finishReason = "stop") =>
   new Response(JSON.stringify({
     choices: [{ finish_reason: finishReason, message: { content: typeof content === "string" ? content : JSON.stringify(content) } }],
@@ -241,6 +281,24 @@ function stimulusFixture(f: Awaited<ReturnType<typeof savedFixture>>, material: 
 const businessFixture = async () => stimulusFixture(await savedFixture("Business", businessTasks, {
   course: "9BS0", component: "9BS0/02", topic: "Business finance and operations", business: true,
 }), businessMaterials);
+
+const historyOptionsFixture = async () => stimulusFixture(await savedFixture("History", [
+  [{ text: "Evaluate how convincing the interpretations are about the aims of Peter the Great's reforms.",
+    answer: "Compare how each interpretation explains reform, considering the historical context and limits of its argument.",
+    marks: 30, resource: "passage", passageCount: 3, uses: [0, 1, 2], response: "long_form" }],
+  [{ text: "Assess how far war determined Peter the Great's policies.",
+    answer: "Weigh military pressures against dynastic politics, trade and administrative change.", marks: 25, response: "long_form" }],
+  [{ text: "Evaluate the impact of Peter the Great's reforms on the nobility.",
+    answer: "Consider obligations of service, access to office and the continued political influence of elite households.", marks: 25, response: "long_form" }],
+  [{ text: "Assess the significance of religious policy in Peter the Great's approach to government.",
+    answer: "Balance changes to church administration and oversight against other priorities of his government.", marks: 25, response: "long_form" }],
+], { course: "7042", component: "7042/1E", topic: "Peter the Great", historyChoices: true }), [{
+  extracts: [
+    { title: "The cost of war", paragraphs: ["Maintaining armies forced the government to reorganise recruitment and taxation. Reforms often followed the urgent needs of battle, supply and shipbuilding. In this account, the expansion of military capacity explains the shape and timing of many administrative changes."] },
+    { title: "Managing elite service", paragraphs: ["Compulsory service and new routes into administration gave the monarch ways to direct the ambitions of elite families. The reforms had political purposes within the state even when their immediate implementation depended on provincial officials and long-standing local networks."] },
+    { title: "Foreign knowledge", paragraphs: ["Travel and contact with foreign specialists created opportunities to introduce different technical practices. The changes were uneven: borrowing a tool or a way of training workers was easier than transforming social customs. Reform had practical and cultural motives that could overlap."] },
+  ],
+}]);
 
 async function publication(result: Awaited<ReturnType<typeof extract>>, f: Awaited<ReturnType<typeof savedFixture>>, overrides: Record<string, unknown> = {}) {
   return boundaryHandler("publish-exam", structuredClone(result.drafts),
@@ -330,6 +388,62 @@ it("chooses two passages for a History source comparison", async () => {
   expect(String(result.error ?? "")).toBe("");
   expect(result.exam.extraction_status).toBe("completed");
   expect(result.exam.insert_figures.map(({ type }: { type: string }) => type)).toEqual(["text_extract", "text_extract"]);
+});
+
+it("generates AQA 7042/1E with three compulsory extracts and publishes all three essay alternatives", async () => {
+  const fixture = await historyOptionsFixture();
+  expect(fixture.plan).toMatchObject({
+    totalMarks: 80,
+    partCount: 4,
+    choiceSections: [{ title: "Section B", answerCount: 2, parentIds: ["2", "3", "4"] }],
+  });
+  expect(fixture.slots.map(({ displayLabel }) => displayLabel))
+    .toEqual(["Booklet Extract A", "Booklet Extract B", "Booklet Extract C"]);
+  const result = await extract({ stimulusResponse: () => providerResponse({ stimuli: fixture.stimuli }) },
+    "full_mock", "paper_1", fixture);
+  expect(String(result.error ?? "")).toBe("");
+  expect(result.exam.extraction_status).toBe("completed");
+  expect(result.stimulusCalls).toHaveLength(1);
+  expect(result.drafts.map(({ question_number, marks }) => [question_number, marks])).toEqual([
+    ["1", 30], ["2", 25], ["3", 25], ["4", 25],
+  ]);
+  expect(result.drafts[0].question_text).toMatch(/Booklet Extract A.*Booklet Extract B.*Booklet Extract C/);
+  const publish = await publication(result, fixture, { status: "draft" });
+  const response = await publish.run({ draftId: "exam" });
+  expect(response.status, await response.clone().text()).toBe(200);
+  expect(await response.json()).toEqual({ examId: "exam", questionsPublished: 4 });
+  expect(publish.writes.map(({ table }) => table)).toEqual(["publish_exam_question_choices"]);
+  const { p_rows: rows, p_context: context, p_insert_figures: figures } = publish.writes[0].value;
+  expect(rows.map(({ question }: { question: { root_question_number: string; marks: number } }) =>
+    [question.root_question_number, question.marks])).toEqual([["1", 30], ["2", 25], ["3", 25], ["4", 25]]);
+  expect(context.profile_template.plan.totalMarks).toBe(80);
+  expect(figures).toEqual(result.exam.insert_figures);
+});
+
+it("keeps an optional paper unpublished when generation omits an essay or publication loses an extract", async () => {
+  const fixture = await historyOptionsFixture();
+  const incomplete = await extract({
+    stimulusResponse: () => providerResponse({ stimuli: fixture.stimuli }),
+    generationResponse: (_request, questions) =>
+      providerResponse({ questions: questions.filter(question => question.question_number !== "4") }),
+  }, "full_mock", "paper_1", fixture);
+  expect(String(incomplete.error ?? "")).toMatch(/4/);
+  expect(incomplete.exam.extraction_status).not.toBe("completed");
+
+  const result = await extract({ stimulusResponse: () => providerResponse({ stimuli: fixture.stimuli }) },
+    "full_mock", "paper_1", fixture);
+  expect(String(result.error ?? "")).toBe("");
+  const cases = [
+    { drafts: result.drafts.slice(0, -1), insert_figures: result.exam.insert_figures },
+    { drafts: result.drafts, insert_figures: result.exam.insert_figures.slice(0, -1) },
+  ];
+  for (const { drafts, insert_figures } of cases) {
+    const publish = await publication({ ...result, drafts }, fixture, { status: "draft", insert_figures });
+    const response = await publish.run({ draftId: "exam" });
+    expect(response.status, await response.clone().text()).toBe(422);
+    expect(publish.writes.map(({ table }) => table)).toEqual(["exams"]);
+    expect(publish.writes[0].value.extraction_status).toBe("failed");
+  }
 });
 
 it("reuses one immutable table across a STEM investigation and its completion batch", async () => {

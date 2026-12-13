@@ -37,7 +37,7 @@ const dataTable = z.object({
 const meta = {
   stimulusVersion: z.literal(STIMULUS_VERSION),
   stimulusScope: scopeSchema,
-  stimulusPartIds: z.array(id).min(2).max(50),
+  stimulusPartIds: z.array(id).min(1).max(50),
   displayLabel: z.string().regex(/^Booklet (?:Extract|Investigation) [A-L]$/),
   figureNumber: z.string().regex(/^[1-9]\d?$/),
 };
@@ -66,17 +66,35 @@ const highTariff = (part: PlannedPart) =>
   part.demand !== "AO1" && part.responseType === "long_form" && part.marks >= 12;
 const stimulusIntent = (text: string) => investigationCue.test(text) ? "investigation"
   : sourceCue.test(text) ? "source" : caseCue.test(text) ? "case" : null;
+const requiresPassage = (plan: PaperPlan, part: PlannedPart) =>
+  Boolean(plan.choiceSections?.length && part.resource === "passage");
 
 /** Bind optional booklet assets to the frozen assessment layout before any item is written. */
 export function planGuidedStimulus(plan: PaperPlan, template?: StimulusTemplate | null): GuidedStimulusSlot[] {
   if (!isGenericPlan(plan)) return [];
   const slots: GuidedStimulusSlot[] = [];
   const covered = new Set<string>();
+  const optionalParents = new Set(plan.choiceSections?.flatMap(section => section.parentIds));
+  const addSlots = (scope: StimulusScope, parts: PlannedPart[], types: GuidedStimulusSlot["type"][], investigation: boolean) => {
+    const partIds = parts.map((part) => part.partId);
+    for (const type of types) {
+      const index = slots.length;
+      const letter = String.fromCharCode(65 + index);
+      slots.push({
+        slotId: `stimulus-${index + 1}`,
+        type,
+        displayLabel: `Booklet ${investigation ? "Investigation" : "Extract"} ${letter}`,
+        scope,
+        partIds,
+      });
+    }
+    for (const part of parts) covered.add(part.partId);
+  };
   const allocate = (scope: StimulusScope, candidates: PlannedPart[], explicit: boolean) => {
     // A part with an authored local resource still gets that resource. A
     // local-resource-only calculation should not need a decorative citation.
     const parts = candidates.filter((part) =>
-      (part.resource === "none" || highTariff(part)) && !covered.has(part.partId));
+      (part.resource === "none" || highTariff(part)) && !covered.has(part.partId) && !optionalParents.has(part.parentId));
     if (parts.length < 2) return;
     const contextual = parts.filter((part) => part.demand !== "AO1" && part.responseType !== "mcq_single");
     const intent = stimulusIntent(scope.title) ?? stimulusIntent(plan.label) ??
@@ -93,21 +111,26 @@ export function planGuidedStimulus(plan: PaperPlan, template?: StimulusTemplate 
         : investigation && parts.length > 2 ? ["text_extract", "data_table"]
           : investigation ? ["data_table"] : ["text_extract"];
     if (slots.length + types.length > MAX_ASSETS) return;
-    const partIds = parts.map((part) => part.partId);
-    for (const type of types) {
-      const index = slots.length;
-      const letter = String.fromCharCode(65 + index);
-      slots.push({
-        slotId: `stimulus-${index + 1}`,
-        type,
-        displayLabel: `Booklet ${investigation && !caseStyle && !sourceStyle ? "Investigation" : "Extract"} ${letter}`,
-        scope,
-        partIds,
-      });
-    }
-    for (const part of parts) covered.add(part.partId);
+    addSlots(scope, parts, types, investigation && !caseStyle && !sourceStyle);
   };
 
+  const parents = new Map<string, PlannedPart[]>();
+  for (const part of plan.parts) {
+    const group = parents.get(part.parentId) ?? [];
+    group.push(part);
+    parents.set(part.parentId, group);
+  }
+  // Required extracts take precedence over discretionary context. An item can
+  // depend on multiple extracts even when it has only one scored part.
+  for (const [id, parts] of parents) {
+    const passageParts = parts.filter(part => requiresPassage(plan, part));
+    if (!passageParts.length) continue;
+    const count = Math.max(...passageParts.map(part => part.passageCount ?? 1));
+    if (slots.length + count > MAX_ASSETS) throw new Error("The assessment requires too many original extracts for one paper.");
+    const scope = { kind: "parent" as const, id, title: `Question ${id}` };
+    for (let index = 0; index < count; index++)
+      addSlots(scope, passageParts.filter(part => (part.passageCount ?? 1) > index), ["text_extract"], false);
+  }
   if (wholePaperCue.test(plan.label))
     allocate({ kind: "paper", id: "paper", title: plan.label.slice(0, 180) }, plan.parts, true);
   for (const section of template?.sections ?? []) {
@@ -116,12 +139,6 @@ export function planGuidedStimulus(plan: PaperPlan, template?: StimulusTemplate 
     const ids = new Set(section.groups.flatMap((group) => group.parts.map((part) => part.id)));
     allocate({ kind: "section", id: section.id, title: section.title },
       plan.parts.filter((part) => ids.has(part.partId)), explicit);
-  }
-  const parents = new Map<string, PlannedPart[]>();
-  for (const part of plan.parts) {
-    const group = parents.get(part.parentId) ?? [];
-    group.push(part);
-    parents.set(part.parentId, group);
   }
   for (const [id, parts] of parents) {
     const number = parts[0].questionNumber.match(/^\d+/)?.[0] ?? parts[0].questionNumber;
@@ -225,7 +242,7 @@ export function readSavedGuidedStimulus(
   template?: StimulusTemplate | null,
 ): GuidedStimulus[] {
   const assets = readPublicGuidedStimulus(raw);
-  if (!assets.length) return assets;
+  if (!assets.length && !plan.parts.some(part => requiresPassage(plan, part))) return assets;
   const slots = planGuidedStimulus(plan, template);
   const byLabel = new Map(assets.map((asset) => [asset.displayLabel, asset]));
   if (assets.length !== slots.length || slots.some((slot) => {
@@ -268,7 +285,8 @@ export function guidedStimulusReferences(text: string): string[] {
 }
 
 const minimumReferences = (part: PlannedPart, assigned: readonly GuidedStimulus[]) =>
-  highTariff(part) && assigned.filter((asset) => asset.displayLabel.startsWith("Booklet Extract")).length >= 2 ? 2 : 1;
+  part.resource === "passage" ? part.passageCount ?? 1
+    : highTariff(part) && assigned.filter((asset) => asset.displayLabel.startsWith("Booklet Extract")).length >= 2 ? 2 : 1;
 
 /** Send only the full data and allowed labels for the parts this call writes. */
 export function guidedStimulusInstructions(stimuli: readonly GuidedStimulus[], parts: readonly PlannedPart[]): string {
@@ -314,7 +332,7 @@ export function guidedStimulusIssues(stimuli: readonly GuidedStimulus[], plan: P
     push("invalid_resource", "The question refers to missing booklet material or material assigned to another scope.");
   if (keyReferences.some((label) => !allowed.has(label) || !references.includes(label)))
     push("invalid_resource", "The answer refers to booklet material that the question does not identify.");
-  if (part && assigned.length && references.filter((label) => allowed.has(label)).length < minimumReferences(part, assigned))
+  if (part && (assigned.length || requiresPassage(plan, part)) && references.filter((label) => allowed.has(label)).length < minimumReferences(part, assigned))
     push("missing_required_resource", "Name the assigned booklet material in the visible task using its complete label.");
   if (!assigned.length) return issues;
 

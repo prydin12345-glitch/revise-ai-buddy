@@ -14,11 +14,17 @@ import {
   modelEvidenceSchema,
   validateEvidence,
   validateEvidenceTemplate,
+  verifiedOptionalLayout,
   evidenceFingerprint,
   EXTRACTION_SYSTEM,
   PROPOSAL_SYSTEM,
   type ProfileEvidence,
 } from "./profile-evidence.ts";
+import {
+  sourceChoicePassages,
+  sourceCompulsoryPassages,
+  sourceWrittenExtractPassages,
+} from "./profile-source-choice.ts";
 import type { BuilderProposal } from "./profile-builder-service.ts";
 import {
   DOCUMENT_INDEX_VERSION,
@@ -440,6 +446,7 @@ const terminal = new Set<SourceJobStage>([
 export function sourceJobView(r: SourceJobRecord): SourceJobView {
   // SQL already leases ready checkpoints. Missing questions are a guarded ready
   // substate, exposed as needs_details; legacy terminal records are not revived.
+  r = { ...r, data: reopenVerifiedChoiceRead(r) };
   const awaiting = r.stage === "ready" && !!r.data.missingItems?.length;
   const publicStage = awaiting ? "needs_details" : r.stage;
   const assessmentChoices =
@@ -496,7 +503,7 @@ export function sourceJobView(r: SourceJobRecord): SourceJobView {
     ...(r.data.guidedAssessment ? { guidedAssessment: true } : {}),
     ...(r.data.assessmentReview ? { assessmentReview: true } : {}),
     ...(r.data.assessmentScopeConflict ? { assessmentScopeConflict: true } : {}),
-    ...(r.data.guidedAssessment && evidence?.facts.selection === "optional" && !evidence.conflicts.length
+    ...(r.data.guidedAssessment && evidence?.facts.selection === "optional" && !evidence.conflicts.length && !verifiedOptionalLayout(evidence)
       ? { assessmentUnsupported: true } : {}),
     ...(r.data.suggestedAssessmentId ? { suggestedAssessmentId: r.data.suggestedAssessmentId } : {}),
     ...(r.data.confirmedAssessmentId ? { confirmedAssessmentId: r.data.confirmedAssessmentId } : {}),
@@ -2180,6 +2187,7 @@ function nameSectionTopics(
       expandSectionTopics(e, documents, topicSourcePageSelection(data)),
     );
   e = fillFormatsFromCitedBlock(e);
+  e = recoverChoiceEvidence(e, data);
   if (documents?.some(document => document.pages?.length))
     e = validateEvidence(expandDetailedTopics(e, documents, ownedDocumentSelection(data)));
   // A named topic does not prove every unresolved numbered pointer. Keep
@@ -2247,6 +2255,52 @@ export function fillFormatsFromCitedBlock(
     return evidence;
   }
 }
+
+/** Recover only literal rule passages from the already-supplied, scoped pages.
+ * Old ready receipts can retain terse model quotes while still keeping the
+ * exact source passage needed to establish counts, marks and written extracts.
+ */
+function recoverChoiceEvidence(evidence: ProfileEvidence, data: SourceJobData): ProfileEvidence {
+  if (evidence.facts.selection !== "optional" || evidence.conflicts.length) return evidence;
+  const next = structuredClone(evidence);
+  for (const document of next.documents) {
+    if (document.authority !== "owner_supplied" || document.state !== "active" ||
+        !data.documents.some(source => source.id === document.id && source.checksum === document.checksum)) continue;
+    for (const chunk of data.chunks) {
+      for (const source of chunk.sources) {
+        if (source.documentId !== document.id) continue;
+        for (const { page, text } of source.pages) {
+          const layouts = [
+            ...sourceChoicePassages(text).map(passage => ({ ...passage, field: "selection" })),
+            ...sourceWrittenExtractPassages(text).map(passage => ({ ...passage, field: "assessment_layout" })),
+            ...sourceCompulsoryPassages(text).map(passage => ({ ...passage, field: "assessment_layout" })),
+          ];
+          for (const layout of layouts) {
+            if (document.locations.length >= 40 || next.claims.length >= 60 ||
+                document.locations.some(location => location.page === page && location.text === layout.text &&
+                  next.claims.some(claim => claim.locationId === location.id && claim.documentId === document.id &&
+                    claim.field === layout.field && claim.rule === "mandatory"))) continue;
+            let id = `${document.id}-choice-${page}-${document.locations.length}`;
+            while (document.locations.some(location => location.id === id)) id += "x";
+            document.locations.push({ id, page, section: layout.section, text: layout.text });
+            next.claims.push({ field: layout.field, documentId: document.id, locationId: id,
+              quote: layout.text.slice(0, 200).trim(), rule: "mandatory" });
+          }
+        }
+      }
+    }
+  }
+  return validateEvidence(next);
+}
+
+function reopenVerifiedChoiceRead(record: SourceJobRecord): SourceJobData {
+  const { data } = record;
+  if (record.stage !== "ready" || !data.guidedAssessment || !data.missingItems?.length ||
+      data.evidence?.facts.selection !== "optional" || data.evidence.conflicts.length) return data;
+  const candidate = { ...data, evidence: recoverChoiceEvidence(data.evidence, data) };
+  if (missingRequirements(candidate).length) return data;
+  return { ...candidate, needs: [], missingItems: undefined };
+}
 /** Paper-structure facts a student may set themselves if the source omits them. */
 export function structureGaps(e: ProfileEvidence) {
   const gaps: Array<{ need: string; warning: string }> = [];
@@ -2288,9 +2342,9 @@ function missingRequirements(data: SourceJobData): string[] {
     needs.push(
       "The source contains conflicting or unsupported assessment requirements. Review its assessment structure.",
     );
-  if (e.facts.selection === "optional")
+  if (e.facts.selection === "optional" && !verifiedOptionalLayout(e))
     needs.push(
-      "This assessment uses question choices that need a reviewed Examly adapter.",
+      "Add the assessment instructions showing the section, the number of questions offered and required, and the marks for each alternative.",
     );
   if (data.mode === "full_mock") {
     if (e.facts.tier === null)
@@ -2715,10 +2769,11 @@ export async function confirmSourceJob(
   const snapshot = await owned(owner, id, deps);
   if (snapshot.stage === "drafting" || snapshot.stage === "complete")
     return view(snapshot);
+  const ready = reopenVerifiedChoiceRead(snapshot);
   if (
     snapshot.stage !== "ready" ||
-    snapshot.data.missingItems?.length ||
-    !snapshot.data.evidence
+    ready.missingItems?.length ||
+    !ready.evidence
   )
     throw Error("Read the assessment source before confirming this build.");
   if (
@@ -2730,10 +2785,11 @@ export async function confirmSourceJob(
     );
   const r = await deps.store.acquire(owner, id);
   if (!r.leaseToken) return view(r);
+  const confirmed = reopenVerifiedChoiceRead(r);
   if (
     r.stage !== "ready" ||
-    r.data.missingItems?.length ||
-    !r.data.evidence ||
+    confirmed.missingItems?.length ||
+    !confirmed.evidence ||
     r.revision !== snapshot.revision ||
     canonical(choice.identity) !== canonical(r.data.identity) ||
     choice.mode !== r.data.mode
@@ -2748,7 +2804,7 @@ export async function confirmSourceJob(
   return view(
     await deps.store.commit(r, {
       stage: "drafting",
-      data: r.data,
+      data: confirmed,
       elapsedMs: 0,
     }),
   );
@@ -3020,6 +3076,7 @@ export async function advanceSourceJob(
     }
     if (r.stage !== "drafting" || !data.evidence)
       throw Error("The source is not ready for drafting.");
+    const optionalLayout = verifiedOptionalLayout(data.evidence);
     const draftValue = await runModel(
       PROPOSAL_SYSTEM,
       {
@@ -3029,9 +3086,10 @@ export async function advanceSourceJob(
         // The draft needs canonical topic labels, not another copy of every
         // private learning-point excerpt. The owned proposal retains details.
         evidence: { ...data.evidence, topicDetails: undefined },
+        ...(optionalLayout ? { verifiedOptionalLayout: optionalLayout } : {}),
         limits: {
           maxParts: 50,
-          supportedResources: ["none", "data_table", "graph"],
+          supportedResources: optionalLayout ? ["none", "data_table", "graph", "passage"] : ["none", "data_table", "graph"],
         },
         ...(data.invalidDraft !== undefined
           ? {

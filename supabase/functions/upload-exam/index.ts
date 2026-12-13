@@ -132,6 +132,7 @@ serve(async (req) => {
     // The profile must belong to the caller and the tier must be legal for the
     // course. An invalid request fails here, so no orphan draft is created.
     let storedContext: Record<string, unknown> | null = null;
+    let hasQuestionChoices = false;
     try {
       const resolved = await resolveProfileContext(supabase, {
         userId: user.id,
@@ -142,6 +143,7 @@ serve(async (req) => {
         assessmentTier,
       });
       storedContext = toStoredGenerationContext(resolved);
+      hasQuestionChoices = Boolean(resolved.profileTemplate?.plan?.choiceSections?.length);
     } catch (ctxErr) {
       if (ctxErr instanceof ProfileContextError) {
         return new Response(JSON.stringify({ error: ctxErr.message }), {
@@ -238,7 +240,7 @@ serve(async (req) => {
       }
     }
 
-    return new Response(JSON.stringify({ draftId: examData.id }), {
+    return new Response(JSON.stringify({ draftId: examData.id, hasQuestionChoices }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (error) {

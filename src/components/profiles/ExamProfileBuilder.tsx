@@ -71,6 +71,8 @@ import {
 import {
   canonical,
   identitySchema,
+  templateAchievableMarks,
+  templateSectionAchievableMarks,
   templateSchema,
   type ProfileTemplate,
   type TemplateIdentity,
@@ -1820,6 +1822,9 @@ export function ExamProfileBuilder({
   };
   const questionNumber = (sectionIndex: number, groupIndex: number) =>
     (template?.sections.slice(0, sectionIndex).reduce((sum, section) => sum + section.groups.length, 0) ?? 0) + groupIndex + 1;
+  const choiceTemplate = template?.sections.some(section =>
+    section.answerCount !== undefined && section.answerCount < section.groups.length);
+  const layoutMarks = choiceTemplate && template ? templateAchievableMarks(template) : null;
   const paperStructure = template ? (
                     <fieldset disabled={busy || (!isAIReview && !editing)} className="space-y-5">
                       <Field label="Calculator">
@@ -1851,6 +1856,12 @@ export function ExamProfileBuilder({
                             <h3 className="text-sm font-semibold">
                               {section.title}
                             </h3>
+                            {section.answerCount !== undefined && section.answerCount < section.groups.length && (
+                              <p className="text-xs text-muted-foreground">
+                                Answer {section.answerCount} of {section.groups.length} questions
+                                {templateSectionAchievableMarks(section) !== null && ` · ${templateSectionAchievableMarks(section)} marks`}
+                              </p>
+                            )}
                             {section.groups.map((group, gi) => (
                               <details
                                 key={group.id}
@@ -2046,8 +2057,11 @@ export function ExamProfileBuilder({
       <Field label="Total marks"><Input aria-label="Total marks" type="number" min={1} max={300}
         disabled={busy} value={template.marks} onChange={event => edit(next => { next.marks = Number(event.target.value); })} /></Field>
       <div className="py-1 text-xs leading-relaxed text-muted-foreground">
-        Question parts currently total {template.sections.flatMap(section => section.groups.flatMap(group => group.parts)).reduce((sum, part) => sum + part.marks, 0)} marks.
-        Change their marks in the layout below to match a new total.
+        {choiceTemplate ? (layoutMarks === null
+          ? "Give the alternatives in each choice section equal marks to calculate the paper total."
+          : `Students can earn ${layoutMarks} marks by answering the required number of questions.`)
+          : <>Question parts currently total {template.sections.flatMap(section => section.groups.flatMap(group => group.parts)).reduce((sum, part) => sum + part.marks, 0)} marks.
+            Change their marks in the layout below to match a new total.</>}
       </div>
     </div>
     {template.mode === "custom" && <p className="text-xs leading-relaxed text-muted-foreground">This is a customised profile. Its settings and topic coverage may differ from the full paper.</p>}
@@ -2275,9 +2289,10 @@ export function ExamProfileBuilder({
               <dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 text-sm font-semibold">{value}</dd>
             </div>)}
           </dl>}
-          {sourceJob?.assessmentUnsupported && <p role="status" className="rounded-md border border-border bg-muted/30 p-3 text-sm">
-            This assessment asks students to choose questions. The source read is complete. Examly currently has no mock format for these question choices.
-          </p>}
+          {sourceJob?.assessmentUnsupported && <div className="space-y-2 rounded-md border border-border bg-muted/30 p-3 text-sm">
+            <p role="status">This assessment asks students to choose questions. Examly needs a source that clearly specifies how many are offered, how many students answer, and their marks.</p>
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void resumeSource()}>Check progress</Button>
+          </div>}
           {sourceJob && (["ready", "failed"].includes(sourceJob.stage) || sourceJob.assessmentUnsupported) && <BuilderEvidenceDetails job={sourceJob} />}
         </>}
         {sourceJob?.stage === "failed" && <div className="space-y-2">

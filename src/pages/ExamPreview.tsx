@@ -253,6 +253,12 @@ const ExamReview = () => {
 
       if (error) throw error;
 
+      if (data.choiceSections?.length) {
+        const destination = data.submission?.status === 'graded' ? 'review' : 'in-progress?mode=student';
+        navigate(`/exam/${examId}/${destination}`, { replace: true });
+        return;
+      }
+
       if (!data.submission || data.submission.status !== 'graded') {
         toast({ title: "Not Submitted", description: data.submission?.status === 'marking_failed' ? 'Your answers are saved, but marking did not finish. Please retry submission.' : 'This exam does not have a completed grade yet.', variant: "destructive" });
         navigate(`/exam/${examId}/in-progress`);

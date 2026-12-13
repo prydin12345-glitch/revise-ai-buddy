@@ -13,6 +13,8 @@ import {
   validateEvidenceTemplate,
   evidenceSchema,
   assertTopicScope,
+  validateSourceChoiceLayout,
+  verifiedOptionalLayout,
 } from "./profile-evidence.ts";
 import { z } from "zod";
 import { fingerprint } from "./profile-fingerprint.ts";
@@ -24,6 +26,20 @@ const frozenEvidenceSchema = z
     version: z.literal(1),
     identity: evidenceSchema.shape.identity,
     facts: evidenceSchema.shape.facts,
+    choiceSections: z.array(z.object({
+      section: z.string().regex(/^(?:Section|Part) (?:[A-Z]|\d{1,2})$/),
+      answerCount: z.number().int().min(1).max(49),
+      groupCount: z.number().int().min(2).max(50),
+      marksPerGroup: z.number().int().min(1).max(99),
+    }).strict()).min(1).max(20).optional(),
+    writtenExtractSections: z.array(z.object({
+      section: z.string().regex(/^(?:Section|Part) (?:[A-Z]|\d{1,2})$/),
+      passageCount: z.number().int().min(1).max(5),
+    }).strict()).max(20).optional(),
+    compulsorySections: z.array(z.object({
+      section: z.string().regex(/^(?:Section|Part) (?:[A-Z]|\d{1,2})$/),
+      marks: z.number().int().min(1).max(300),
+    }).strict()).max(20).optional(),
     documents: z
       .array(
         z
@@ -79,11 +95,16 @@ export function snapshotTemplate(profile: Record<string, any>) {
   const original = r?.context.evidence
     ? validateEvidence(r.context.evidence)
     : null;
+  const optionalLayout = original?.facts.selection === "optional" ? verifiedOptionalLayout(original) : null;
+  if (original?.facts.selection === "optional" && !optionalLayout)
+    throw Error("Missing verified source rules for the choice layout.");
   const evidence = original
     ? {
         version: 1 as const,
         identity: original.identity,
         facts: original.facts,
+        ...(optionalLayout ? { choiceSections: optionalLayout.choices,
+          writtenExtractSections: optionalLayout.extracts, compulsorySections: optionalLayout.compulsory } : {}),
         documents: original.documents.map((d) => ({
           checksum: d.checksum,
           version: d.version,
@@ -155,6 +176,13 @@ export function templateSnapshotPlan(raw: unknown) {
       t.calculator !== evidence.facts.calculator
     )
       throw Error("Frozen calculator rule changed.");
+    if (evidence.facts.selection === "optional") {
+      if (!evidence.choiceSections?.length || !evidence.writtenExtractSections || !evidence.compulsorySections)
+        throw Error("Frozen source choice rules are missing.");
+      validateSourceChoiceLayout(t, evidence.choiceSections, evidence.writtenExtractSections, evidence.compulsorySections);
+    } else if (p.choiceSections || evidence.choiceSections || evidence.writtenExtractSections || evidence.compulsorySections) {
+      throw Error("Frozen source choice rules differ from the saved evidence.");
+    }
   }
   return p;
 }

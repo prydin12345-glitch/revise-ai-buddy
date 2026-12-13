@@ -55,6 +55,7 @@ interface Question extends ResponseQuestionView {
   question_type: string;
   question_text: string;
   marks: number;
+  countsTowardsResult?: boolean;
   options?: { text: string }[] | string[];
   figure_urls?: string[];
   correct_answer?: string;
@@ -353,9 +354,10 @@ const ExamReview = () => {
 
   const percentage = submission && !scoresHidden ? (submission.total_score / submission.total_marks) * 100 : 0;
   const pctTone = percentage >= 75 ? 'text-success' : percentage >= 50 ? 'text-warning' : 'text-danger';
-  const correctCount = scoresHidden ? 0 : Object.values(answers).filter(a => a.is_correct).length;
-  const partialCount = scoresHidden ? 0 : Object.values(answers).filter(a => !a.is_correct && a.score > 0).length;
-  const incorrectCount = scoresHidden ? 0 : questions.length - correctCount - partialCount;
+  const countedQuestions = useMemo(() => questions.filter(question => question.countsTowardsResult !== false), [questions]);
+  const correctCount = scoresHidden ? 0 : countedQuestions.filter(question => answers[question.id]?.is_correct).length;
+  const partialCount = scoresHidden ? 0 : countedQuestions.filter(({ id }) => !answers[id]?.is_correct && answers[id]?.score > 0).length;
+  const incorrectCount = scoresHidden ? 0 : countedQuestions.length - correctCount - partialCount;
 
   // ── Marked-paper filter + topic rollup ──────────────────────────────────
   // NOTE: hooks must run on every render — keep them above any early return.
@@ -368,13 +370,13 @@ const ExamReview = () => {
 
   const visibleQuestions = useMemo(() => {
     if (scoresHidden || filter === 'all') return questions;
-    return questions.filter((q) => questionStatus(answers[q.id], q.marks) === filter);
-  }, [questions, answers, filter, scoresHidden]);
+    return countedQuestions.filter((q) => questionStatus(answers[q.id], q.marks) === filter);
+  }, [questions, countedQuestions, answers, filter, scoresHidden]);
 
   const lostByTopic = useMemo(() => {
     if (scoresHidden) return [] as Array<[string, { lost: number; total: number }]>;
     const m = new Map<string, { lost: number; total: number }>();
-    questions.forEach((q) => {
+    countedQuestions.forEach((q) => {
       const tag = (q as any).topic_tag as string | undefined;
       if (!tag) return;
       const a = answers[q.id];
@@ -385,17 +387,17 @@ const ExamReview = () => {
       m.set(tag, entry);
     });
     return Array.from(m.entries()).filter(([, v]) => v.lost > 0).sort((a, b) => b[1].lost - a[1].lost);
-  }, [questions, answers, scoresHidden]);
+  }, [countedQuestions, answers, scoresHidden]);
 
   const jumpToNextMistake = useCallback(() => {
-    const next = questions.find((q) => {
+    const next = countedQuestions.find((q) => {
       const s = questionStatus(answers[q.id], q.marks);
       return s !== 'correct';
     });
     if (!next) return;
     setFilter('all');
     requestAnimationFrame(() => scrollToQuestion(next.id));
-  }, [questions, answers]);
+  }, [countedQuestions, answers]);
 
   if (loadError && !submission) return <div className="min-h-screen bg-background p-4 sm:p-8 max-w-2xl mx-auto space-y-4"><Button variant="ghost" onClick={() => navigate('/my-exams')}><ArrowLeft className="h-4 w-4 mr-2" />My Exams</Button><LoadError message={loadError} onRetry={() => void loadReview()} /></div>;
 
@@ -494,12 +496,14 @@ const ExamReview = () => {
         <div className="grid grid-cols-4 gap-2">
           {questions.map((q) => {
             const answer = answers[q.id];
-            if (scoresHidden) {
+            const notSelected = q.countsTowardsResult === false;
+            if (scoresHidden || notSelected) {
               return (
                 <button
                   key={q.id}
                   onClick={() => scrollToQuestion(q.id)}
                   className="aspect-square rounded-lg flex items-center justify-center font-serif text-sm font-semibold transition-all hover:border-border-strong bg-[hsl(var(--surface-hover))] text-muted-foreground"
+                  aria-label={notSelected ? `Question ${q.question_number}: not selected` : undefined}
                 >
                   {q.question_number}
                 </button>
@@ -606,6 +610,7 @@ const ExamReview = () => {
             )}
             {visibleQuestions.map((question, qIdx) => {
               const answer = answers[question.id];
+              const notSelected = question.countsTowardsResult === false;
               const subPartMatch = question.question_number.match(/^(\d+)([a-z].*)?$/i);
               const parentNum = subPartMatch?.[1] || question.question_number;
               const subPart = subPartMatch?.[2] || '';
@@ -615,7 +620,7 @@ const ExamReview = () => {
               const showParentHeader = isSubPart && parentNum !== prevParent;
               const isMcq = question.question_type === 'mcq' || (question.options && Array.isArray(question.options) && question.options.length > 0);
 
-              const s = scoresHidden ? null : questionStatus(answer, question.marks);
+              const s = scoresHidden || notSelected ? null : questionStatus(answer, question.marks);
               const tone =
                 s === 'correct' ? 'text-success' :
                 s === 'lost'    ? 'text-danger'  :
@@ -654,6 +659,7 @@ const ExamReview = () => {
                       <span className="text-[11px] font-mono text-muted-foreground">
                         {question.marks} {question.marks === 1 ? 'mark' : 'marks'}
                       </span>
+                      {notSelected && <Badge variant="outline" className="ml-2">Not selected</Badge>}
                     </div>
 
                     {/* Right margin: teacher score + help button */}
@@ -672,7 +678,7 @@ const ExamReview = () => {
                           <span className="hidden sm:inline">Ask for Help</span>
                         </Button>
                       )}
-                      {!scoresHidden && answer && (
+                      {!scoresHidden && !notSelected && answer && (
                         <span className={`font-serif font-bold text-base sm:text-lg ${tone}`}>
                           {Math.round(answer.score)}/{question.marks}
                         </span>
@@ -831,7 +837,7 @@ const ExamReview = () => {
 
                   <div className="space-y-4">
                   {/* For non-MCQ, show answer section */}
-                  {!isMcq && (
+                  {!isMcq && (!notSelected || answer?.answer_text) && (
                   <div>
                     <div className="text-xs font-semibold uppercase tracking-[0.08em] mb-1.5 text-muted-foreground">Your response</div>
                     <div className={`bg-[hsl(var(--surface-panel-2))] border-l-2 ${

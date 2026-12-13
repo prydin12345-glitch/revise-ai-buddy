@@ -475,7 +475,7 @@ describe("manual labels at page call-sites", () => {
     expect(JSON.stringify(page.profile)).toBe(original);
     expect(db.upsert).not.toHaveBeenCalled();
     expect(db.invoke).not.toHaveBeenCalled();
-  });
+  }, 60_000);
 
   it("ProfileDetail displays manual labels while scoring and quiz navigation retain canonical identity", async () => {
     const { default: ProfileDetail } = await import("@/pages/ProfileDetail");

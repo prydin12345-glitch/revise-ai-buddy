@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PaperPlan, PlannedPart } from "./paper-contract-types.ts";
+import { printedPlanMarks, type PaperPlan, type PlanChoiceSection, type PlannedPart } from "./paper-contract-types.ts";
 
 export const TEMPLATE_VERSION = 1;
 const label = z.string().trim().min(1).max(180);
@@ -33,8 +33,13 @@ const partSchema = z
     response: z.enum(["mcq_single", "short_answer", "long_form"]),
     demand: z.enum(["AO1", "AO2", "AO3"]),
     resource: z.enum(["none", "data_table", "graph", "diagram", "passage"]),
+    passageCount: z.number().int().min(1).max(5).optional(),
   })
-  .strict();
+  .strict()
+  .refine((part) => part.passageCount === undefined || part.resource === "passage", {
+    path: ["passageCount"],
+    message: "A passage count requires a passage resource.",
+  });
 export const templateSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -131,11 +136,36 @@ export async function checksum(value: string | Uint8Array): Promise<string> {
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
 }
+function sectionAchievableMarks(totals: number[], take: number): number | null {
+  if (!Number.isInteger(take) || take < 1 || take > totals.length ||
+      totals.some(total => !Number.isFinite(total) || total <= 0)) return null;
+  if (take === totals.length) return totals.reduce((sum, total) => sum + total, 0);
+  return new Set(totals).size === 1 ? take * totals[0] : null;
+}
+
+/** Returns null while a section has unequal or invalid alternatives. */
+export function templateSectionAchievableMarks(section: ProfileTemplate["sections"][number]): number | null {
+  const totals = section.groups.map(group => group.parts.reduce((sum, part) => sum + part.marks, 0));
+  return sectionAchievableMarks(totals, section.answerCount ?? totals.length);
+}
+
+export function templateAchievableMarks(template: Pick<ProfileTemplate, "sections">): number | null {
+  if (!template.sections.length) return null;
+  let marks = 0;
+  for (const section of template.sections) {
+    const total = templateSectionAchievableMarks(section);
+    if (total === null) return null;
+    marks += total;
+  }
+  return marks;
+}
+
 /** Counts achievable marks, not every printed alternative. Unsupported formats fail closed. */
 export function validateTemplate(raw: unknown) {
   const template = templateSchema.parse(raw),
     ids = new Set<string>(),
     unsupported: string[] = [];
+  const hasChoices = template.sections.some(section => (section.answerCount ?? section.groups.length) < section.groups.length);
   let effectiveMarks = 0,
     printedMarks = 0,
     parts = 0;
@@ -154,7 +184,7 @@ export function validateTemplate(raw: unknown) {
           throw Error("A part is outside the saved topic scope.");
         if (part.response === "mcq_single" && part.marks !== 1)
           throw Error("Single-select MCQs require one mark.");
-        if (part.resource === "diagram" || part.resource === "passage")
+        if (part.resource === "diagram" || (part.resource === "passage" && !hasChoices))
           unsupported.push(
             "Reviewed visual/passage assets need a supported course adapter.",
           );
@@ -166,17 +196,11 @@ export function validateTemplate(raw: unknown) {
     const take = section.answerCount ?? totals.length;
     if (take > totals.length)
       throw Error("Selection count exceeds available alternatives.");
-    if (take !== totals.length && new Set(totals).size !== 1)
+    const achievable = sectionAchievableMarks(totals, take);
+    if (achievable === null)
       throw Error("Optional alternatives must offer equal achievable marks.");
-    if (take !== totals.length)
-      unsupported.push(
-        "Optional-group selection needs a reviewed selection/marking adapter.",
-      );
     printedMarks += totals.reduce((a, b) => a + b, 0);
-    effectiveMarks +=
-      take === totals.length
-        ? totals.reduce((a, b) => a + b, 0)
-        : take * totals[0];
+    effectiveMarks += achievable;
   }
   if (parts > 50)
     throw Error("Saved profiles support at most 50 scored parts.");
@@ -196,25 +220,32 @@ export function compileTemplate(raw: unknown): PaperPlan {
   const { template: t, unsupported } = validateTemplate(raw);
   if (unsupported.length) throw Error(unsupported.join(" "));
   let parent = 0;
-  const parts: PlannedPart[] = t.sections.flatMap((s) =>
-    s.groups.flatMap((g) => {
-      parent++;
+  const choiceSections: PlanChoiceSection[] = [];
+  const parts: PlannedPart[] = t.sections.flatMap((section) => {
+    const parentIds: string[] = [];
+    const sectionParts = section.groups.flatMap((g) => {
+      const parentId = String(++parent);
+      parentIds.push(parentId);
       return g.parts.map((p, i) => ({
         partId: p.id,
-        parentId: String(parent),
+        parentId,
         questionNumber:
           g.parts.length === 1
-            ? String(parent)
-            : `${parent}(${String.fromCharCode(97 + i)})`,
+            ? parentId
+            : `${parentId}(${String.fromCharCode(97 + i)})`,
         topic: p.topic,
         marks: p.marks,
         responseType: p.response,
         demand: p.demand,
         resource: p.resource,
         ...(p.resource === "none" ? {} : { resourceId: p.id + "_resource" }),
+        ...(p.passageCount === undefined ? {} : { passageCount: p.passageCount }),
       }));
-    }),
-  );
+    });
+    if (section.answerCount !== undefined && section.answerCount < parentIds.length)
+      choiceSections.push({ id: section.id, title: section.title, answerCount: section.answerCount, parentIds });
+    return sectionParts;
+  });
   return {
     courseId: "profile_template:" + t.identity.course,
     paperId: t.identity.component,
@@ -225,6 +256,7 @@ export function compileTemplate(raw: unknown): PaperPlan {
     parentCount: parent,
     partCount: parts.length,
     totalMarks: t.marks,
+    ...(choiceSections.length ? { choiceSections } : {}),
     durationMinutes: t.durationMinutes,
     label: t.identity.subject + " · " + t.identity.component,
     componentCode: t.identity.component,
@@ -234,7 +266,10 @@ export function compileTemplate(raw: unknown): PaperPlan {
 export const isGenericPlan = (plan?: PaperPlan | null) =>
   !!plan?.courseId.startsWith("profile_template:");
 export function templateInstructions(plan: PaperPlan, batch = plan.parts) {
-  return `USER-REVIEWED TEMPLATE. Layout is an Examly design, not an official fixed question count. Whole assessment: ${plan.totalMarks} marks, ${plan.durationMinutes} minutes. Write ONLY these parts: ${JSON.stringify(batch)}. Return JSON question rows with exact question_number, root_question_number, parent_question_number, context, separate assessed task, question_text, topic_tag, marks, question_type, private correct_answer. Single-select MCQs need four distinct options and one matching key. Required tables/graphs need consistent chart_data. Never reveal private answers in public resources.`;
+  const choices = plan.choiceSections?.length
+    ? ` The whole printed question pool contains ${printedPlanMarks(plan)} marks. Students answer only the stated number of whole parent questions in each choice section: ${JSON.stringify(plan.choiceSections)}. Produce every planned alternative allocated to this batch with distinct content and equal demand. Keep parent question identities and do not add another choice inside an option.`
+    : "";
+  return `USER-REVIEWED TEMPLATE. Layout is an Examly design, not an official fixed question count. Whole assessment: ${plan.totalMarks}${choices ? " achievable" : ""} marks, ${plan.durationMinutes} minutes.${choices} Write ONLY these parts: ${JSON.stringify(batch)}. Return JSON question rows with exact question_number, root_question_number, parent_question_number, context, separate assessed task, question_text, topic_tag, marks, question_type, private correct_answer. Single-select MCQs need four distinct options and one matching key. Required tables/graphs need consistent chart_data. Never reveal private answers in public resources.`;
 }
 export interface SavedTemplateContext {
   version: 1;

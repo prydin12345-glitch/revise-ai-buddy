@@ -4,6 +4,7 @@ import { LIBRARY_REVISION, sumLibraryMarks } from "./library-item-cache";
 import { loadLibraryQuestionMetadata } from "./library-question-metadata";
 import { workspaceUser, boundedQuery } from "./workspace-query-client";
 import type { ExamProgress } from "@/pages/MyExams";
+import { biologyPaperDisplay } from "./biology-paper-display";
 
 /** Read-only library preparation. Draft recovery/publication stays in the opened page. */
 export const examLibraryQuery = (store: WorkspaceStore) => boundedQuery({
@@ -92,10 +93,11 @@ export const examLibraryQuery = (store: WorkspaceStore) => boundedQuery({
               lastAccessed = new Date(submission.exam_started_at).toLocaleDateString('en-GB');
             }
 
+            const plan = biologyPaperDisplay(exam.generation_context)?.plan;
             progressMap.set(exam.id, {
               questionsCompleted,
               totalQuestions,
-              totalMarks: sumLibraryMarks((questionsData || []).filter(q => q.itemId === exam.id)),
+              totalMarks: plan?.choiceSections?.length ? plan.totalMarks : sumLibraryMarks(questionsData.filter(q => q.itemId === exam.id)),
               percentComplete,
               timeRemaining,
               lastAccessed,

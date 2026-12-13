@@ -24,7 +24,7 @@ import { templateFromPreset } from "../../supabase/functions/_shared/profile-bui
 import { proposeProfile } from "../../supabase/functions/_shared/profile-builder-service";
 import type { BuilderApi } from "@/lib/profile-builder-client";
 import { evidenceFingerprint } from "../../supabase/functions/_shared/profile-evidence";
-import { identitySchema } from "../../supabase/functions/_shared/profile-template";
+import { identitySchema, type ProfileTemplate } from "../../supabase/functions/_shared/profile-template";
 import { resolveRegisteredSource } from "../../supabase/functions/_shared/profile-source-registry";
 
 const localInspection = vi.hoisted(() => ({ inspect: vi.fn() }));
@@ -1677,7 +1677,7 @@ it("groups long assessment lists and shows the checked read for an unsupported q
   expect(screen.getByLabelText("Paper / component code")).toHaveValue("1C");
   fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
   fireEvent.click(await screen.findByRole("button", { name: "Read assessment" }));
-  expect(await screen.findByText(/Examly currently has no mock format for these question choices/)).toBeVisible();
+  expect(await screen.findByText(/clearly specifies how many are offered/)).toBeVisible();
   expect(screen.getByText("80", { exact: true })).toBeVisible();
   expect(screen.getByText("150 minutes")).toBeVisible();
   expect(screen.getByText("4", { selector: "dd" })).toBeVisible();
@@ -1687,6 +1687,76 @@ it("groups long assessment lists and shows the checked read for an unsupported q
   fireEvent.click(screen.getByRole("button", { name: "Choose another assessment" }));
   expect(await screen.findByRole("combobox", { name: "Choose an assessment" })).toHaveValue(tudors.id);
   expect(api.mock.calls.map(([input]) => input.action)).toEqual(["prepare_source", "answer_source", "advance_source"]);
+});
+
+it("resumes the checked History source, reviews the choice layout out of 80, and saves all three essays", async () => {
+  const jobId = crypto.randomUUID();
+  pending.read.mockResolvedValueOnce({ jobId });
+  const identity = identitySchema.parse({
+    ...builderInitialIdentity({ subject: "History", board: "AQA", level: "level3", region: "GB" }),
+    course: "7042", component: "1E", specificationVersion: "Version 1.6", tier: "not_tiered",
+  });
+  const heading = "1E Russia in the Age of Absolutism and Enlightenment";
+  const topic = "Peter the Great";
+  const essayChoice = "Section B – two from three essays (2 x 25 marks)";
+  const excerpt = [
+    "AQA A-level History 7042. This assessment is untiered. 80 marks. 150 minutes.", topic,
+    "Section A – one compulsory question linked to historical interpretations (30 marks). Three extracts will be provided.",
+    essayChoice,
+  ].join("\n");
+  const evidence = await ownerEvidence();
+  evidence.identity = identity;
+  evidence.documents[0] = {
+    ...evidence.documents[0], title: "Synthetic History specification", kind: "specification",
+    version: identity.specificationVersion, locations: [{ id: "brief", page: 1, section: "Assessment", text: excerpt }],
+  };
+  evidence.facts = { ...evidence.facts, marks: 80, durationMinutes: 150, topics: [topic],
+    calculator: "unknown", formats: ["long_form"], selection: "optional" };
+  evidence.claims = [
+    ["marks", "80 marks"], ["durationMinutes", "150 minutes"], ["topics", topic],
+    ["tier", "untiered"], ["formats", "essays"], ["selection", essayChoice],
+  ].map(([field, quote]) => ({ field, quote, documentId: "owner-doc", locationId: "brief", rule: "mandatory" }));
+  const essayGroup = (id: string, marks: number): ProfileTemplate["sections"][number]["groups"][number] => ({
+    id, parts: [{ id: `${id}-part`, topic, marks, response: "long_form", demand: "AO3", resource: "none" }],
+  });
+  const sectionA = essayGroup("extract", 30);
+  sectionA.parts[0] = { ...sectionA.parts[0], resource: "passage", passageCount: 3 };
+  const template: ProfileTemplate = { ...templateFixture(), identity, mode: "full_mock", marks: 80,
+    durationMinutes: 150, topics: [topic], calculator: "unknown", designDecisions: [], sections: [
+      { id: "A", title: "Section A", groups: [sectionA] },
+      { id: "B", title: "Section B", answerCount: 2, groups: ["essay-2", "essay-3", "essay-4"].map(id => essayGroup(id, 25)) },
+    ] };
+  const proposal = { proposalVersion: 1 as const, promptVersion: 1 as const, template,
+    origin: "source_backed_ai" as const, evidence, evidenceVersion: await evidenceFingerprint(evidence),
+    presetId: null, profileSettings: null };
+  const api = vi.fn<BuilderApi>(async input => {
+    const view = { jobId, mode: "full_mock" as const, identity, guidedAssessment: true as const,
+      assessmentConfirmed: true, assessmentName: heading, message: "History assessment checked",
+      progress: { completed: 1, total: 2 } };
+    if (input.action === "source_status") return { job: { ...view, stage: "ready", revision: 3,
+      assessmentFacts: { marks: 80, durationMinutes: 150, topicCount: 1 } } };
+    if (input.action === "confirm_source") return { job: { ...view, stage: "drafting", revision: 4 } };
+    if (input.action === "advance_source") return { job: { ...view, stage: "complete", revision: 5,
+      proposalId: jobId, proposal } };
+    if (input.action === "save") return { profile: { id: crypto.randomUUID() } };
+    throw Error(`Unexpected request ${String(input.action)}`);
+  });
+  render(<ExamProfileBuilder {...base} subjectName="History" examBoard="AQA" api={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume request" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review profile" }));
+  await screen.findByRole("region", { name: "AI exam profile editor" });
+  fireEvent.click(screen.getByRole("tab", { name: "Exam settings" }));
+  expect(screen.getByLabelText("Total marks")).toHaveValue(80);
+  expect(screen.getByText(/Students can earn 80 marks/)).toBeVisible();
+  fireEvent.click(screen.getByText("Question layout & advanced settings"));
+  expect(screen.getByText(/Answer 2 of 3 questions/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+  await waitFor(() => expect(pending.clear).toHaveBeenCalledWith("History", jobId));
+  expect(api.mock.calls.map(([input]) => input.action)).toEqual(["source_status", "confirm_source", "advance_source", "save"]);
+  expect(api.mock.calls.at(-1)?.[0].template).toMatchObject({ marks: 80, sections: [
+    expect.objectContaining({ title: "Section A" }),
+    expect.objectContaining({ title: "Section B", answerCount: 2, groups: [expect.any(Object), expect.any(Object), expect.any(Object)] }),
+  ] });
 });
 
 it("allows a detected assessment without a code to continue with the code left blank", async () => {

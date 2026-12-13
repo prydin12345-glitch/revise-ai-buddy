@@ -1,0 +1,252 @@
+// @vitest-environment node
+import { beforeAll, expect, it } from 'vitest';
+import { build } from 'esbuild';
+import vm from 'node:vm';
+import { compileTemplate, type ProfileTemplate } from '../functions/_shared/profile-template';
+import { responseParent as exam, responseUser as user } from './response-foundation-fixtures';
+import { templateFixture } from './profile-builder-fixtures';
+
+const template = templateFixture();
+template.mode = 'custom';
+template.identity = {
+  country: 'GB', educationSystem: 'UK', stage: 'Secondary', qualification: 'A-level',
+  subject: 'History', organisation: 'AQA', course: '7042', component: '1E',
+  specificationVersion: '1.6', tier: 'not_tiered',
+};
+template.topics = ['Absolutism'];
+template.calculator = 'unknown';
+template.marks = 80;
+template.durationMinutes = 150;
+const parts = (root: number, marks: number[]): ProfileTemplate['sections'][number]['groups'][number] => ({
+  id: `group-${root}`,
+  parts: marks.map((mark, index) => ({
+    id: `part-${root}-${index}`, topic: 'Absolutism', marks: mark, response: 'long_form', demand: 'AO2', resource: 'none',
+  })),
+});
+template.sections = [
+  { id: 'section-a', title: 'Section A', groups: [parts(1, [30])] },
+  { id: 'section-b', title: 'Section B', answerCount: 2, groups: [parts(2, [10, 15]), parts(3, [25]), parts(4, [25])] },
+];
+const plan = compileTemplate(template);
+const questionRows = (paper: ReturnType<typeof compileTemplate>) => paper.parts.map(part => ({
+  id: part.partId, exam_id: exam, root_question_number: part.parentId, question_number: part.questionNumber,
+  question_text: `Evaluate the distinct evidence for Question ${part.questionNumber}.`, marks: part.marks,
+  question_type: 'long_form', correct_answer: 'Award marks against the supported interpretation.',
+}));
+const questions = questionRows(plan);
+const names = ['question-response', 'get-exam-questions', 'submit-exam', 'generate-student-pdf'] as const;
+const modules = new Map<string, string>();
+beforeAll(async () => {
+  await Promise.all(names.map(async (name) => {
+    const built = await build({
+      entryPoints: [`supabase/functions/${name}/index.ts`], bundle: true, write: false, platform: 'node', format: 'cjs',
+      plugins: [{ name: 'runtime', setup(bundle) {
+        bundle.onResolve({filter:/^https:\/\//}, request => ({ path: request.path, namespace: 'runtime' }));
+        bundle.onLoad({filter:/.*/,namespace:'runtime'}, request => ({ loader:'js', contents:
+          request.path.includes('supabase-js') ? 'export const createClient=()=>globalThis.client;' :
+          request.path.includes('server.ts') ? 'export const serve=globalThis.capture;' : '' }));
+      } }],
+    });
+    modules.set(name, built.outputFiles[0].text);
+  }));
+});
+
+interface Options {
+  access?: boolean;
+  failedChoiceSave?: string;
+  conflict?: boolean;
+  splitClaim?: boolean;
+  graded?: boolean;
+  released?: boolean;
+  selection?: string[];
+  missingChoicePlan?: boolean;
+  optionalOnly?: boolean;
+}
+function harness(name: typeof names[number], options: Options = {}) {
+  const calls: Array<{ name: string; args: Record<string, any> }> = [];
+  const modelCalls: string[] = [];
+  const savedTemplate = options.optionalOnly ? { ...template, marks: 50, sections: [template.sections[1]] } : template;
+  const savedPlan = options.optionalOnly ? compileTemplate(savedTemplate) : plan;
+  const savedQuestions = options.optionalOnly ? questionRows(savedPlan) : questions;
+  const generationContext = {
+    context_version: 2, resolved_by: 'server',
+    profile_template: { version: 1, context: { template: savedTemplate, resolved_by: 'server', origin: 'model_knowledge_ai' }, plan: savedPlan },
+  };
+  const selected = options.selection ?? ['2', '4'];
+  const optionalParents = new Set(savedPlan.choiceSections?.flatMap(section => section.parentIds));
+  const counted = savedQuestions.filter(question => !optionalParents.has(question.root_question_number) || selected.includes(question.root_question_number));
+  const client = {
+    auth: { getUser: async () => ({ data: { user: { id: user } }, error: null }) },
+    rpc: async (method: string, args: Record<string, any>) => {
+      calls.push({ name: method, args });
+      if (method === 'exam_access_info')
+        return { data: { hasAccess: options.access ?? true, gradesReleased: options.released ?? true, deadline: null } };
+      if (method === 'save_exam_question_choices') {
+        if (options.failedChoiceSave) return { error: { code: options.failedChoiceSave, message: 'private SQL diagnostic' } };
+        return { data: options.conflict ? { selectedParentIds: selected, revision: 3, conflict: true }
+          : { selectedParentIds: args.p_selected_parent_ids, revision: args.p_expected_revision + 1 } };
+      }
+      if (method === 'claim_exam_responses') {
+        if (options.conflict) return { data: { state: 'choice_conflict', selectedParentIds: selected, choiceRevision: 3 } };
+        const ids = counted.map(question => question.id);
+        return { data: { state: 'claimed', token: 'test-claim', totalMarks: savedPlan.totalMarks,
+          selectedQuestionIds: options.splitClaim ? ids.filter(id => id !== 'part-2-1') : ids } };
+      }
+      if (method === 'reserve_ai_request') return { data: { allowed: true, usedToday: 1, usedInBurstWindow: 1 } };
+      if (method === 'finish_exam_responses') return { data: {
+        totalScore: args.p_results.reduce((sum: number, row: { score: number }) => sum + row.score, 0), totalMarks:savedPlan.totalMarks,
+      } };
+      return { data: null };
+    },
+    from(table: string) {
+      let single = false;
+      let op = 'read';
+      const query: any = {};
+      for (const key of ['select', 'eq', 'in', 'order', 'single', 'maybeSingle', 'insert', 'upsert', 'update']) {
+        query[key] = () => {
+          if (key === 'single' || key === 'maybeSingle') single = true;
+          if (key === 'update') op = 'update';
+          return query;
+        };
+      }
+      query.then = (resolve: any, reject: any) => {
+        let rows: unknown[] = [];
+        if (table === 'exams') rows = [{
+          id: exam, subject_id: 'History', user_id: user,
+          generation_context: options.missingChoicePlan ? null : generationContext,
+        }];
+        if (table === 'exam_questions') rows = savedQuestions;
+        if (table === 'exam_submissions') rows = op === 'update' ? [{ id: 'submission' }] : [{
+          status: options.graded ? 'graded' : 'in_progress', total_score: 38, total_marks: savedPlan.totalMarks,
+          exam_choice_selection: selected, exam_choice_revision: 3,
+        }];
+        if (table === 'student_answers') rows = savedQuestions.map(question => ({
+          question_id: question.id, answer_text: `Draft answer for ${question.question_number}`,
+          score: 9, feedback: `Feedback ${question.question_number}`, is_correct: false,
+        }));
+        return Promise.resolve({ data: single ? rows[0] ?? null : rows, error: null }).then(resolve, reject);
+      };
+      return query;
+    },
+  };
+  let handler!: (request: Request) => Promise<Response>;
+  vm.runInNewContext(modules.get(name)!, {
+    client, capture: (serve: typeof handler) => { handler = serve; }, Request, Response, Headers, AbortSignal, TextEncoder,
+    Deno: { env: { get: () => 'synthetic' } }, console: { log() {}, warn() {}, error() {} },
+    fetch: async (_url: string, init: RequestInit) => {
+      modelCalls.push(String(init.body));
+      return new Response(JSON.stringify({ choices: [{ message: { tool_calls: [{ function: {
+        name: 'grade_answer', arguments: JSON.stringify({ score: 4, feedback: 'Clear interpretation.', isCorrect: false }),
+      } }] } }] }));
+    },
+  });
+  const run = (body: Record<string, unknown>) => handler(new Request('https://examly.test', {
+    method: 'POST', headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }));
+  return { calls, modelCalls, run };
+}
+
+const save = { action:'save_exam_choices', source:'exam', parentId:exam, selectedParentIds:['2','4'], expectedRevision:2 };
+
+it('saves whole parent choices using the authenticated student and expected revision', async () => {
+  const h = harness('question-response');
+  const result = await h.run({ ...save, userId: 'other', marks: 105 });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual({ selectedParentIds: ['2', '4'], revision: 3 });
+  expect(h.calls).toEqual([
+    { name:'exam_access_info', args:{p_exam_id:exam,p_user_id:user} },
+    { name:'save_exam_question_choices', args:{p_exam_id:exam,p_user_id:user,p_selected_parent_ids:['2','4'],p_expected_revision:2} },
+  ]);
+});
+
+it('rejects foreign, duplicate, malformed and locked choice saves', async () => {
+  const foreign = harness('question-response', { access: false });
+  expect((await foreign.run(save)).status).toBe(403);
+  expect(foreign.calls.map(call => call.name)).toEqual(['exam_access_info']);
+  const invalid = harness('question-response');
+  for (const override of [{ selectedParentIds: ['2', '2'] }, { selectedParentIds: ['2(a)'] }, { expectedRevision: -1 }, { source: 'practice' }])
+    expect((await invalid.run({ ...save, ...override })).status).toBe(400);
+  expect(invalid.calls).toHaveLength(0);
+  const locked = await harness('question-response', { failedChoiceSave:'55P03' }).run(save);
+  expect(locked.status).toBe(409);
+  expect(await locked.text()).not.toContain('private SQL diagnostic');
+});
+
+it('returns persisted choice revisions on conflict without leaking the previous student drafts or grades', async () => {
+  const h = harness('question-response', { conflict:true });
+  const result = await h.run(save);
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual({ selectedParentIds: ['2', '4'], revision: 3, conflict:true });
+});
+
+it('loads the full printed pool and gives unselected review items neutral status and no grade', async () => {
+  const result = await harness('get-exam-questions', { graded:true }).run({ examId:exam });
+  expect(result.status).toBe(200);
+  const response = await result.json();
+  expect(response).toMatchObject({ choiceSections:plan.choiceSections, choiceTotalMarks:80, selectedParentIds:['2','4'], choiceRevision:3 });
+  expect(response.questions.map((question: Record<string, unknown>) => [question.question_number, question.countsTowardsResult]))
+    .toEqual([['1',true],['2(a)',true],['2(b)',true],['3',false],['4',true]]);
+  expect(response.existingAnswers.find((answer: Record<string, unknown>) => answer.question_id === 'part-3-0')).toMatchObject({
+    answer_text:'Draft answer for 3', score:null, feedback:null, is_correct:null,
+  });
+  expect(response.submission).not.toHaveProperty('exam_choice_selection');
+});
+
+it('projects only public choice instructions and achievable marks for a printable exam', async () => {
+  const result = await harness('generate-student-pdf').run({ contentType: 'exam', contentId: exam });
+  expect(result.status).toBe(200);
+  const { pdfData } = await result.json();
+  expect(pdfData).toMatchObject({ choiceSections: plan.choiceSections, totalMarks: 80, durationMinutes: 150 });
+  expect(pdfData.questions).toHaveLength(plan.partCount);
+  expect(JSON.stringify(pdfData)).not.toMatch(/generation_context|correct_answer|supported interpretation/);
+});
+
+it('keeps unreleased results and answer keys private even with saved optional choices', async () => {
+  const result = await harness('get-exam-questions', { graded:true, released:false }).run({ examId:exam });
+  expect(result.status).toBe(200);
+  const response = await result.json();
+  expect(response).toMatchObject({ scoresHidden:true, selectedParentIds:['2','4'], choiceTotalMarks:80,
+    submission:{total_score:null,total_marks:null} });
+  expect(response.questions.every((question: Record<string, unknown>) =>
+    !Object.hasOwn(question, 'correct_answer') && !Object.hasOwn(question, 'response_result'))).toBe(true);
+  expect(response.existingAnswers.every((answer: Record<string, unknown>) => answer.score === null && answer.feedback === null)).toBe(true);
+});
+
+it.each([{selection:['2','4']}, {selection:['2']}, {selection:[]}])('marks only eligible printed questions, preserving an 80-mark denominator with selection $selection', async ({selection}) => {
+  const h = harness('submit-exam', { selection });
+  const result = await h.run({ examId: exam, expectedChoiceRevision:3, selectedParentIds:['2','3','4'] });
+  expect(result.status).toBe(200);
+  const eligible = questions.filter(question => question.root_question_number === '1' || selection.includes(question.root_question_number));
+  expect(await result.json()).toMatchObject({ totalMarks:80, totalScore:4*eligible.length });
+  expect(h.calls.find(call => call.name === 'claim_exam_responses')?.args.p_expected_choice_revision).toBe(3);
+  expect(h.calls.find(call => call.name === 'finish_exam_responses')?.args.p_results.map((row: Record<string, unknown>) => row.question_id))
+    .toEqual(eligible.map(question => question.id));
+  expect(h.modelCalls).toHaveLength(eligible.length);
+  expect(h.modelCalls.join('\n')).not.toContain('Draft answer for 3');
+});
+
+it('rejects changed choices before paying for marking', async () => {
+  const h = harness('submit-exam', { conflict:true });
+  const result = await h.run({ examId:exam, expectedChoiceRevision:2 });
+  expect(result.status).toBe(409);
+  expect(await result.json()).toMatchObject({ choiceConflict:true });
+  expect(h.modelCalls).toHaveLength(0);
+  expect(h.calls.map(call => call.name)).toEqual(['exam_access_info','claim_exam_responses']);
+});
+
+it('finishes an all-optional attempt with no choices at zero out of the achievable marks', async () => {
+  const h = harness('submit-exam', { optionalOnly:true, selection:[] });
+  const result = await h.run({ examId:exam, expectedChoiceRevision:0 });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ totalMarks:50,totalScore:0,percentage:0 });
+  expect(h.modelCalls).toHaveLength(0);
+  expect(h.calls.find(call => call.name === 'finish_exam_responses')?.args.p_results).toEqual([]);
+});
+
+it.each([{splitClaim:true},{missingChoicePlan:true}])('cannot mark incomplete or unauthorised choice claims (%j)', async options => {
+  const h = harness('submit-exam', options);
+  expect((await h.run({examId:exam,expectedChoiceRevision:3})).status).toBe(503);
+  expect(h.modelCalls).toHaveLength(0);
+  expect(h.calls.some(call => call.name === 'finish_exam_responses')).toBe(false);
+  expect(h.calls.some(call => call.name === 'fail_exam_marking')).toBe(true);
+});

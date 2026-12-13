@@ -21,6 +21,7 @@ import {
 import {
   validateEvidence,
   validateEvidenceTemplate,
+  verifiedOptionalLayout,
   evidenceFingerprint,
   parseOwnerDocument,
   EXTRACTION_SYSTEM,
@@ -381,15 +382,19 @@ export async function proposeProfile(
       );
     if (evidence?.conflicts.length)
       throw Error("Resolve conflicting source evidence before drafting.");
+    const optionalLayout = evidence ? verifiedOptionalLayout(evidence) : null;
+    if (evidence?.facts.selection === "optional" && !optionalLayout)
+      throw Error("Add source instructions showing the required question choices and marks.");
     const payload = {
       schema: z.toJSONSchema(templateSchema),
       identity: input.identity,
       mode: input.mode,
       evidence: evidence ? { ...evidence, topicDetails: undefined } : null,
+      ...(optionalLayout ? { verifiedOptionalLayout: optionalLayout } : {}),
       unverified: input.unverified,
       limits: {
         maxParts: 50,
-        supportedResources: ["none", "data_table", "graph"],
+        supportedResources: optionalLayout ? ["none", "data_table", "graph", "passage"] : ["none", "data_table", "graph"],
       },
     };
     let raw = await model(PROPOSAL_SYSTEM, payload),
