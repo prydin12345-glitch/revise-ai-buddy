@@ -25,6 +25,18 @@ const conditionalChoice = new RegExp(`\\b(?:(?:not|up to|at most|at least|no mor
 
 const count = (s: string) => /^\d+$/.test(s) ? Number(s) : numberWords.indexOf(s) + 1;
 
+const stimulusSection = "((?:section|part) (?:[a-z]|\\d{1,2}))";
+const stimulusLabel = "(?:mandatory|compulsory) (?:written )?(?:stimulus|extract) section";
+const stimulusExtractCount = "(" + number + ") (?:written |historical |source )?extracts?";
+const stimulusMarks = "(?: \\((\\d{1,2}) marks?\\))?";
+const stimulusNote = new RegExp(
+  "^" + stimulusSection + " is a " + stimulusLabel + " (?:requiring|with) " + stimulusExtractCount + stimulusMarks + "\\.?$",
+);
+const compulsoryStimulusNote = new RegExp(
+  "^" + stimulusLabel + ": " + stimulusSection + " contains (?:one|a|1) compulsory question" +
+  "(?: linked to historical interpretations)? (?:where|and) " + stimulusExtractCount + " will be provided" + stimulusMarks + "\\.?$",
+);
+
 export interface VerifiedChoiceSection {
   section: string;
   answerCount: number;
@@ -49,6 +61,24 @@ interface ChoicePassage {
 export interface CompulsorySourceSection {
   section: string;
   marks: number;
+}
+
+/** A model may mislabel a supported written stimulus as a conflict. Only
+ * discard complete notes whose stated rules are all verified. */
+export function isVerifiedWrittenStimulusNote(
+  note: string,
+  extracts: WrittenExtractSection[],
+  compulsory: CompulsorySourceSection[],
+): boolean {
+  const text = foldSourceText(note);
+  const compulsoryMatch = text.match(compulsoryStimulusNote);
+  const match = compulsoryMatch ?? text.match(stimulusNote);
+  if (!match) return false;
+  const [, heading, extractCount, marks] = match;
+  const section = sourceSectionName(heading);
+  if (!extracts.some(rule => rule.section === section && rule.passageCount === count(extractCount))) return false;
+  if (!compulsoryMatch && marks === undefined) return true;
+  return compulsory.some(rule => rule.section === section && (marks === undefined || rule.marks === Number(marks)));
 }
 
 function sectionPassages(text: string) {

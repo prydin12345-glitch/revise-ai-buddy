@@ -11,6 +11,60 @@ import { scopeDocumentQualification } from "./profile-document-index.ts";
 const REF_WORD =
   /^(?:(?:sections?|topics?|units?|modules?|chapters?|content|parts?)\s*)?/i;
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+const numberedTopic = /^(sections?|topics?|units?|modules?|chapters?|parts?)\s+(\d{1,2}(?:\.\d{1,2}){0,2})(.*)$/i;
+const topicTitle = /^[ \t]*[:\u2013\u2014-][ \t]*(\p{L}.*)$/u;
+
+function numberedTopicParts(text: string) {
+  const match = text.trim().match(numberedTopic);
+  if (!match) return null;
+  const [, word, ref, suffix] = match;
+  return { key: `${word.toLowerCase().replace(/s$/, "")} ${ref}`, suffix: suffix.trim() };
+}
+
+function bareTopicKey(text: string) {
+  const parts = numberedTopicParts(text);
+  return parts?.suffix === "" ? parts.key : null;
+}
+
+function numberedTopicHeading(text: string) {
+  const parts = numberedTopicParts(text);
+  const title = parts?.suffix.match(topicTitle)?.[1];
+  return parts && title ? { key: parts.key, title: foldSourceText(title) } : null;
+}
+
+const stripTopicBullet = (line: string) => line.replace(/^\s*[●•▪◦]\s*/, "");
+
+function verifiedNumberedName(evidence: ProfileEvidence, label: string, documentId?: string, page?: number) {
+  const key = bareTopicKey(label);
+  if (!key) return false;
+  const topics = new Set(evidence.facts.topics.map(foldSourceText));
+  const candidates = new Set(evidence.facts.topics.flatMap(topic => {
+    const heading = numberedTopicHeading(topic);
+    return heading?.key === key ? [heading.title] : [];
+  }));
+  let verified = false;
+  for (const claim of evidence.claims) {
+    if (claim.field !== "topics" || claim.rule !== "mandatory" || (documentId && claim.documentId !== documentId)) continue;
+    const source = evidence.documents.find(document => document.id === claim.documentId);
+    const location = source?.locations.find(loc => loc.id === claim.locationId);
+    if (source?.authority !== "owner_supplied" || source.state !== "active" || !location ||
+        (page !== undefined && page !== location.page) || !sourceTextIncludes(location.text, claim.quote)) continue;
+    // A complete heading can appear within a multiline citation. A short name
+    // needs the complete numbered heading in the same verified location.
+    const quoteLines = claim.quote.split(/\r?\n/).map(stripTopicBullet);
+    const quotedNames = new Set(quoteLines.map(foldSourceText));
+    for (const name of [...quoteLines, ...location.text.split(/\r?\n/).map(stripTopicBullet)]) {
+      const heading = numberedTopicHeading(name);
+      if (heading?.key !== key) continue;
+      const fullName = foldSourceText(name);
+      if ((!quotedNames.has(fullName) && !quotedNames.has(heading.title)) ||
+          (!topics.has(fullName) && !topics.has(heading.title))) continue;
+      candidates.add(heading.title);
+      verified = true;
+    }
+  }
+  return verified && candidates.size === 1;
+}
 
 function stripHints(topic: string) {
   const hints: string[] = [];
@@ -197,18 +251,7 @@ export function expandSectionTopics(
     if (!isSectionReferenceTopic(label)) continue;
     // A literal named label already carries its numbering. Do not ask for
     // another page solely because the reader also returned its bare alias.
-    const refs = parseSectionRefs(label);
-    const word = label.match(/^(topics?|sections?|units?|modules?|chapters?|parts?)\b/i)?.[1]
-      .replace(/s$/i, "");
-    const named = word && refs?.every(ref => {
-      const pattern = new RegExp(`^${esc(word)}s?\\s*${esc(ref)}(?![.\\d])\\s*[:\\u2013\\u2014-]\\s*\\S`, "i");
-      const candidates = e.facts.topics.filter(topic => pattern.test(topic) && !isSectionReferenceTopic(topic));
-      return candidates.length === 1 && e.claims.some(c => c.field === "topics" &&
-        sourceTextIncludes(candidates[0], c.quote) && sourceTextIncludes(c.quote, candidates[0]) &&
-        e.documents.some(d => d.authority === "owner_supplied" && d.id === c.documentId &&
-          d.locations.some(l => l.id === c.locationId && sourceTextIncludes(l.text, c.quote))));
-    });
-    if (named) {
+    if (verifiedNumberedName(e, label)) {
       e.facts.topics.splice(e.facts.topics.indexOf(label), 1);
       continue;
     }
@@ -314,6 +357,47 @@ function findTopicHeading(
   return consistentHeading(found);
 }
 
+function sectionPointers(text: string) {
+  return [...text.matchAll(
+    /\b(?:sections?|topics?|units?|modules?|chapters?|parts?)\s+\d{1,2}(?:\.\d{1,2}){0,2}(?:\s*(?:[-\u2013\u2014]|to|through|,|;|&|and)\s*\d{1,2}(?:\.\d{1,2}){0,2})*(?:\s*\([^)]{1,120}\))?/gi,
+  )].filter(match => {
+    // A single numbered heading is a name. A range remains a scope rule
+    // even when the source labels it "Sections 1–2 – Pure Mathematics".
+    const restOfLine = text.slice(match.index! + match[0].length).split(/\r?\n/, 1)[0];
+    return !bareTopicKey(match[0]) || !topicTitle.test(restOfLine);
+  }).map(match => match[0]);
+}
+
+function citedAssessments(text: string) {
+  const pairedPapers = [...text.matchAll(/\bpapers?\s+(\d+[a-z]?)\s+(?:and|&)\s+(?:paper\s+)?(\d+[a-z]?)\b/gi)];
+  return [...new Set([
+    ...[...text.matchAll(/\b(?:paper|unit|component|assessment)\s*[0-9]+[a-z]?\b/gi)]
+      .map(match => foldSourceText(match[0]).replace(/\s+/g, "")),
+    ...pairedPapers.flatMap(([, first, second]) => [`paper${first.toLowerCase()}`, `paper${second.toLowerCase()}`]),
+  ])];
+}
+
+function sharedPaperAssessment(text: string, assessments: string[]) {
+  if (assessments.length !== 2 || assessments.some(name => !name.startsWith("paper")) ||
+      /\b(?:not|never|different|except|excluding|unless)\b/i.test(text)) return null;
+  const membership = /\b(?:papers?\s+(\d+[a-z]?)\s+(?:and|&)\s+(?:paper\s+)?(\d+[a-z]?)|both\s+papers)\b/gi;
+  const sharedRule = /^\s*(?:(?:each\s+)?(?:may|can|will)\s+)?(?:(?:assess|cover|test|use|share|have)\s+(?:the\s+)?(?:same|common|shared)\s+(?:syllabus\s+)?content\b|(?:contain|include)\s+questions\s+on\s+any\s+topics?\s+from\s+[^.!?;]{1,120}\bcontent\b)/i;
+  const explicit = [...text.matchAll(membership)].some(match => {
+    const [, first, second] = match;
+    return (!first || new Set([first, second]).size === 2 && [first, second].every(number => assessments.includes(`paper${number.toLowerCase()}`))) &&
+      sharedRule.test(text.slice(match.index! + match[0].length));
+  });
+  if (!explicit) return null;
+  // A shared-content sentence cannot override separately assigned ranges.
+  const individualHeadings = [...text.matchAll(/(?:^|\n)[ \t]*(?:[●•][ \t]*)?paper\s*\d+[a-z]?\b[ \t]*(?:(?:[:\u2013\u2014-][^\r\n]*)?\r?\n|[:\u2013\u2014-][^\r\n]*$)/gi)];
+  if (individualHeadings.some(heading => {
+    if (sectionPointers(heading[0]).length) return true;
+    const nextLine = text.slice(heading.index! + heading[0].length).split(/\r?\n/, 1)[0];
+    return sectionPointers(nextLine).length > 0;
+  })) return null;
+  return [...assessments].sort().join("+");
+}
+
 /** Literal section pointers in one selected-assessment passage, not all content headings. */
 function citedSectionScope(
   evidence: ProfileEvidence,
@@ -323,15 +407,6 @@ function citedSectionScope(
   const labels = new Set<string>();
   let ambiguousQuote = false;
   const passages: Array<{ locationId: string; assessments: string[] }> = [];
-  const pointers = (text: string) =>
-    [
-      ...text.matchAll(
-        /\b(?:sections?|topics?|units?|modules?|chapters?|parts?)\s+\d{1,2}(?:\.\d{1,2}){0,2}(?:\s*(?:[-\u2013\u2014]|to|through|,|;|&|and)\s*\d{1,2}(?:\.\d{1,2}){0,2})*(?:\s*\([^)]{1,120}\))?/gi,
-      ),
-    // "Topic 1 – Proof" is a named heading, not a separate mandatory
-    // section pointer. Treating each heading as a range invents conflicts.
-    ].filter(match => !/^\s*[:\u2013\u2014-]\s*\p{L}/u.test(text.slice(match.index! + match[0].length)))
-      .map((match) => match[0]);
   for (const claim of evidence.claims) {
     if (
       claim.field !== "topics" ||
@@ -342,17 +417,15 @@ function citedSectionScope(
       .find((document) => document.id === documentId)
       ?.locations.find((candidate) => candidate.id === claim.locationId);
     if (!location || !sourceTextIncludes(location.text, claim.quote)) continue;
-    const quoted = pointers(claim.quote);
-    const literalPointers = pointers(location.text);
-    const assessmentNames = [...new Set(
-      [...location.text.matchAll(/\b(?:paper|unit|component|assessment)\s*[0-9]+[a-z]?\b/gi)]
-        .map((match) => foldSourceText(match[0]).replace(/\s+/g, "")),
-    )];
+    const quoted = sectionPointers(claim.quote);
+    const literalPointers = sectionPointers(location.text);
+    const assessmentNames = citedAssessments(location.text);
+    const sharedAssessment = sharedPaperAssessment(location.text, assessmentNames);
     const contentBlock = location.text.match(
       /(?:^|\n)\s*(?:what['\u2019]s assessed|what is assessed|content overview|assessed content|topics assessed)\s*:?\s*\n([\s\S]*?)(?=\n\s*(?:assessed|questions|instructions|assessment objectives|time allowed|duration)\s*:?\s*(?:\n|$)|$)/i,
     );
-    const governingPointers = assessmentNames.length === 1 && contentBlock
-      ? pointers(contentBlock[1])
+    const governingPointers = (assessmentNames.length === 1 || sharedAssessment) && contentBlock
+      ? sectionPointers(contentBlock[1])
       : [];
     const candidates = governingPointers.length ? governingPointers : quoted.length ? quoted.flatMap((label) => {
       // A model can quote the start of a range literally. Preserve the whole
@@ -364,19 +437,24 @@ function citedSectionScope(
           quotedRefs?.every((ref) => refs?.includes(ref));
       });
       if (new Set(matches.map(foldSourceText)).size > 1) ambiguousQuote = true;
-      return matches.length ? matches : [label];
+      if (matches.length) {
+        // A bare quote can be a shortened copy of a named line stored as its
+        // own location. Only treat it as a pointer if the physical page also
+        // contains that scope rule, or the number has no verified full name.
+        const fragment = bareTopicKey(location.text) === bareTopicKey(label) && bareTopicKey(label) !== null;
+        if (!fragment) return matches;
+        const physicalPage = pages.filter(page => page.page === location.page);
+        if (!physicalPage.length || physicalPage.some(page => sectionPointers(page.text).some(pointer =>
+          foldSourceText(pointer).startsWith(foldSourceText(label))))) return matches;
+      }
+      return verifiedNumberedName(evidence, label, documentId, location.page ?? undefined) ? [] : matches.length ? matches : [label];
     }) : literalPointers;
     const distinct = [...new Set(candidates.map((candidate) => candidate.trim()))];
     if (!distinct.length) continue;
     distinct.forEach((label) => labels.add(label));
-    // Only an explicit common-content statement can make a single passage
-    // authoritative for multiple papers. Merely mentioning siblings cannot.
-    const sharedContent = /\b(?:same|common|shared)\s+(?:syllabus\s+)?content\b|\bcontent\s+(?:is\s+)?(?:the\s+)?same\b/i.test(location.text) &&
-      !/\b(?:not|never|different|except|excluding|unless)\b/i.test(location.text) &&
-      /\b(?:papers?\s*\d+[a-z]?\s+(?:and|&)\s+(?:paper\s*)?\d+[a-z]?|both\s+papers)\b/i.test(location.text);
     passages.push({
       locationId: location.id,
-      assessments: sharedContent ? [] : assessmentNames,
+      assessments: sharedAssessment ? [sharedAssessment] : assessmentNames,
     });
   }
   if (!labels.size) return null;

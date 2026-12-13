@@ -1,16 +1,19 @@
 // @vitest-environment node
 import { expect, it, vi } from "vitest";
-import { advanceSourceJob, prepareSourceJob, recoverChoiceEvidence, type SourceJobDeps } from "../functions/_shared/profile-builder-jobs";
+import { advanceSourceJob, prepareSourceJob, type SourceJobDeps } from "../functions/_shared/profile-builder-jobs";
 import { validateEvidence, verifiedOptionalLayout } from "../functions/_shared/profile-evidence";
 import { ownerEvidence } from "./profile-builder-fixtures";
 import { memoryJobStore, ownerKey } from "./profile-builder-jobs-fixtures";
 
 const owner = "96000000-0000-4000-8000-000000000001";
-const rules = "Section A – one compulsory question (30 marks). Three extracts will be provided.\nSection B – answer two of the three essays (2 x 25 marks).";
+const rules = "Section A – one compulsory question linked to historical interpretations (30 marks). Three extracts will be provided.\nSection B – answer two of the three essays (2 x 25 marks).";
+const stimulusNote = "Section A is a mandatory stimulus section requiring three written extracts.";
+const reportedStimulusNote = "Mandatory stimulus section: Section A contains one compulsory question linked to historical interpretations where three extracts will be provided (30 marks).";
 
-async function historyReading(invented = false) {
+async function historyReading({ invented = false, conflict = stimulusNote, additionalRule = "" } = {}) {
+  const assessmentRules = additionalRule ? rules.replace("\nSection B", ` ${additionalRule}\nSection B`) : rules;
   const source = ["AQA A-level History (7042)", "1A The Age of the Crusades", "80 marks", "Written exam: 2 hours 30 minutes",
-    "Crusader government", "Supporting context. ".repeat(80), rules].join("\n");
+    "Crusader government", "Supporting context. ".repeat(80), assessmentRules].join("\n");
   const memory = memoryJobStore(), requestId = crypto.randomUUID();
   const model = vi.fn<SourceJobDeps["model"]>(async (_system, raw: any) => {
     const document = raw.documents[0];
@@ -25,7 +28,7 @@ async function historyReading(invented = false) {
     evidence.claims = [["marks", "80 marks"], ["durationMinutes", "Written exam: 2 hours 30 minutes"],
       ["topics", "Crusader government"], ["selection", "answer two of the three essays"], ["formats", "three essays"]]
       .map(([field, quote]) => ({ field, quote, documentId: document.id, locationId: "long", rule: "mandatory" as const }));
-    evidence.conflicts = ["Section A is a mandatory stimulus section requiring three written extracts."];
+    evidence.conflicts = [conflict];
     return { value: { evidence, identityClaims: [{ field: "course", documentId: document.id, locationId: "long", quote: "7042" }] },
       promptTokens: 1, completionTokens: 1 };
   });
@@ -37,8 +40,8 @@ async function historyReading(invented = false) {
   return { deps, memory, model, requestId, source };
 }
 
-it("reads an oversized literal History passage with early and late citations without a second call", async () => {
-  const r = await historyReading();
+it.each([stimulusNote, reportedStimulusNote])("reads an oversized History passage and recovers a verified note: %s", async conflict => {
+  const r = await historyReading({ conflict });
   const result = await advanceSourceJob(owner, r.requestId, r.deps);
   expect(result, JSON.stringify(result)).toMatchObject({ stage: "ready" });
   const evidence = r.memory.records.get(ownerKey(owner, r.requestId))!.data.evidence!;
@@ -53,19 +56,27 @@ it("reads an oversized literal History passage with early and late citations wit
 });
 
 it("does not hide invented text at the end of an oversized location", async () => {
-  const r = await historyReading(true);
+  const r = await historyReading({ invented: true });
   const result = await advanceSourceJob(owner, r.requestId, r.deps);
   expect(result.stage).not.toBe("ready");
   expect(result.validationIssues).toEqual([expect.objectContaining({ code: "unmatched_quote" })]);
   expect(r.memory.records.get(ownerKey(owner, r.requestId))!.data.evidence).toBeNull();
 });
 
-it.each(["Section A is a mandatory stimulus section with photographs.", "Section A is a mandatory stimulus section with conflicting extract counts.",
-  "Section B is a mandatory stimulus section requiring three extracts."])("retains a real or unverified stimulus conflict: %s", async conflict => {
-  const r = await historyReading();
+it.each([
+  { conflict: "Section A is a mandatory stimulus section with photographs." },
+  { conflict: "Section A is a mandatory stimulus section with conflicting extract counts." },
+  { conflict: "Section B is a mandatory stimulus section requiring three extracts." },
+  { conflict: "Section A is a mandatory stimulus section requiring four written extracts." },
+  { conflict: "Mandatory stimulus section requiring three written extracts." },
+  { conflict: reportedStimulusNote.replace("30 marks", "50 marks") },
+  { conflict: "Section A is a mandatory stimulus section requiring three extracts, and Section B has an alternate route." },
+  { conflict: "Section A is a mandatory stimulus section requiring three written extracts and a map.",
+    additionalRule: "Students must also use the supplied map." },
+])("retains a real or unverified stimulus conflict: $conflict", async ({ conflict, additionalRule }) => {
+  const r = await historyReading({ conflict, additionalRule });
   await advanceSourceJob(owner, r.requestId, r.deps);
   const data = r.memory.records.get(ownerKey(owner, r.requestId))!.data;
-  const evidence = structuredClone(data.evidence!);
-  evidence.conflicts = [conflict];
-  expect(recoverChoiceEvidence(evidence, data).conflicts).toEqual([conflict]);
+  expect(data.evidence?.conflicts).toEqual([conflict]);
+  expect(data.needs).toContain("The source contains conflicting or unsupported assessment requirements. Review its assessment structure.");
 });

@@ -53,7 +53,15 @@ it.each([
   expect(resolveCatalogueTier({ ...identity, ...selection })).toBeNull();
 });
 
-it.each([false, true])("keeps the documented Maths full mock through tier and duplicate-topic checks (%s)", async numberedAliases => {
+it.each(["names", "numbered names and duplicates", "short quotes", "short names and duplicates", "separate numbered aliases", "long numbered listing"])(
+  "keeps the documented Maths full mock through tier and duplicate-topic checks (%s)", async citations => {
+  const shortNames = citations === "long numbered listing" ? [
+    "Proof", "Algebra and functions", "Coordinate geometry in the (x, y) plane", "Sequences and series", "Trigonometry",
+    "Exponentials and logarithms", "Differentiation", "Integration", "Numerical methods", "Vectors",
+  ] : ["Proof", "Algebra and functions"];
+  const bareAliases = shortNames.map((_, index) => `Topic ${index + 1}`);
+  const fullNames = shortNames.map((topic, index) => `${bareAliases[index]} – ${topic}`);
+  const longListing = fullNames.map(name => `• ${name}`).join("\n");
   const source = [
     "Pearson Edexcel Level 3 Advanced GCE in Mathematics (9MA0)",
     "Qualification at a glance",
@@ -65,8 +73,9 @@ it.each([false, true])("keeps the documented Maths full mock through tier and du
     "Short structured answers.",
     "Students must answer all questions.",
     "Calculators can be used in the assessment.",
-    "• Topic 1 – Proof",
-    "• Topic 2 – Algebra and functions",
+    ...fullNames.map(name => `• ${name}`),
+    "• Paper 1 and Paper 2 may contain questions on any topics from the Pure Mathematics",
+    "content.",
     "• Paper 2 only: 60 minutes are reserved for the investigation.",
     "Paper 3: Statistics and Mechanics (*Paper code: 9MA0/03)",
     "75 marks",
@@ -82,29 +91,28 @@ it.each([false, true])("keeps the documented Maths full mock through tier and du
     expect(payload.identity).toMatchObject({ course: "9MA0", component: "9MA0/01", tier: null });
     const references = [
       ["marks", "100 marks"], ["durationMinutes", "2-hour written examination"],
-      ["topics", "Proof"], ["topics", "Algebra and functions"], ["formats", "Short structured answers."],
+      ["formats", "Short structured answers."],
       ["selection", "Students must answer all questions."], ["calculator", "Calculators can be used in the assessment."],
+      ...(citations === "long numbered listing" ? [longListing] : citations === "names" || citations.startsWith("short") ? shortNames : fullNames)
+        .map(quote => ["topics", quote]),
+      ...(citations === "names" ? [] : bareAliases.map(quote => ["topics", quote])),
     ];
     const e = await ownerEvidence();
     e.identity = payload.identity;
     e.documents[0] = {
       ...e.documents[0], id: document.id, checksum: document.checksum, kind: "specification",
       version: payload.identity.specificationVersion,
-      locations: references.map(([, quote], index) => ({
-        id: `section-${index}`, page: shared.page, text: quote, section: "Assessment",
+      locations: references.map(([field, quote], index) => ({
+        id: `section-${index}`, page: shared.page, section: "Assessment",
+        text: field !== "topics" || (citations === "separate numbered aliases" && bareAliases.includes(quote))
+          ? quote : shared.text,
       })),
     };
+    const namedTopics = citations === "names" || citations === "short names and duplicates" ? shortNames : fullNames;
     e.facts = {
       ...e.facts, marks: 100, durationMinutes: 120, tier: null, calculator: "allowed",
-      topics: ["Proof", "Algebra and functions"],
+      topics: citations === "names" ? shortNames : [...namedTopics, ...bareAliases],
     };
-    if (numberedAliases) {
-      e.facts.topics = ["Topic 1 – Proof", "Topic 1", "Topic 2 – Algebra and functions", "Topic 2"];
-      references.filter(([field]) => field === "topics").forEach(reference => {
-        reference[1] = reference[1] === "Proof" ? "Topic 1 – Proof" : "Topic 2 – Algebra and functions";
-      });
-      e.documents[0].locations.forEach((location, index) => { location.text = references[index][1]; });
-    }
     e.claims = references.map(([field, quote], index) => ({
       field, quote, documentId: document.id, locationId: `section-${index}`, rule: "mandatory",
     }));
@@ -126,10 +134,12 @@ it.each([false, true])("keeps the documented Maths full mock through tier and du
   const ready = await advanceSourceJob(owner, requestId, deps);
   expect(ready, JSON.stringify(ready)).toMatchObject({
     stage: "ready", mode: "full_mock", identity: { tier: "not_tiered" },
-    assessmentFacts: { marks: 100, durationMinutes: 120, topicCount: 2 },
+    assessmentFacts: { marks: 100, durationMinutes: 120, topicCount: shortNames.length },
     reviewedFacts: { tier: { value: "not_tiered", courseId: "ofqual_gce_pearson_edexcel_alevel_9ma0" } },
   });
   expect(ready.missingItems).toBeUndefined();
   expect(model).toHaveBeenCalledOnce();
-  expect(memory.records.get(ownerKey(owner, requestId))!.data.evidence!.claims.some(claim => claim.field === "tier")).toBe(false);
+  const evidence = memory.records.get(ownerKey(owner, requestId))!.data.evidence!;
+  expect(evidence.claims.some(claim => claim.field === "tier")).toBe(false);
+  expect(evidence.facts.topics).toEqual(citations === "names" || citations === "short names and duplicates" ? shortNames : fullNames);
 });

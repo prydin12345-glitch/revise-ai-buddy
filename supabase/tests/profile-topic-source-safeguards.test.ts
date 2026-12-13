@@ -45,14 +45,19 @@ async function selectedPaper(topics: string[]) {
 
 describe("topic recovery preserves the selected paper scope", () => {
   it("removes only bare aliases fully covered by literal numbered topic names", async () => {
-    const { evidence } = await selectedPaper(["Topic 1", "Topic 1 – Proof", "Topic 2", "Topics 1 - 2"]);
-    evidence.documents[0].locations[0].text = "Paper 1\nTopic 1 – Proof\nTopic 2";
+    const { evidence } = await selectedPaper(["Topic 1", "Topic 1 – Proof", "Topic 1 (Statistics)", "Topic 2", "Topics 1 - 2"]);
+    evidence.documents[0].locations[0].text = "Paper 1\nTopic 1 – Proof\nTopic 1 (Statistics)\nTopic 2";
     evidence.claims = [{ field: "topics", documentId: evidence.documents[0].id,
       locationId: "assessment", quote: "Topic 1 – Proof", rule: "mandatory" }];
     expect(expandSectionTopics(evidence, []).facts.topics).toEqual([
-      "Topic 1 – Proof", "Topic 2", "Topics 1 - 2",
+      "Topic 1 – Proof", "Topic 1 (Statistics)", "Topic 2", "Topics 1 - 2",
     ]);
+    evidence.claims[0].quote = "Proof";
+    expect(expandSectionTopics(evidence, []).facts.topics).not.toContain("Topic 1");
+    evidence.documents[0].locations[0].text = "Proof and statistics";
+    expect(expandSectionTopics(evidence, []).facts.topics).toContain("Topic 1");
     evidence.claims[0].quote = "Topic 1";
+    evidence.documents[0].locations[0].text = "Topic 1 – Proof";
     expect(expandSectionTopics(evidence, []).facts.topics).toContain("Topic 1");
   });
 
@@ -67,6 +72,40 @@ describe("topic recovery preserves the selected paper scope", () => {
       { page: 11, text: "A-level\n3.1 Measurements and their errors\n3.2 Particles and radiation\n3.8 Nuclear physics" },
     ] }], { qualification: "A-level", course: "7408" });
     expect(result.evidence.conflicts.length).toBe(shared ? 0 : 1);
+  });
+  it("recognizes the actual Pearson-style wording as an explicit shared rule", async () => {
+    const { evidence } = await selectedPaper(["Measurements and their errors"]);
+    const passage = "Paper 1 and Paper 2 may contain questions on any topics from the Pure Mathematics\ncontent.\nSections 1 - 2 and Section 8";
+    evidence.documents[0].locations[0].text = passage;
+    evidence.claims.push({ ...evidence.claims[0], quote: "Section 8" });
+    const result = reconcileTopics(evidence, [{ id: evidence.documents[0].id, pages: [{ page: 9, text: passage }] }],
+      { qualification: "A-level", course: "7408" });
+    expect(result.evidence.conflicts).toEqual([]);
+  });
+  it.each([
+    "Papers 1 and 2: Sections 1 - 2.\nPaper 3: Sections 3 - 4.",
+    "Paper 1: Sections 1 - 2.\nPaper 2: Sections 3 - 4.",
+    "Paper 1\nSections 1 - 2.\nPaper 2\nSections 3 - 4.",
+  ])("keeps separately assigned ranges out of the shared assessment scope (%s)", async assignments => {
+    const { evidence } = await selectedPaper(["Sections 1 - 2", "Sections 3 - 4"]);
+    const passage = `Paper 1 and Paper 2 assess the same content.\n${assignments}`;
+    evidence.documents[0].locations[0].text = passage;
+    evidence.claims.push({ ...evidence.claims[0], quote: "Sections 3 - 4" });
+    const result = reconcileTopics(evidence, [{ id: evidence.documents[0].id, pages: [{ page: 9, text: passage }] }],
+      { qualification: "A-level", course: "7408" });
+    expect(result.evidence.conflicts).toHaveLength(1);
+  });
+  it("keeps a descriptive numbered range authoritative over unrelated topic mentions", async () => {
+    const { evidence } = await selectedPaper(["Proof", "Mechanics"]);
+    const passage = "Paper 1\nWhat is assessed\nSections 1 - 2 – Pure Mathematics\nRead about Mechanics in the next section.";
+    evidence.documents[0].locations[0].text = passage;
+    evidence.claims[0].quote = "Sections 1 - 2 – Pure Mathematics";
+    const documents = [{ id: evidence.documents[0].id, pages: [
+      { page: 9, text: passage }, { page: 10, text: "A-level\n1 Proof\n2 Calculus\n3 Mechanics" },
+    ] }];
+    const result = reconcileTopics(evidence, documents, { qualification: "A-level", course: "7408" });
+    expect(expandSectionTopics(result.evidence, documents).facts.topics).toEqual(["Proof", "Calculus"]);
+    expect(result.dropped).toContain("Mechanics");
   });
   it("does not use a negated common-content claim to merge two paper scopes", async () => {
     const { evidence } = await selectedPaper(["Sections 1 - 2", "Section 8"]);

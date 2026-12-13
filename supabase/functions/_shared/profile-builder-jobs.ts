@@ -22,10 +22,10 @@ import {
   type ProfileEvidence,
 } from "./profile-evidence.ts";
 import {
+  isVerifiedWrittenStimulusNote,
   sourceChoicePassages,
   sourceCompulsoryPassages,
   sourceWrittenExtractPassages,
-  sourceSectionName,
 } from "./profile-source-choice.ts";
 import type { BuilderProposal } from "./profile-builder-service.ts";
 import {
@@ -1645,8 +1645,11 @@ const extractionSchema = z
   .strict();
 const sourceLocationTextSchema =
   modelEvidenceSchema.shape.documents.element.shape.locations.element.shape.text;
-// Keep the model and persisted schema at 1000 characters. A bounded oversized
-// response is verified in full before splitting its literal text and citations.
+const evidenceClaimSchema = modelEvidenceSchema.shape.claims.element;
+const sourceQuoteLimit = evidenceClaimSchema.shape.quote.maxLength!;
+const readingQuoteSchema = z.string().trim().min(1).max(MAX_EXTRACTED_TEXT);
+// Keep the requested format and persisted bounds. The reading boundary can
+// verify a longer literal copy before splitting it into bounded references.
 const readingExtractionSchema = extractionSchema.extend({
   evidence: modelEvidenceSchema.extend({
     documents: z.array(modelEvidenceSchema.shape.documents.element.extend({
@@ -1654,25 +1657,57 @@ const readingExtractionSchema = extractionSchema.extend({
         text: z.string().trim().min(1).max(MAX_EXTRACTED_TEXT),
       })).max(40),
     })).min(1).max(5),
+    claims: z.array(evidenceClaimSchema.extend({ quote: readingQuoteSchema })).max(60),
   }),
+  identityClaims: z.array(identityClaimSchema.extend({ quote: readingQuoteSchema })).max(20),
 });
 
-function boundExtractedLocations(parsed: z.infer<typeof readingExtractionSchema>, repairedLocationKeys: Set<string>) {
+type ReadingExtraction = z.infer<typeof readingExtractionSchema>;
+
+function citedReadingLocation(evidence: ProfileEvidence, claim: SourceLocationRef) {
+  return evidence.documents.find(document => document.id === claim.documentId)
+    ?.locations.find(location => location.id === claim.locationId);
+}
+
+function boundExtractedClaims(evidence: ProfileEvidence) {
+  evidence.claims = evidence.claims.flatMap(claim => {
+    if (claim.quote.length <= sourceQuoteLimit) return [claim];
+    const location = citedReadingLocation(evidence, claim);
+    if (!location || !foldSourceText(claim.quote) || !sourceTextIncludes(location.text, claim.quote))
+      throw new UnmatchedSourceLocations([claim]);
+
+    // Retain the entire verified quote in order. A prefix alone could discard
+    // the tariff, topic, or exception that the cited instruction establishes.
+    const quotes: string[] = [];
+    let remaining = claim.quote;
+    while (remaining.length > sourceQuoteLimit) {
+      const prefix = remaining.slice(0, sourceQuoteLimit + 1);
+      const lineEnd = prefix.lastIndexOf("\n");
+      const end = lineEnd > 0 ? lineEnd : prefix.search(/\s+\S*$/u);
+      if (end <= 0) throw Error("The evidence needs a shorter literal quote.");
+      quotes.push(remaining.slice(0, end).trimEnd());
+      remaining = remaining.slice(end).trimStart();
+    }
+    if (remaining) quotes.push(remaining);
+    return quotes.map(quote => ({ ...claim, quote }));
+  });
+}
+
+function boundExtractedLocations(evidence: ProfileEvidence, repairedLocationKeys: Set<string>) {
   const limit = sourceLocationTextSchema.maxLength ?? 1000;
-  const claims = [...parsed.evidence.claims, ...parsed.identityClaims];
-  for (const document of parsed.evidence.documents) {
+  for (const document of evidence.documents) {
     const usedIds = new Set(document.locations.map(location => location.id));
     document.locations = document.locations.flatMap(location => {
       if (location.text.length <= limit) return [location];
       const slices: typeof document.locations = [];
-      for (let start = 0; start < location.text.length; start += limit - 199) {
+      for (let start = 0; start < location.text.length; start += limit - sourceQuoteLimit + 1) {
         let id = `${location.id.slice(0, 70)}-span-${slices.length + 1}`;
         while (usedIds.has(id)) id += "x";
         usedIds.add(id);
         slices.push({ ...location, id, text: location.text.slice(start, start + limit).trim() });
         if (start + limit >= location.text.length) break;
       }
-      for (const claim of claims.filter(claim => claim.documentId === document.id && claim.locationId === location.id)) {
+      for (const claim of evidence.claims.filter(claim => claim.documentId === document.id && claim.locationId === location.id)) {
         const slice = slices.find(candidate => sourceTextIncludes(candidate.text, claim.quote));
         if (!slice) throw new UnmatchedSourceLocations([{ documentId: document.id, locationId: location.id }]);
         claim.locationId = slice.id;
@@ -1682,7 +1717,6 @@ function boundExtractedLocations(parsed: z.infer<typeof readingExtractionSchema>
       return slices;
     });
   }
-  return extractionSchema.parse(parsed);
 }
 class SourceIdentityConflict extends SourceIdentityValidationError {
   constructor(message: string, field: SourceIdentityField = "specificationVersion", public trustedContext?: string) {
@@ -1767,7 +1801,7 @@ function repairLocationFromSuppliedPage(
 }
 
 function checkSourceLocations(
-  parsed: z.infer<typeof extractionSchema>,
+  parsed: ReadingExtraction,
   data: SourceJobData,
   chunk: SourceChunk,
   repairedLocationKeys: Set<string>,
@@ -1833,7 +1867,13 @@ function checkExtracted(
   const selected = data.selectionIdentity ?? data.requestedIdentity;
   const repairedLocationKeys = new Set(repairedLocations.map(sourceLocationKey));
   checkSourceLocations(parsed, data, chunk, repairedLocationKeys);
-  boundExtractedLocations(parsed, repairedLocationKeys);
+  // Identity quotes are transient. Check the complete citation against the
+  // original verified passage even when the persisted evidence is split.
+  const identityLocations = new Map(parsed.identityClaims.map(claim =>
+    [claim, citedReadingLocation(uploaded, claim)]));
+  boundExtractedClaims(uploaded);
+  boundExtractedLocations(uploaded, repairedLocationKeys);
+  modelEvidenceSchema.parse(uploaded);
   // A null source fact cannot establish a guessed tier. Preserve the selected
   // identity when the model omits it, or keep an unknown selection unknown.
   // Concrete contradictory selections and cited tier claims still validate.
@@ -1972,11 +2012,7 @@ function checkExtracted(
     if (!mutable.has(key) || (key === "tier" && previous !== null))
       throw new SourceIdentityValidationError(key);
     const c = parsed.identityClaims.find((claim) => claim.field === key);
-    const l =
-      c &&
-      e.documents
-        .find((doc) => doc.id === c.documentId)
-        ?.locations.find((loc) => loc.id === c.locationId);
+    const l = c && identityLocations.get(c);
     if (!c || !l || !sourceTextIncludes(l.text, c.quote))
       throw new SourceIdentityValidationError(key, "reference");
     const identityValue =
@@ -2332,17 +2368,10 @@ export function recoverChoiceEvidence(evidence: ProfileEvidence, data: SourceJob
       }
     }
   }
-  // Written stimuli are supported. Only clear narrowly described notes after
-  // literal source rules prove the complete optional layout; never erase an
-  // actual contradiction, an unknown requirement or an unsupported resource.
   const layout = verifiedOptionalLayout(next);
-  if (layout?.extracts.length) next.conflicts = next.conflicts.filter(note => {
-    if (!/\b(?:mandatory|compulsory)\s+(?:(?:written|source-based)\s+)?(?:stimulus|extract|source)(?:-based)?\s+(?:section|question)\b/i.test(note) ||
-        /\b(?:conflict\w*|contradict\w*|inconsistent|photographs?|images?|diagrams?|audio|video|grids?|cloze|conditional|multiple.response|missing|unknown)\b/i.test(note)) return true;
-    const section = sourceSectionName(note.replace(/^.*?\b(Section|Part)\s+([A-Z]|\d+)\b/i, "$1 $2"));
-    return section ? !layout.extracts.some(rule => rule.section === section)
-      : layout.extracts.length !== 1;
-  });
+  if (layout?.extracts.length) {
+    next.conflicts = next.conflicts.filter(note => !isVerifiedWrittenStimulusNote(note, layout.extracts, layout.compulsory));
+  }
   return validateEvidence(next);
 }
 
