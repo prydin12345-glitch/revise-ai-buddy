@@ -10,6 +10,20 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+interface ExamSubmissionRow {
+  submitted_at: string | null;
+  total_score: number | null;
+  total_marks: number | null;
+  status: string | null;
+  time_taken_seconds: number | null;
+  time_remaining_seconds: number | null;
+  exam_started_at: string | null;
+  marking_started_at: string | null;
+  marking_error: string | null;
+  exam_choice_selection?: unknown;
+  exam_choice_revision?: unknown;
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -94,7 +108,7 @@ serve(async (req) => {
         (hasChoices ? ', exam_choice_selection, exam_choice_revision' : ''))
       .eq('exam_id', examId)
       .eq('student_id', answerUserId)
-      .maybeSingle();
+      .maybeSingle<ExamSubmissionRow>();
     if (hasChoices && submissionError) throw new ExamRequestError(503, 'Saved question choices could not be loaded. Please retry.');
     const selectedParentIds = submission?.exam_choice_selection ?? [];
     const choiceRevision = submission?.exam_choice_revision ?? 0;

@@ -6,7 +6,7 @@ import { ExamRequestError, requireExamAccess } from '../_shared/exam-access.ts';
 import { choiceParentIds, validChoiceRevision } from '../_shared/exam-question-choices.ts';
 const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Content-Type': 'application/json' };
 
-async function saveExamChoices(client: ReturnType<typeof createClient>, userId: string, body: Record<string, unknown>) {
+async function saveExamChoices(client: ReturnType<typeof createClient<any>>, userId: string, body: Record<string, unknown>) {
     if (body.source !== 'exam' || typeof body.parentId !== 'string' ||
         !choiceParentIds(body.selectedParentIds) || !validChoiceRevision(body.expectedRevision))
         throw new ExamRequestError(400, 'Invalid question choices or revision');
