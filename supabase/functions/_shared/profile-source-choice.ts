@@ -25,18 +25,6 @@ const conditionalChoice = new RegExp(`\\b(?:(?:not|up to|at most|at least|no mor
 
 const count = (s: string) => /^\d+$/.test(s) ? Number(s) : numberWords.indexOf(s) + 1;
 
-const stimulusSection = "((?:section|part) (?:[a-z]|\\d{1,2}))";
-const stimulusLabel = "(?:mandatory|compulsory) (?:written )?(?:stimulus|extract) section";
-const stimulusExtractCount = "(" + number + ") (?:written |historical |source )?extracts?";
-const stimulusMarks = "(?: \\((\\d{1,2}) marks?\\))?";
-const stimulusNote = new RegExp(
-  "^" + stimulusSection + " is a " + stimulusLabel + " (?:requiring|with) " + stimulusExtractCount + stimulusMarks + "\\.?$",
-);
-const compulsoryStimulusNote = new RegExp(
-  "^" + stimulusLabel + ": " + stimulusSection + " contains (?:one|a|1) compulsory question" +
-  "(?: linked to historical interpretations)? (?:where|and) " + stimulusExtractCount + " will be provided" + stimulusMarks + "\\.?$",
-);
-
 export interface VerifiedChoiceSection {
   section: string;
   answerCount: number;
@@ -70,6 +58,17 @@ export function isVerifiedWrittenStimulusNote(
   extracts: WrittenExtractSection[],
   compulsory: CompulsorySourceSection[],
 ): boolean {
+  const stimulusSection = "((?:section|part) (?:[a-z]|\\d{1,2}))";
+  const stimulusLabel = "(?:mandatory|compulsory) (?:written )?(?:stimulus|extract) section";
+  const stimulusExtractCount = "(" + number + ") (?:written |historical |source )?extracts?";
+  const stimulusMarks = "(?: \\((\\d{1,2}) marks?\\))?";
+  const stimulusNote = new RegExp(
+    "^" + stimulusSection + " is a " + stimulusLabel + " (?:requiring|with) " + stimulusExtractCount + stimulusMarks + "\\.?$",
+  );
+  const compulsoryStimulusNote = new RegExp(
+    "^" + stimulusLabel + ": " + stimulusSection + " contains (?:one|a|1) compulsory question" +
+    "(?: linked to historical interpretations)? (?:where|and) " + stimulusExtractCount + " will be provided" + stimulusMarks + "\\.?$",
+  );
   const text = foldSourceText(note);
   const compulsoryMatch = text.match(compulsoryStimulusNote);
   const match = compulsoryMatch ?? text.match(stimulusNote);

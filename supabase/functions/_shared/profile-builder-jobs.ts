@@ -63,7 +63,7 @@ export function locationMatchesSuppliedPage(
   return samePage.length > 1 &&
     sourceTextIncludes(samePage.map((p) => p.text).join("\n"), location.text);
 }
-import { sourceResponseFormatQuotes } from "./profile-response-format-evidence.ts";
+import { sourceResponseFormatQuotes, sourceResponseFormats } from "./profile-response-format-evidence.ts";
 import { canonicaliseOwnedSourceIdentity } from "./profile-source-identity.ts";
 import { isSourceCoursePlaceholder } from "./profile-builder-identity.ts";
 import { ASSESSMENT_ASSIST_CALL_MS, prepareAssessmentAssist } from "./profile-assessment-assist.ts";
@@ -1669,6 +1669,20 @@ function citedReadingLocation(evidence: ProfileEvidence, claim: SourceLocationRe
     ?.locations.find(location => location.id === claim.locationId);
 }
 
+function verifyUncutResponseFormats(evidence: ProfileEvidence) {
+  if (!evidence.facts.formats.length) return;
+  const supported = new Set(evidence.claims.flatMap(claim => {
+    if (claim.field !== "formats") return [];
+    const source = evidence.documents.find(document => document.id === claim.documentId);
+    const location = source?.locations.find(item => item.id === claim.locationId);
+    if (source?.state !== "active" || !location || (claim.rule !== "mandatory" &&
+        (claim.rule !== "observed" || !["specification", "institution_brief"].includes(source.kind)))) return [];
+    return sourceResponseFormats(claim.quote, location.text, location.section);
+  }));
+  if (evidence.facts.formats.some(format => !supported.has(format)))
+    throw Error("Response format contradicts its evidence.");
+}
+
 function boundExtractedClaims(evidence: ProfileEvidence) {
   evidence.claims = evidence.claims.flatMap(claim => {
     if (claim.quote.length <= sourceQuoteLimit) return [claim];
@@ -1867,6 +1881,9 @@ function checkExtracted(
   const selected = data.selectionIdentity ?? data.requestedIdentity;
   const repairedLocationKeys = new Set(repairedLocations.map(sourceLocationKey));
   checkSourceLocations(parsed, data, chunk, repairedLocationKeys);
+  // A format can be excluded earlier in the same clause. Splitting a long
+  // passage must never turn its later fragment into a positive instruction.
+  verifyUncutResponseFormats(uploaded);
   // Identity quotes are transient. Check the complete citation against the
   // original verified passage even when the persisted evidence is split.
   const identityLocations = new Map(parsed.identityClaims.map(claim =>

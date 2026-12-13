@@ -12,7 +12,8 @@ const topicQuote = [...context.slice(10), "Cells and Enzymes"].join("\n");
 const identityQuote = [...context.slice(11), "BIO101 Final."].join("\n");
 const source = [context.slice(0, 10).join("\n"), topicQuote, identityQuote, syllabus].join("\n");
 
-async function readBrief({ quote = topicQuote, discoverCourse = false, identityCitation = identityQuote } = {}) {
+async function readBrief({ quote = topicQuote, discoverCourse = false, identityCitation = identityQuote, formatClause = "" } = {}) {
+  const evidenceText = formatClause ? `${source}\n${formatClause}` : source;
   const memory = memoryJobStore();
   const requestId = crypto.randomUUID();
   const model = vi.fn<SourceJobDeps["model"]>(async (_system, payload) => {
@@ -24,10 +25,12 @@ async function readBrief({ quote = topicQuote, discoverCourse = false, identityC
     evidence.identity = { ...identity, ...(discoverCourse ? { course: "BIO101" } : {}) };
     evidence.documents[0] = {
       ...evidence.documents[0], id: document.id, checksum: document.checksum,
-      locations: [{ id: "brief", page: 1, section: "Assessment brief", text: source }],
+      locations: [{ id: "brief", page: 1, section: "Assessment brief", text: evidenceText }],
     };
+    if (formatClause) evidence.facts.formats = ["long_form"];
     evidence.claims = evidence.claims.map(claim => ({
-      ...claim, documentId: document.id, quote: claim.field === "topics" ? quote : claim.quote,
+      ...claim, documentId: document.id,
+      quote: claim.field === "topics" ? quote : claim.field === "formats" && formatClause ? formatClause : claim.quote,
     }));
     const identityClaims = discoverCourse
       ? [{ field: "course", documentId: document.id, locationId: "brief", quote: identityCitation }]
@@ -38,7 +41,7 @@ async function readBrief({ quote = topicQuote, discoverCourse = false, identityC
   await prepareSourceJob(ownerId, {
     action: "prepare_source", requestId, mode: "full_mock",
     identity: { ...universityIdentity, ...(discoverCourse ? { course: "Not verified" } : {}) },
-    uploads: [{ contentType: "text/plain", base64: Buffer.from(source).toString("base64") }],
+    uploads: [{ contentType: "text/plain", base64: Buffer.from(evidenceText).toString("base64") }],
   }, deps);
   const job = await advanceSourceJob(ownerId, requestId, deps);
   return { job, evidence: memory.records.get(ownerKey(ownerId, requestId))!.data.evidence, model };
@@ -75,4 +78,17 @@ it("checks the full oversized identity citation before using its course code", a
   const invalid = await readBrief({ discoverCourse: true, identityCitation: `${identityQuote} Invented course wording.` });
   expect(invalid.evidence).toBeNull();
   expect(invalid.job.identity.course).toBe("Not verified");
+});
+
+it.each([true, false])("respects the original response-format instruction before splitting (%s)", async permitted => {
+  const formatClause = `This paper ${permitted ? "assesses" : "does not assess"} ${"contextual material and referenced concepts, ".repeat(24)} or essay questions.`;
+  expect(formatClause.length).toBeGreaterThan(1000);
+  const { job, evidence } = await readBrief({ formatClause });
+  if (permitted) {
+    expect(job.stage).toBe("ready");
+    expect(validateEvidence(evidence).facts.formats).toEqual(["long_form"]);
+  } else {
+    expect(job.stage).not.toBe("ready");
+    expect(evidence).toBeNull();
+  }
 });
