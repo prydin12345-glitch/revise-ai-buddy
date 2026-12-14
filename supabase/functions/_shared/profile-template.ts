@@ -5,7 +5,7 @@ export const TEMPLATE_VERSION = 1;
 const label = z.string().trim().min(1).max(180);
 // Provider replies may use null for inapplicable labels. Keep missing labels
 // canonical so explicit null cannot change an identity or its receipt key.
-const optionalIdentityLabel = label.nullable().optional().transform(value => value ?? undefined);
+const optionalIdentityLabel = label.nullable().transform(value => value ?? undefined).optional();
 export const MAX_TOPIC_EDIT_CHARACTERS = 100_000;
 const topicEditSchema = z.object({
   topic: z.string().min(1).max(180),

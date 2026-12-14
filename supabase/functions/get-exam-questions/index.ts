@@ -110,12 +110,12 @@ serve(async (req) => {
       .eq('student_id', answerUserId)
       .maybeSingle<ExamSubmissionRow>();
     if (hasChoices && submissionError) throw new ExamRequestError(503, 'Saved question choices could not be loaded. Please retry.');
-    const selectedParentIds = submission?.exam_choice_selection ?? [];
+    const selectedParentIds = hasChoices ? submission?.exam_choice_selection ?? [] : [];
     const choiceRevision = submission?.exam_choice_revision ?? 0;
     const optionalParents = new Set(choiceSections.flatMap(section => section.parentIds));
-    if (hasChoices && (!choiceParentIds(selectedParentIds) || !validChoiceRevision(choiceRevision) ||
+    if (!choiceParentIds(selectedParentIds) || (hasChoices && (!validChoiceRevision(choiceRevision) ||
         selectedParentIds.some((id: string) => !optionalParents.has(id)) ||
-        choiceSections.some(section => section.parentIds.filter(id => selectedParentIds.includes(id)).length > section.answerCount)))
+        choiceSections.some(section => section.parentIds.filter(id => selectedParentIds.includes(id)).length > section.answerCount))))
       throw new ExamRequestError(503, 'Saved question choices could not be loaded. Please retry.');
 
     // Calculate remaining time for timer
@@ -188,7 +188,7 @@ serve(async (req) => {
     const questionParents = plan && hasChoices
       ? choiceQuestionParents(plan, sortedQuestions) : new Map<string, string>();
     const selectedParents = new Set<string>(selectedParentIds);
-    const choicesFrozen = hasChoices && !isPreview && ['marking', 'marking_failed', 'graded'].includes(submission?.status);
+    const choicesFrozen = hasChoices && !isPreview && ['marking', 'marking_failed', 'graded'].includes(submission?.status ?? '');
     const counts = (questionId: string) => {
       const parent = questionParents.get(questionId);
       return !choicesFrozen || !parent || !optionalParents.has(parent) || selectedParents.has(parent);
