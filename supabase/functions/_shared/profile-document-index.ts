@@ -802,6 +802,8 @@ export interface SourceDocumentIndex {
   resolution?: AssessmentScopeResolution;
   /** Literal, allocated content spans after qualification and sibling masking. */
   topicContent?: Array<{ page: number; text: string }>;
+  /** Literal selected-option spans after the same boundary checks. */
+  optionContent?: Array<{ page: number; text: string }>;
 }
 export type SourceIndexCoverageCode =
   | "qualification_scope"
@@ -1449,6 +1451,7 @@ export function indexDocumentPages(
   let assessmentOwner: boolean | undefined;
   let selectedOptionContent = false;
   const optionContentPages = new Set<number>();
+  const optionContentSpans = new Map<number, Array<[number, number]>>();
   for (const page of pages) {
     const boundaries: Array<{ start: number; owner: boolean | undefined; option?: true }> =
       (assessmentBoundaries.get(page.page) ?? []).map((boundary) => ({
@@ -1490,7 +1493,10 @@ export function indexDocumentPages(
     }
     if ((allowed.get(page.page) ?? []).some(([from, to]) => optionContent.some(([start, end]) =>
       Math.min(to, end) > Math.max(from, start) && page.text.slice(Math.max(from, start), Math.min(to, end)).trim(),
-    ))) optionContentPages.add(page.page);
+    ))) {
+      optionContentPages.add(page.page);
+      if (selection.includeTopicContent) optionContentSpans.set(page.page, optionContent);
+    }
     allowed.set(page.page, (allowed.get(page.page) ?? []).flatMap(([from, to]) => retained
       .map(([start, end]) => [Math.max(from, start), Math.min(to, end)] as [number, number])
       .filter(([from, to]) => to > from)));
@@ -1829,6 +1835,7 @@ export function indexDocumentPages(
     pages,
     ...(selection.includeTopicContent && !scope.ambiguous && !contextScope.ambiguous ? {
       topicContent: literalTopicContent(pages, topicContent, allowed),
+      ...(optionContentSpans.size ? { optionContent: literalTopicContent(pages, optionContentSpans, allowed) } : {}),
     } : {}),
     chunks: reason ? [] : chunks,
     selectedPages,

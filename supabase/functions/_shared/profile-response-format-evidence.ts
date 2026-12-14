@@ -10,6 +10,7 @@ const teaching =
   /\b(?:teach(?:er|ers|ing)?|taught|learn(?:ing)?|lessons?|classroom|homework|revision|practi[cs]e|practising|practicing|sample answers?)\b/i;
 const negative =
   /\b(?:no|not|never|without|neither|nor|cannot|can't|won't|isn't|aren't|doesn't|don't|shouldn't|zero|exclud(?:e|es|ed|ing)|prohibit(?:ed)?|forbidden|unassessed|unnecessary|removed|replaced|except)\b|\b(?:instead of|rather than)\b/i;
+const choice = /\b(?:multiple[ -]+choice|mcqs?|single[ -]+select)\b/;
 const unsupportedContext = (text: string) => {
   const s = foldSourceText(text);
   return teaching.test(s) || negative.test(s);
@@ -26,21 +27,27 @@ function contextualClauses(text: string) {
   });
 }
 
-function classify(clause: string): SourceResponseFormat[] {
+function classify(clause: string, includesChoiceContext: boolean): SourceResponseFormat[] {
   const formats: SourceResponseFormat[] = [];
   const s = foldSourceText(clause);
-  if (/\b(?:multiple[ -]+choice|mcqs?|single[ -]+select)\b/.test(s))
+  if (choice.test(s))
     formats.push("mcq_single");
   const short =
-    /\bshort[ -]+(?:and[ -]+long[ -]+)?(?:structured[ -]+)?(?:answers?|responses?|open(?:[ -]+(?:answers?|responses?))?)\b|\bstructured[ -]+(?:questions?|answers?|responses?)\b|\bcalculations?\b/;
+    /\bshort[ -]+(?:and[ -]+long[ -]+)?(?:structured[ -]+)?(?:answers?|responses?|open(?:[ -]+(?:answers?|responses?))?)\b|\bstructured[ -]+(?:questions?|answers?|responses?)\b/;
+  const shortQuestion = /\b(?:short|(?:single|one|1)[ -]+mark)[ -]+questions?\b/;
+  const extendedProblem = /\b(?:multi[ -]?step[ -]+(?:problems?|questions?|calculations?)|extended[ -]+problems?)\b/g;
+  const withoutExtendedProblems = s.replace(extendedProblem, " ");
+  const shortCalculation = /\bcalculations?\b/.test(withoutExtendedProblems);
   const stimulusQuestion =
     /\b(?:data[ -]+response|source[ -]+based|case[ -]+study)[ -]+questions?\b|\bquestions?[ -]+(?:based[ -]+on|using)[ -]+(?:a[ -]+)?(?:sources?|case[ -]+stud(?:y|ies))\b/;
   const multipart =
     /\bmulti[ -]?part\b|\b(?:(?:broken[ -]+down|divided|split)[ -]+into|with|compris(?:e|es|ing)|contain(?:s|ing)?)[ -]+(?:(?:a[ -]+number[ -]+of|several|multiple|two|three|four|five|six|\d+)[ -]+)?(?:parts|sub[ -]?questions)\b/;
-  if (short.test(s) || (stimulusQuestion.test(s) && multipart.test(s)))
+  if (short.test(s) || shortCalculation || (!includesChoiceContext && shortQuestion.test(s)) ||
+      (stimulusQuestion.test(s) && multipart.test(s)))
     formats.push("short_answer");
   if (
-    /\b(?:extended[ -]+(?:(?:open[ -]+)?responses?|answers?|writing|essays?|questions?)|essays?|long[ -]+(?:form|answers?|responses?)|open[ -]+responses?)\b/.test(s)
+    /\b(?:extended[ -]+(?:(?:open[ -]+)?responses?|answers?|writing|essays?|questions?)|essays?|long[ -]+(?:form|answers?|responses?)|open[ -]+responses?)\b/.test(s) ||
+    (!includesChoiceContext && s !== withoutExtendedProblems)
   )
     formats.push("long_form");
   return formats;
@@ -68,7 +75,10 @@ export function sourceResponseFormats(
       contexts.some((s) => unsupportedContext(s.context))
     )
       continue;
-    for (const format of classify(clause)) formats.add(format);
+    // The length or number of marks can describe multiple-choice questions
+    // too. Keep that context when the quoted fragment omits the choice wording.
+    const includesChoiceContext = contexts.some(({ context }) => choice.test(foldSourceText(context)));
+    for (const format of classify(clause, includesChoiceContext)) formats.add(format);
   }
   return [...formats];
 }

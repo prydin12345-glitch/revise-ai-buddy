@@ -32,6 +32,7 @@ import {
 import { resolveRegisteredSource } from "./profile-source-registry.ts";
 import { completeOwnedAssessmentEvidence } from "./profile-evidence-ingestion.ts";
 import { expandDetailedTopics } from "./profile-topic-details.ts";
+import { discloseWrittenResponseDefaults } from "./profile-written-assessment.ts";
 const id = z.string().uuid();
 export const builderRequestSchema = z.discriminatedUnion("action", [
   z
@@ -343,7 +344,7 @@ export async function proposeProfile(
       if (coverConflict) throw Error(coverConflict);
       evidence = modelEvidenceSchema.parse(
         await model(EXTRACTION_SYSTEM, {
-          schema: z.toJSONSchema(modelEvidenceSchema),
+          schema: z.toJSONSchema(modelEvidenceSchema, { io: "input" }),
           identity: input.identity,
           checksum: parsed.checksum,
           pages: parsed.pages,
@@ -386,7 +387,7 @@ export async function proposeProfile(
     if (evidence?.facts.selection === "optional" && !optionalLayout)
       throw Error("Add source instructions showing the required question choices and marks.");
     const payload = {
-      schema: z.toJSONSchema(templateSchema),
+      schema: z.toJSONSchema(templateSchema, { io: "input" }),
       identity: input.identity,
       mode: input.mode,
       evidence: evidence ? { ...evidence, topicDetails: undefined } : null,
@@ -496,7 +497,10 @@ export function prepareProfileSave(proposal: BuilderProposal, edited: unknown) {
     };
   } else {
     compileTemplate(t);
-    if (proposal.evidence) validateEvidenceTemplate(t, proposal.evidence);
+    if (proposal.evidence) {
+      validateEvidenceTemplate(t, proposal.evidence);
+      discloseWrittenResponseDefaults(t, proposal.evidence);
+    }
     if (proposal.origin === "model_knowledge_ai" && t.mode === "full_mock")
       throw Error("An unverified profile cannot be an authentic full mock.");
     settings = settingsForTemplate(t);

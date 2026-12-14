@@ -82,6 +82,13 @@ import {
 import { resolveCatalogueTier } from "./profile-catalogue-evidence.ts";
 import { resolveReviewedAssessmentRules } from "./profile-reviewed-assessment-rules.ts";
 import { expandDetailedTopics } from "./profile-topic-details.ts";
+import { recoverSelectedOptionTopics } from "./profile-option-topics.ts";
+import {
+  discloseWrittenResponseDefaults,
+  writtenPaperQuote,
+  writtenResponseDefaults,
+  WRITTEN_PAPER_FIELD,
+} from "./profile-written-assessment.ts";
 import {
   sourceValidationRecord,
   SourceIdentityValidationError,
@@ -448,7 +455,7 @@ const terminal = new Set<SourceJobStage>([
 export function sourceJobView(r: SourceJobRecord): SourceJobView {
   // SQL already leases ready checkpoints. Missing questions are a guarded ready
   // substate, exposed as needs_details; legacy terminal records are not revived.
-  r = { ...r, data: reopenVerifiedChoiceRead(r) };
+  r = { ...r, data: reopenVerifiedSourceRead(r) };
   const awaiting = r.stage === "ready" && !!r.data.missingItems?.length;
   const publicStage = awaiting ? "needs_details" : r.stage;
   const assessmentChoices =
@@ -1877,6 +1884,7 @@ function checkExtracted(
 ): ProfileEvidence {
   const parsed = readingExtractionSchema.parse(raw),
     uploaded = parsed.evidence;
+  uploaded.claims = uploaded.claims.filter(claim => claim.field !== WRITTEN_PAPER_FIELD);
   uploaded.identity = canonicaliseOwnedSourceIdentity(uploaded.identity, data.identity, data.sourceAssessment);
   const selected = data.selectionIdentity ?? data.requestedIdentity;
   const repairedLocationKeys = new Set(repairedLocations.map(sourceLocationKey));
@@ -2282,7 +2290,14 @@ function nameSectionTopics(
       expandSectionTopics(e, documents, topicSourcePageSelection(data)),
     );
   e = fillFormatsFromCitedBlock(e);
+  e = recoverWrittenQuestionLayout(e, data);
   e = recoverChoiceEvidence(e, data);
+  if (data.sourceAssessment?.assessmentOption && !e.facts.topics.length && data.retainedDocuments?.length) {
+    e = validateEvidence(recoverSelectedOptionTopics(e, data.retainedDocuments.map(document => ({
+      ...document,
+      selection: ownedDocumentSelection(data, document),
+    }))));
+  }
   if (documents?.some(document => document.pages?.length))
     e = validateEvidence(expandDetailedTopics(e, documents, ownedDocumentSelection(data)));
   // A named topic does not prove every unresolved numbered pointer. Keep
@@ -2351,6 +2366,45 @@ export function fillFormatsFromCitedBlock(
   }
 }
 
+/** Use the assessment passage already supplied to the read, even if the model
+ * cited only its individual marks, time and selection lines. */
+function recoverWrittenQuestionLayout(evidence: ProfileEvidence, data: SourceJobData): ProfileEvidence {
+  const { facts } = evidence;
+  if (facts.formats.length || facts.marks === null || facts.durationMinutes === null ||
+      facts.selection === "unknown" || evidence.conflicts.length || writtenResponseDefaults(evidence).length) return evidence;
+  const next = structuredClone(evidence);
+  for (const document of next.documents) {
+    if (document.authority !== "owner_supplied" || document.state !== "active" ||
+        !data.documents.some(source => source.id === document.id && source.checksum === document.checksum)) continue;
+    const anchors = next.claims.filter(claim => claim.documentId === document.id && claim.rule !== "unknown" &&
+      ["marks", "durationMinutes", "selection"].includes(claim.field));
+    for (const { page, text } of data.chunks.flatMap(chunk => chunk.sources
+      .filter(source => source.documentId === document.id).flatMap(source => source.pages))) {
+      const passage = text.trim();
+      const hasAnchor = (field: string) => anchors.some(claim => claim.field === field &&
+        document.locations.some(location => location.id === claim.locationId && location.page === page) &&
+        sourceTextIncludes(passage, claim.quote));
+      if (!["marks", "durationMinutes", "selection"].every(hasAnchor)) continue;
+      const found = sourceResponseFormatQuotes(passage, "Assessment overview");
+      const written = !found.length && facts.selection === "all_compulsory" && passage.length <= 1000
+        ? writtenPaperQuote(passage) : undefined;
+      if (!found.length && !written) continue;
+      const additions = written ? [{ quote: written, formats: [] }] : found;
+      if (next.claims.length + additions.length > 60 || document.locations.length + additions.length > 40) continue;
+      for (const { quote, formats } of additions) {
+        let id = `assessment-format-${document.locations.length + 1}`;
+        while (document.locations.some(location => location.id === id)) id += "x";
+        document.locations.push({ id, page, section: "Assessment overview", text: passage.length <= 1000 ? passage : quote });
+        next.claims.push({ field: written ? WRITTEN_PAPER_FIELD : "formats", documentId: document.id,
+          locationId: id, quote, rule: "mandatory" });
+        next.facts.formats = [...new Set([...next.facts.formats, ...formats])];
+      }
+      try { return validateEvidence(next); } catch { return evidence; }
+    }
+  }
+  return evidence;
+}
+
 /** Recover only literal rule passages from the already-supplied, scoped pages.
  * Old ready receipts can retain terse model quotes while still keeping the
  * exact source passage needed to establish counts, marks and written extracts.
@@ -2392,13 +2446,18 @@ export function recoverChoiceEvidence(evidence: ProfileEvidence, data: SourceJob
   return validateEvidence(next);
 }
 
-function reopenVerifiedChoiceRead(record: SourceJobRecord): SourceJobData {
+function reopenVerifiedSourceRead(record: SourceJobRecord): SourceJobData {
   const { data } = record;
-  if (record.stage !== "ready" || !data.guidedAssessment || !data.missingItems?.length ||
-      data.evidence?.facts.selection !== "optional") return data;
-  const candidate = { ...data, evidence: recoverChoiceEvidence(data.evidence, data) };
-  if (missingRequirements(candidate).length) return data;
-  return { ...candidate, needs: [], missingItems: undefined };
+  const evidence = data.evidence;
+  if (record.stage !== "ready" || !data.guidedAssessment || !data.missingItems?.length || !evidence ||
+      (evidence.facts.selection !== "optional" && evidence.facts.formats.length && evidence.facts.topics.length)) return data;
+  try {
+    const candidate = { ...data, evidence: nameSectionTopics(evidence, data) };
+    if (missingRequirements(candidate).length) return data;
+    return { ...candidate, needs: [], missingItems: undefined };
+  } catch {
+    return data;
+  }
 }
 /** Paper-structure facts a student may set themselves if the source omits them. */
 export function structureGaps(e: ProfileEvidence) {
@@ -2413,7 +2472,7 @@ export function structureGaps(e: ProfileEvidence) {
       need: "Add the assessment page showing the duration.",
       warning: "time allowed",
     });
-  if (!e.facts.formats.length)
+  if (!e.facts.formats.length && !writtenResponseDefaults(e).length)
     gaps.push({
       need: "Add the assessment page showing the question formats.",
       warning: "question types",
@@ -2868,7 +2927,7 @@ export async function confirmSourceJob(
   const snapshot = await owned(owner, id, deps);
   if (snapshot.stage === "drafting" || snapshot.stage === "complete")
     return view(snapshot);
-  const ready = reopenVerifiedChoiceRead(snapshot);
+  const ready = reopenVerifiedSourceRead(snapshot);
   if (
     snapshot.stage !== "ready" ||
     ready.missingItems?.length ||
@@ -2884,7 +2943,7 @@ export async function confirmSourceJob(
     );
   const r = await deps.store.acquire(owner, id);
   if (!r.leaseToken) return view(r);
-  const confirmed = reopenVerifiedChoiceRead(r);
+  const confirmed = reopenVerifiedSourceRead(r);
   if (
     r.stage !== "ready" ||
     confirmed.missingItems?.length ||
@@ -3062,7 +3121,7 @@ export async function advanceSourceJob(
                 EXTRACTION_SYSTEM +
                   " Return {evidence,identityClaims}. Cite short literal spans for assessment facts and topic scope. Each location.text must copy one contiguous span of its supplied page, including any intervening lines. Use separate locations for separate excerpts and point each claim at the location containing its quote. Do not splice lines or transcribe whole pages or learning outcomes. Keep the named topics needed to establish the scope. Preserve known subject, board, level and country. Discover course/component/version only with literal identityClaims referencing supplied locations; never invent a code. UserContext contains unverified student notes, not source evidence: never cite these notes or use them to restore missing source dates. Teaching dates do not establish a specification issue. ReviewedContext contains server-resolved course facts and paper-cover instructions that the server adds separately; do not invent PDF quotes for those facts, do not nominate catalogueFacts or official documents. Keep a source-unknown tier null and source-unknown calculator/selection unknown. Facts stated directly by an active specification are normative even if recorded as observed. Never interpret a maths-skills calculator example as permission for this exam. If a requirement is incomplete in the supplied text, leave it null rather than completing its sentence. Unknown identity details retain the requested value. Prefix every location ID with the chunk ID so later batches can merge. Extract partial facts only; unsupported facts remain null/unknown. Upload document IDs/checksums are fixed below.",
                 {
-                  schema: z.toJSONSchema(extractionSchema),
+                  schema: z.toJSONSchema(extractionSchema, { io: "input" }),
                   identity: data.identity,
                   selectedAssessment: data.sourceAssessment ? {
                     component: data.identity.component,
@@ -3072,6 +3131,9 @@ export async function advanceSourceJob(
                   } : undefined,
                   ...(data.guidedAssessment ? {
                     confirmedAssessmentInstruction: "The assessment choice was confirmed before this read. Use the supplied component exactly; do not infer a different assessment or replace it with a display label or code.",
+                  } : {}),
+                  ...(data.sourceAssessment?.assessmentOption ? {
+                    optionTopicInstruction: "Populate evidence.facts.topics from the confirmed option's supplied subject-content passages. For each named division or subtopic, use the literal heading and cite it on its physical page. Include chronological parts and named enquiry themes even when they have no numeric prefix. Exclude sibling options, shared exam rules and prose objectives from the topic list.",
                   } : {}),
                   reviewedContext: {
                     tier: resolveCatalogueTier(data.identity),
@@ -3176,16 +3238,18 @@ export async function advanceSourceJob(
     if (r.stage !== "drafting" || !data.evidence)
       throw Error("The source is not ready for drafting.");
     const optionalLayout = verifiedOptionalLayout(data.evidence);
+    const writtenDefaults = writtenResponseDefaults(data.evidence);
     const draftValue = await runModel(
       PROPOSAL_SYSTEM,
       {
-        schema: z.toJSONSchema(templateSchema),
+        schema: z.toJSONSchema(templateSchema, { io: "input" }),
         identity: data.identity,
         mode: data.mode,
         // The draft needs canonical topic labels, not another copy of every
         // private learning-point excerpt. The owned proposal retains details.
         evidence: { ...data.evidence, topicDetails: undefined },
         ...(optionalLayout ? { verifiedOptionalLayout: optionalLayout } : {}),
+        ...(writtenDefaults.length ? { writtenResponseDefaults: writtenDefaults } : {}),
         limits: {
           maxParts: 50,
           supportedResources: optionalLayout ? ["none", "data_table", "graph", "passage"] : ["none", "data_table", "graph"],
@@ -3225,6 +3289,7 @@ export async function advanceSourceJob(
       if (template.mode !== data.mode) throw new SourceIdentityValidationError("mode");
       compileTemplate(template);
       validateEvidenceTemplate(template, data.evidence);
+      discloseWrittenResponseDefaults(template, data.evidence);
       if (data.manualComponentCode?.status === "user_provided") {
         if (template.designDecisions.length >= 20) template.designDecisions.pop();
         template.designDecisions.push(`User-entered component code: ${data.manualComponentCode.value} (not verified from the source).`);

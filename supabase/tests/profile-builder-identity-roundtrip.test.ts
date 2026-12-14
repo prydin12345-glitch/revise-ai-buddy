@@ -7,7 +7,8 @@ import { invokeProfileBuilder } from "../../src/lib/profile-builder-client";
 import { builderInitialIdentity } from "../../src/lib/profile-builder-resolution";
 import { normaliseSourceIdentity } from "../functions/_shared/profile-builder-identity";
 import { discoverSourceAssessments } from "../functions/_shared/profile-assessment-discovery";
-import { checksum, identitySchema } from "../functions/_shared/profile-template";
+import { canonical, checksum, identitySchema } from "../functions/_shared/profile-template";
+import { modelEvidenceSchema } from "../functions/_shared/profile-evidence";
 import { snapshotTemplate, templateSnapshotInstructions } from "../functions/_shared/profile-template-context";
 import { assertBiologyPractice } from "../functions/_shared/biology-practice";
 import { genericRows } from "./profile-builder-fixtures";
@@ -226,6 +227,72 @@ it("normalises only intake placeholders and explicit reviewed course facts", () 
   }
   expect(normaliseSourceIdentity({ ...initial(), subject: "Physics", organisation: "AQA", course: "unreviewed", tier: null }).tier).toBeNull();
   expect(normaliseSourceIdentity({ ...initial(), qualification: "GCSE", subject: "Physics", organisation: "AQA", course: "", tier: "higher" })).toMatchObject({ course: "8463", tier: "higher" });
+});
+
+it("accepts null optional identity labels while retaining canonical identities and strict label values", async () => {
+  const identity = normaliseSourceIdentity({ ...initial(), component: "Paper 1" });
+  const withNulls = { ...identity, institution: null, module: null };
+  expect(canonical(identitySchema.parse(withNulls))).toBe(canonical(identity));
+  expect(canonical(modelEvidenceSchema.parse({ ...await ownerEvidence(), identity: withNulls }).identity))
+    .toBe(canonical(identity));
+  expect(identitySchema.parse({ ...identity, institution: " Example College ", module: " Market research " }))
+    .toMatchObject({ institution: "Example College", module: "Market research" });
+  expect(identitySchema.safeParse({ ...identity, institution: 123 }).success).toBe(false);
+  expect(identitySchema.safeParse({ ...identity, module: " " }).success).toBe(false);
+  expect(identitySchema.safeParse({ ...identity, subject: null }).success).toBe(false);
+});
+
+it("handles null optional identity labels across source reading, confirmation, drafting and saving", async () => {
+  const optionalLabels = { institution: null, module: null };
+  const r = runtime([
+    async (payload) => {
+      const result = await extraction(payload);
+      return { ...result, evidence: { ...result.evidence, identity: { ...result.evidence.identity, ...optionalLabels } } };
+    },
+    (payload) => {
+      const template = draft(payload);
+      return { ...template, identity: { ...template.identity, ...optionalLabels } };
+    },
+  ]);
+  const requestId = crypto.randomUUID();
+  const identity = { ...initial(), course: "9BS0", component: "Paper 1" };
+  const input = { action: "prepare_source", requestId, identity, specificationVersionIntent: "source", mode: "full_mock",
+    uploads: [{ contentType: "text/plain", base64: Buffer.from(text).toString("base64") }] };
+  await invokeProfileBuilder(input);
+  const replay = await invokeProfileBuilder({ ...input, identity: { ...identity, ...optionalLabels } });
+  expect(replay.job?.jobId).toBe(requestId);
+  expect(r.memory.records.size).toBe(1);
+  const ready = (await invokeProfileBuilder({ action: "advance_source", jobId: requestId })).job!;
+  expect(ready.stage, JSON.stringify(ready)).toBe("ready");
+  expect(ready.validationIssues).toBeUndefined();
+  expect(r.provider).toHaveLength(1);
+  expect(ready.identity).not.toHaveProperty("institution");
+  expect(ready.identity).not.toHaveProperty("module");
+  await invokeProfileBuilder({ action: "confirm_source", jobId: requestId, identity: { ...ready.identity, ...optionalLabels }, mode: ready.mode });
+  const complete = (await invokeProfileBuilder({ action: "advance_source", jobId: requestId })).job!;
+  expect(complete.stage, JSON.stringify(complete)).toBe("complete");
+  const template = complete.proposal!.template;
+  const saved = await invokeProfileBuilder({ action: "save", proposalId: requestId, profileName: "Synthetic Business optional labels", template });
+  expect(saved.profile?.profile_template.template.identity).toEqual(ready.identity);
+  expect(r.provider).toHaveLength(2);
+});
+
+it.each(["institution", "module"] as const)("still rejects a source reply that removes the selected %s", async field => {
+  const r = runtime([async (payload) => {
+    const result = await extraction(payload);
+    return { ...result, evidence: { ...result.evidence, identity: { ...result.evidence.identity, [field]: null } } };
+  }]);
+  const requestId = crypto.randomUUID();
+  await invokeProfileBuilder({ action: "prepare_source", requestId,
+    identity: { ...initial(), course: "9BS0", component: "Paper 1", [field]: "Selected label" },
+    specificationVersionIntent: "source", mode: "full_mock",
+    uploads: [{ contentType: "text/plain", base64: Buffer.from(text).toString("base64") }],
+  });
+  const result = (await invokeProfileBuilder({ action: "advance_source", jobId: requestId })).job!;
+  expect(result.stage).not.toBe("ready");
+  expect(result.validationIssues).toEqual([expect.objectContaining({ code: "identity_conflict", field })]);
+  expect(result.identity[field]).toBe("Selected label");
+  expect(r.provider).toHaveLength(1);
 });
 
 it("reviewed Physics cannot normalise away malformed or conflicting explicit tiers", async () => {
