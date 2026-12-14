@@ -51,6 +51,12 @@ const supported: Array<{ text: string; formats: Formats }> = [
   { text: "Short structured answers and calculations.", formats: ["short_answer"] },
   { text: "Short and long answer questions; multiple-choice questions.", formats: ["short_answer", "long_form", "mcq_single"] },
   { text: "Short–answer and extended open–response questions.", formats: ["short_answer", "long_form"] },
+  { text: "Paper 2 is a 2-hour written examination consisting of a mix of question styles, from short, single-mark questions to multi-step problems.", formats: ["short_answer", "long_form"] },
+  { text: "The paper includes short questions and multi-step questions.", formats: ["short_answer", "long_form"] },
+  { text: "The paper includes one-mark questions and multi step calculations.", formats: ["short_answer", "long_form"] },
+  { text: "Multi–step calculations and extended problems.", formats: ["long_form"] },
+  { text: "The paper contains calculations and multi-step calculations.", formats: ["short_answer", "long_form"] },
+  { text: "Multiple-choice section:\n• Single-mark questions.\n• Multi-step problems.", formats: ["mcq_single"] },
 ];
 
 const unsupported: Array<{ text: string; format: Formats[number] }> = [
@@ -77,6 +83,11 @@ const unsupported: Array<{ text: string; format: Formats[number] }> = [
   { text: "This paper won’t include essay questions.", format: "long_form" },
   { text: "This paper does not include:\n• Short-answer questions.", format: "short_answer" },
   { text: "Teaching activities:\n• Essay questions.", format: "long_form" },
+  { text: "Students practise short, single-mark questions.", format: "short_answer" },
+  { text: "Teaching activities:\n• Multi-step calculations.", format: "long_form" },
+  { text: "Multi-step problems are excluded from this paper.", format: "long_form" },
+  { text: "The written examination consists of a mix of question styles.", format: "short_answer" },
+  { text: "2-hour written examination. 100 marks. Students must answer all questions.", format: "long_form" },
 ];
 
 describe("source response format validation", () => {
@@ -97,6 +108,10 @@ describe("source response format validation", () => {
     ["Short-answer questions are not assessed.", "Short-answer questions", "short_answer"],
     ["Teachers use multi-part case-study questions in lessons.", "multi-part case-study questions", "short_answer"],
     ["Students practise multiple-choice questions.", "multiple-choice questions", "mcq_single"],
+    ["Single-mark questions are not assessed.", "Single-mark questions", "short_answer"],
+    ["Teachers use multi-step calculations.", "multi-step calculations", "long_form"],
+    ["Multiple-choice questions are single-mark questions.", "single-mark questions", "short_answer"],
+    ["Multiple-choice section:\n• Multi-step problems.", "Multi-step problems", "long_form"],
   ] as const)("rejects a cropped quote from %s", async (text, quote, format) => {
     const e = await brief(text, [format], quote);
     expect(() => validateEvidence(e)).toThrow(/Response format/);

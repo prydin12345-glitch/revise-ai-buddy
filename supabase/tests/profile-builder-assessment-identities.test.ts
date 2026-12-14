@@ -198,17 +198,25 @@ describe("owned assessment identity and manually confirmed component codes", () 
       marksQuote: "50 marks", durationQuote: "Written exam: 1 hour 30 minutes",
       choiceQuote: "Section B – one essay from two", topic: "Early Tudor government", answerCount: 1,
       groupCount: 2, compulsoryMarks: 25, markRule: "(25 marks)" },
-  ].flatMap(expected => [false, true].map(stimulusNote => ({ ...expected, stimulusNote }))))("reads, recovers and saves the selected $qualification option with its choice format ($stimulusNote)", async (expected) => {
+  ].flatMap(expected => [
+    { ...expected, stimulusNote: false, emptyTopics: false },
+    { ...expected, stimulusNote: true, emptyTopics: false },
+    { ...expected, stimulusNote: true, emptyTopics: true },
+  ]))("reads, recovers and saves the selected $qualification option with its choice format ($stimulusNote, $emptyTopics)", async (expected) => {
     const construction = [
       "AQA AS and A-level History\nAS (7041)\nA-level (7042)\nSpecification",
       "2 Specification at a glance\nComponent 1: Breadth study\n1C The Tudors: England, 1485–1603 (page 6)\n1D Stuart Britain, 1603–1702 (A-level only) (page 8)",
       "2.2 AS\nAssessments\nComponent 1: Breadth study\nWritten exam: 1 hour 30 minutes\n50 marks\nSection A – one compulsory question (25 marks). Three extracts will be provided.\nSection B – one essay from two (25 marks)\n1C The Tudors: England, 1485–1547",
       "2.3 A-level\nAssessments\nComponent 1: Breadth study\nWritten exam: 2 hours 30 minutes\n80 marks\nSection A – one compulsory question (30 marks). Three extracts will be provided.\nSection B – two from three essays (2 x 25 marks)\nComponent 3: Historical investigation (non-exam assessment)\nCoursework: 40 marks",
       "3 Subject content",
-      "1C The Tudors: England, 1485–1603\nPart one: The Tudor dynasty\nEarly Tudor government\n• The role of the council",
-      "Part two: The later Tudor dynasty (A-level only)\nElizabethan government\n• Parliament and ministers",
-      "1D Stuart Britain, 1603–1702 (A-level only)\nStuart government",
+      "1C The Tudors: England, 1485–1603\nPart one: The Tudor dynasty\nEarly Tudor government\n• The role of the council\n• Government links between England and\nWales and the marches\n• Local administration\n• Finance and taxation",
+      "Part two: The later Tudor dynasty (A-level only)\nElizabethan government\n• Parliament and ministers\n• The royal court",
+      "1D Stuart Britain, 1603–1702 (A-level only)\nStuart government\n• Attitudes to monarchy\n• Parliament",
     ];
+    const expectedTopics = expected.emptyTopics
+      ? ["Part one: The Tudor dynasty", "Early Tudor government", ...(expected.qualification === "A-level"
+        ? ["Part two: The later Tudor dynasty (A-level only)", "Elizabethan government"] : [])]
+      : [expected.topic];
     const memory = memoryJobStore();
     const part = (id: string, marks: number, passage = false) => ({
       id, marks, topic: expected.topic, response: "long_form" as const, demand: "AO1",
@@ -227,7 +235,7 @@ describe("owned assessment identity and manually confirmed component codes", () 
         });
         return { value: {
           ...templateFixture(), identity: payload.identity, mode: "full_mock", marks: expected.marks,
-          durationMinutes: expected.duration, topics: [expected.topic], calculator: "unknown",
+          durationMinutes: expected.duration, topics: expectedTopics, calculator: "unknown",
           sections: [
             { id: "a", title: "Section A — interpretations", groups: [{ id: "extracts", parts: [part("required", expected.compulsoryMarks, true)] }] },
             { id: "b", title: "Section B — essays", answerCount: expected.answerCount, groups: Array.from({ length: expected.groupCount }, (_, index) =>
@@ -247,7 +255,8 @@ describe("owned assessment identity and manually confirmed component codes", () 
       evidence.identity = payload.identity;
       const quotes = [
         ["marks", expected.marksQuote], ["durationMinutes", expected.durationQuote],
-        ["selection", expected.choiceQuote], ["formats", expected.choiceQuote], ["topics", expected.topic],
+        ["selection", expected.choiceQuote], ["formats", expected.choiceQuote],
+        ...(!expected.emptyTopics ? [["topics", expected.topic]] as const : []),
       ] as const;
       evidence.documents = [{
         ...evidence.documents[0], id: doc.id, checksum: doc.checksum, kind: "specification",
@@ -258,7 +267,7 @@ describe("owned assessment identity and manually confirmed component codes", () 
       evidence.claims = quotes.map(([field, quote]) => ({ field, quote, documentId: doc.id, locationId: field, rule: "mandatory" }));
       evidence.facts = {
         ...evidence.facts, marks: expected.marks, durationMinutes: expected.duration, tier: null,
-        topics: [expected.topic], calculator: "unknown", formats: ["long_form"], selection: "optional",
+        topics: expected.emptyTopics ? [] : [expected.topic], calculator: "unknown", formats: ["long_form"], selection: "optional",
       };
       if (expected.stimulusNote) evidence.conflicts = ["Section A is a mandatory stimulus section requiring three written extracts."];
       return { value: { evidence, identityClaims: [] }, promptTokens: 10, completionTokens: 10 };
@@ -294,7 +303,7 @@ describe("owned assessment identity and manually confirmed component codes", () 
     expect(model).not.toHaveBeenCalled();
     const checked = await advanceSourceJob(owner, input.requestId, deps);
     expect(checked).toMatchObject({ stage: "ready", assessmentFacts: {
-      marks: expected.marks, durationMinutes: expected.duration, topicCount: 1,
+      marks: expected.marks, durationMinutes: expected.duration, topicCount: expectedTopics.length,
     } });
     expect(checked.assessmentUnsupported).toBeUndefined();
     expect(checked.validationIssues).toBeUndefined();
@@ -304,6 +313,19 @@ describe("owned assessment identity and manually confirmed component codes", () 
     // Reproduce a pre-upgrade receipt with its original terse citation.
     const record = memory.records.get(ownerKey(owner, input.requestId))!;
     const stored = record.data.evidence!;
+    expect(stored.facts.topics).toEqual(expectedTopics);
+    if (expected.emptyTopics) {
+      const selectedDocument = stored.documents.find(document => document.authority === "owner_supplied")!;
+      for (const topic of expectedTopics) {
+        const claim = stored.claims.find(item => item.field === "topics" && item.quote === topic);
+        const location = selectedDocument.locations.find(item => item.id === claim?.locationId);
+        expect(location).toBeDefined();
+        expect(construction[location!.page - 1]).toContain(topic);
+      }
+      stored.facts.topics = [];
+      stored.claims = stored.claims.filter(item => item.field !== "topics");
+      delete stored.topicDetails;
+    }
     if (expected.stimulusNote) stored.conflicts = ["Section A is a mandatory stimulus section requiring three written extracts."];
     stored.claims = stored.claims.filter(claim => !claim.locationId.includes("-choice-"));
     for (const document of stored.documents)
