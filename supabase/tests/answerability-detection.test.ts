@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   hasAssessedTask,
   normalizeRepairPart,
+  validateQuestionCandidates,
 } from "../functions/_shared/question-contract-validator.ts";
 
 describe("hasAssessedTask — real generated stems", () => {
@@ -22,6 +23,29 @@ describe("hasAssessedTask — real generated stems", () => {
           "Analyse the provided data to describe how temperature affects transpiration.",
       ),
     ).toBe(true);
+  });
+
+  it("accepts an assessed command followed by a comma", () => {
+    const question = "Consider the equation $x^2 - y^2 = 102$, where $x$ and $y$ are integers.\n\n" +
+      "Explain, using proof by contradiction, why there are no integers $x$ and $y$ such that $x^2 - y^2 = 102$.";
+    expect(hasAssessedTask(question)).toBe(true);
+    expect(validateQuestionCandidates([{
+      question_number: "1", question_text: question, marks: 6, correct_answer: "A complete contradiction proof.",
+    }]).defects.some(defect => defect.code === "missing_task")).toBe(false);
+  });
+
+  it.each([
+    "Solve the inequality |2x - 5| > 3x - 1.",
+    "Prove by contradiction that the square root of 2 is irrational.",
+  ])("accepts an explicit mathematics instruction: %s", question => {
+    expect(hasAssessedTask(question)).toBe(true);
+    expect(validateQuestionCandidates([{
+      question_number: "2(b)", question_text: question, marks: 4, correct_answer: "A complete mathematical answer.",
+    }]).defects.some(defect => defect.code === "missing_task")).toBe(false);
+  });
+
+  it("does not turn past-tense mathematics context into an instruction", () => {
+    expect(hasAssessedTask("The student solved the inequality and proved the result.")).toBe(false);
   });
 
   it("still rejects context-only stems", () => {

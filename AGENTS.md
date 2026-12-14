@@ -9,3 +9,5 @@
 - Profile reading verifies oversized passages in full before splitting literal text and remapping citations within existing evidence limits; never truncate away unsupported text.
 - Bare numbered topic aliases may be removed only when complete literal numbered names cover them; shared-paper scope needs an explicit common-content statement.
 - Written-stimulus notes are recoverable only with a verified source layout; real conflicts and unsupported resources remain blocking.
+- Assessed-task detection accepts imperative commands followed by punctuation and explicit mathematics commands such as solve/prove; narrative context still fails and all other answerability gates remain unchanged, preventing needless repairs of valid instructions.
+- Missing or mismatched MCQ answers set the saved review flag and an answer-specific reason; logging alone is insufficient, and the existing blocking answerability gate remains unchanged.

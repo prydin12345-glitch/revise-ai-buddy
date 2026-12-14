@@ -106,6 +106,7 @@ const COMMAND_VERBS = [
   "measure", "draw", "sketch", "plot", "label", "complete", "compute",
   "show that", "write", "select", "choose", "tick", "circle", "match",
   "deduce", "analyse", "analyze", "interpret", "comment on", "find",
+  "solve", "prove",
   "use", "use the", "using the", "using", "add to", "annotate", "convert", "balance",
   // Essay and extended-response command words (Business, Economics, humanities).
   "assess", "examine", "recommend", "advise", "to what extent", "argue", "appraise",
@@ -155,7 +156,7 @@ const startsWithCommand = (raw: string): boolean => {
     if (next === c) break;
     c = next;
   }
-  return COMMAND_VERBS.some((v) => c.startsWith(v + " ") || c === v) ||
+  return COMMAND_VERBS.some((v) => c.startsWith(v + " ") || c.startsWith(v + ",") || c === v) ||
     INTERROGATIVES.some((w) => c.startsWith(w + " ")) ||
     PREPOSITIONAL_INTERROGATIVE.test(c);
 };

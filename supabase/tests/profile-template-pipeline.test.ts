@@ -93,6 +93,28 @@ it("a saved generic template drives the actual bounded exam generator and public
   );
   expect((await publication.run({ draftId: "exam" })).status).toBe(200);
 });
+it.each([
+  { label: "missing", correctAnswer: null, reason: "correct answer is missing" },
+  { label: "mismatched", correctAnswer: "An unlisted answer", reason: "does not match the provided options" },
+])("flags a $label multiple-choice answer for review in the actual generator", async ({ correctAnswer, reason }) => {
+  const f = fixture();
+  const result = await extract({
+    mutate: questions => {
+      questions[0] = {
+        ...questions[0],
+        question_text: "Which cell structure controls movement across the membrane?",
+        task: "Which cell structure controls movement across the membrane?",
+        question_type: "mcq",
+        options: ["Cell wall", "Cell membrane", "Nucleus", "Ribosome"],
+        correct_answer: correctAnswer,
+      };
+    },
+  }, "short_practice", "paper_1", f);
+  expect(result.drafts[0]).toMatchObject({ is_flagged: true });
+  expect(result.drafts[0].flag_reason).toContain(reason);
+  expect(result.exam.extraction_status).not.toBe("completed");
+});
+
 it("missing generic required resources remain blocked after bounded repairs", async () => {
   const f = fixture(),
     result = await extract(

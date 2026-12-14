@@ -1363,6 +1363,8 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
     } else if (qType === 'mcq') {
       // Validate MCQ correct_answer — do NOT silently default to 'A'
       if (!correctAnswer) {
+        q.needs_review = true;
+        q.review_reason = 'Multiple-choice correct answer is missing; review required';
         console.error(`Missing correct_answer for MCQ Q${q.question_number}: "${(q.question_text || '').slice(0, 80)}"`);
       } else if (options && Array.isArray(options)) {
         const answerLower = String(correctAnswer).toLowerCase().trim();
@@ -1371,6 +1373,8 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
                            answerLower.length === 1 && 'abcd'.indexOf(answerLower) >= 0
         );
         if (!matchesOption) {
+          q.needs_review = true;
+          q.review_reason = 'Multiple-choice correct answer does not match the provided options; review required';
           console.warn(`MCQ Q${q.question_number}: correct_answer "${correctAnswer}" may not match options — flagging`);
         }
       }
@@ -1530,7 +1534,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       generation_status: 'ai_generated',
       graph_description: q.graph_description || null,
       is_flagged: q.needs_review || false,
-      flag_reason: q.needs_review ? 'Broken diagram reference auto-scrubbed; review required' : null,
+      flag_reason: q.needs_review ? q.review_reason ?? 'Broken diagram reference auto-scrubbed; review required' : null,
       diagram_config: physicsGeneration ? physicsResourceForStorage(q, canonicalChart ?? graphWrapper ?? q.diagramConfig ?? q.diagram_config ?? null) : (() => {
         // Merge chart payload + correct_chart_data into diagram_config so MCQ
         // choices in `options` no longer collide with chart data.
