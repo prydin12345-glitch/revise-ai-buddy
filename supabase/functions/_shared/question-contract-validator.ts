@@ -6,6 +6,8 @@ import {physicsCalculationIssues} from './physics-calculation-integrity.ts';
 import {physicsCalculationPrivateKey, readPhysicsCalculationKey} from './physics-calculation-integrity.ts';
 import {physicsPaperPlanIssues, type PhysicsPaperPlan} from './physics-paper-plan.ts';
 import {markSchemeConsistencyIssues} from './mark-scheme-consistency.ts';
+import {validateMathsContentIntegrity} from './maths-content-integrity.ts';
+import {isMathematicsSubject} from './subject-detection.ts';
 import {isEdexcelAlevelBiologyB,pearsonAdditionalAssessedTask} from './edexcel-alevel-biology-b-scope.ts';
 // Shared answerability gate for generated exam questions.
 //
@@ -146,7 +148,7 @@ const clauses = (s: string): string[] =>
     .filter(Boolean);
 
 /** Leading adverbs never stop a clause being an instruction ("Briefly outline…"). */
-const LEAD_ADVERB = /^(briefly|now|then|next|carefully|clearly|fully|concisely|also|finally|in your answer,?|for this question,?)\s+/;
+const LEAD_ADVERB = /^(briefly|now|then|next|carefully|clearly|fully|concisely|also|finally|hence(?:,?\s+or\s+otherwise)?,?|in your answer,?|for this question,?)\s+/;
 
 const startsWithCommand = (raw: string): boolean => {
   let c = raw;
@@ -430,6 +432,15 @@ export function validateQuestionCandidates(
   }
 
   defects.push(...validateBiologyPlan(parts, options.plan, {physicsFigures:options.physicsGeneration}));
+  if (isMathematicsSubject(options.scope?.subject)) {
+    for (const issue of validateMathsContentIntegrity(parts)) {
+      const index = parts.findIndex((part, i) => String(part.question_number ?? i + 1) === issue.questionNumber);
+      if (index < 0) continue;
+      const part = parts[index];
+      defects.push({ partId: partIdOf(part, index), parentId: groupIdOf(part, index),
+        code: 'invalid_calculation', detail: issue.detail });
+    }
+  }
   if (options.physicsGeneration && options.plan)
     defects.push(...physicsPaperPlanIssues(parts, options.plan, options.physicsPlan, {checkRepetition:false}));
   if ((isGenericPlan(options.plan) || options.physicsGeneration) && options.checkRepetition !== false)

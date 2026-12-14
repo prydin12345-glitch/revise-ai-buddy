@@ -2,6 +2,7 @@ import { afterEach, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import ExamInProgress from '@/pages/ExamInProgress';
+import { sanitiseQuestionText } from '../../supabase/functions/_shared/plain-notation';
 const fixture = vi.hoisted(() => ({
     existing: [] as any[], writes: [] as any[], calls: [] as string[], fail: false,
     text: 'The sugar is [ BLANK ].', choicePaper: false, failChoice: false, failSubmit: false,
@@ -90,6 +91,18 @@ afterEach(() => {
     fixture.timer = null;
     sessionStorage.clear();
     localStorage.clear();
+});
+it('renders stored trigonometric and logarithmic function names in the exam player', async () => {
+    const trig = String.raw`\sin 5\theta - \cos 12\theta`;
+    const logs = String.raw`\log_{2} C + \log_{3} C`;
+    fixture.text = sanitiseQuestionText(`Compare $${trig}$ with $${logs}$.`);
+    const { container } = open();
+    await waitFor(() => {
+        const annotations = Array.from(container.querySelectorAll('annotation'), node => node.textContent);
+        expect(annotations).toEqual([trig, logs]);
+    });
+    expect(container.querySelector('.katex-error')).toBeNull();
+    expect(container.querySelector('.katex-html')?.textContent).toMatch(/sin.*cos/);
 });
 it('hydrates an existing inline blank into its input and saves the newest typed value', async () => {
     fixture.existing = [{ question_id: 'q1', answer_text: '{"blank_0":"starch"}' }];

@@ -302,7 +302,8 @@ export function MathRenderer({ content, latex, hasMath, question, className = ""
   // Skip stripping inside HTML tables — those are already converted markup.
   const contentWithoutMd = /<table[^>]*class="exam-table"[^>]*>/i.test(contentWithHtmlTables)
     ? contentWithHtmlTables
-    : stripMarkdownEmphasis(contentWithHtmlTables);
+    : contentWithHtmlTables.split(/(\$\$[^$]+\$\$|\$[^$]+\$)/g)
+      .map((part, index) => index % 2 === 0 ? stripMarkdownEmphasis(part) : part).join('');
 
   // Clean the content if it has letter prefix (for MCQ options)
   const cleanedContent = cleanOptionText(contentWithoutMd);

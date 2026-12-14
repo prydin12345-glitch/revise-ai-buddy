@@ -36,6 +36,10 @@ export const PHYSICS_DIAGRAMS_PATTERN =
 export const MATHS_NOTATION_PATTERN =
   /mathematics|maths|math\b|statistics|stat\b|probability|further\s*maths|data\s*science|computer\s*science|computing/i;
 
+export function isMathematicsSubject(subject: string | null | undefined): boolean {
+  return /\b(?:mathematics|maths?|statistics)\b/i.test((subject ?? '').replace(/_/g, ' '));
+}
+
 /** Electrical engineering detection. Verbatim from the engine. */
 export const ELECTRICAL_ENGINEERING_PATTERN =
   /electric|circuit|power system|analog|digital electronics/i;

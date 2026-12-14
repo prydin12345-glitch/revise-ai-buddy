@@ -16,6 +16,9 @@ import { resolveQuestionResources } from './question-resources.ts';
 import type { UnifiedPart } from './ocr-alevel-biology-paper3-contract.ts';
 import {chiSquaredTableShapeExample,ocrPaper3StatisticsInstructions} from './ocr-paper3-statistics-instructions.ts';
 import {expandPaper3SharedTables,paper3SharedDataInstructions,paper3SharedRepairExamples} from './ocr-paper3-shared-data.ts';
+import { mathsIntegrityInstructions } from './prompt-templates.ts';
+import { isMathematicsSubject } from './subject-detection.ts';
+import { validateMathsContentIntegrity } from './maths-content-integrity.ts';
 
 export interface RepairRequest {
   physicsGeneration?: boolean;
@@ -101,6 +104,7 @@ export function buildQuestionRepairPrompt(input: RepairRequest): string {
     'OUTPUT ENVELOPE: Return one JSON object with a non-empty "parts" array, even for one target. Each entry is one explicitly numbered repair. Do not return a bare part, a numbered dictionary or an empty array.',
     `Subject: ${input.subject}. Board: ${input.scope.examBoard ?? 'unchanged'}. Qualification: ${input.scope.educationalLevel ?? 'unchanged'}.`,
     biologyScopeInstructions(input.scope),
+    mathsIntegrityInstructions(input.scope.subject ?? input.subject),
     'Blocking defects: ' + input.defects,
     input.coveredTasks ?? '',
     input.sharedStimulus ?? '',
@@ -208,10 +212,13 @@ async function performQuestionRepair(input: RepairRequest, apiKey: string, reque
   const optionalResourceRemovals = new Set(input.plan && isGenericPlan(input.plan)
     ? plannedRepairParts(input).filter(part => part.resource === 'none').map(part => part.questionNumber) : []);
   const result = analyseGroupRepair(input.group, expanded.rows, input.scope, requiredParts, input.targetNumbers, input.mode, optionalResourceRemovals, {physicsGeneration:input.physicsGeneration});
-  if (result.ok && input.plan) {
-    const groupPlan = {...input.plan, parts: plannedRepairParts(input)};
+  if (result.ok) {
     const proposed = input.group.map(row => ({...row, ...result.replacements[String(row.question_number)]}));
-    const defects = validateBiologyPlan(proposed, groupPlan, {physicsFigures:input.physicsGeneration});
+    const mathsIssues = isMathematicsSubject(input.scope.subject ?? input.subject) ? validateMathsContentIntegrity(proposed) : [];
+    if (mathsIssues.length) return {ok: false, replacements: {}, phase: 'validation',
+      diagnostics: mathsIssues.map(issue => ({code: 'invalid_calculation', detail: issue.detail, partNumber: issue.questionNumber}))};
+    const groupPlan = input.plan && {...input.plan, parts: plannedRepairParts(input)};
+    const defects = groupPlan ? validateBiologyPlan(proposed, groupPlan, {physicsFigures:input.physicsGeneration}) : [];
     if (defects.length) return {ok: false, replacements: {}, phase: 'validation',
       diagnostics: defects.map(d => ({code: d.code, detail: d.detail,
         partNumber: proposed.find(row => String(row.id ?? row.question_number) === d.partId)?.question_number}))};

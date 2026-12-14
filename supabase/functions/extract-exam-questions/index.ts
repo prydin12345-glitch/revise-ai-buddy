@@ -46,8 +46,9 @@ import { shouldSuppressDiagram } from "../_shared/diagram-suppression.ts";
 import { hasBrokenDiagramReference, scrubBrokenDiagramReferences, referencesExternalInsert } from "../_shared/question-text-scrubber.ts";
 import { validateCircuitConfig, buildComponentListForPrompt } from "../_shared/circuit-validation.ts";
 import { buildBlueprintPrompt, validatePaperBlueprint, buildStudiedTextsPrompt, describeFigureForPrompt, validateMapFigure, buildMapFigurePrompt, validateInsertFigures, buildInsertFiguresPrompt } from "../_shared/insert-figures.ts";
-import { sanitiseFeedback } from "../_shared/sanitise-feedback.ts";
-import { MULTI_PART_GRAPH_INSTRUCTIONS, buildBiologyInstructions, buildMathsInstructions, buildPhysicsInstructions } from "../_shared/prompt-templates.ts";
+import { sanitiseQuestionText } from "../_shared/plain-notation.ts";
+import { MULTI_PART_GRAPH_INSTRUCTIONS, buildBiologyInstructions, buildMathsInstructions, buildPhysicsInstructions, mathsIntegrityInstructions } from "../_shared/prompt-templates.ts";
+import { isMathematicsSubject } from "../_shared/subject-detection.ts";
 import { resolveQuestionResources, coerceChart, isResourceChart } from '../_shared/question-resources.ts';
 import { isGcseBiology, GCSE_BIOLOGY_RULES, biologyScopeInstructions, biologyScopeFromContext, type BiologyScope } from '../_shared/gcse-biology-scope.ts';
 import { getSubjectSpecificInstructions } from "../_shared/exam-extraction-prompts.ts";
@@ -790,6 +791,8 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   extractionPrompt += '\n' + buildExtractSafetyInstruction(examBoard, exam.subject_id || '');
   const savedTemplateScope = templateSnapshotInstructions(storedContext);
   if (savedTemplateScope) { guidedPromptTail.push(savedTemplateScope); extractionPrompt += '\n' + savedTemplateScope; }
+  const mathsQuality = mathsIntegrityInstructions(generationScope.subject);
+  if (mathsQuality) { guidedPromptTail.push(mathsQuality); extractionPrompt += '\n\n' + mathsQuality; }
   if (isGenericPlan(guidedPlan)) {
     const qualityInstructions = 'WHOLE-PAPER QUALITY: Assess each definition, law statement or assumption set only once across written parts and MCQs; later applications of that topic must require different reasoning with original data. Never repeat a task sentence in LaTeX or plain text. MCQ options must be four distinct mathematical/scientific values, with a private key that identifies exactly one. Recalculate every numerical final answer, uncertainty, acceptance range and dependent mark point against the supplied data; the headline result must agree with the working and accepted range. Give explicit units and any RMS/DC measurement assumptions required for electrical heating. Do not infer the radiation type from a residual count indistinguishable from background; supply sufficient discriminating evidence or ask about uncertainty.';
     guidedPromptTail.push(qualityInstructions);
@@ -1518,14 +1521,14 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       question_type: qType,
       // Deterministic assembly so the task survives numbering, sanitisation
       // and resource routing even when the model split context from task.
-      question_text: sanitiseFeedback(assembleQuestionText(q) || ''),
+      question_text: sanitiseQuestionText(assembleQuestionText(q) || ''),
       question_latex: q.question_latex || null,
       has_math: q.has_math || false,
       parent_question_number: q.parent_question_number || null,
       root_question_number: q.root_question_number || String(q.question_number || i + 1).match(/^\d+/)?.[0],
       marks: q.marks || 1,
       options,
-      correct_answer: physicsGeneration ? physicsPrivateKeyForStorage(q, physicsResourceForStorage(q, canonicalChart ?? graphWrapper ?? q.diagramConfig ?? q.diagram_config ?? null)) : q.diagram_config?.kind==='biology_visual' ? correctAnswer : essayKeyObject(correctAnswer) ? JSON.stringify(essayKeyObject(correctAnswer)) : typeof correctAnswer === 'object' ? JSON.stringify(correctAnswer) : (typeof correctAnswer === 'string' ? sanitiseFeedback(correctAnswer) : correctAnswer),
+      correct_answer: physicsGeneration ? physicsPrivateKeyForStorage(q, physicsResourceForStorage(q, canonicalChart ?? graphWrapper ?? q.diagramConfig ?? q.diagram_config ?? null)) : q.diagram_config?.kind==='biology_visual' ? correctAnswer : essayKeyObject(correctAnswer) ? JSON.stringify(essayKeyObject(correctAnswer)) : typeof correctAnswer === 'object' ? JSON.stringify(correctAnswer) : (typeof correctAnswer === 'string' ? sanitiseQuestionText(correctAnswer) : correctAnswer),
       has_figures: q.has_figures || false,
       has_tables: q.has_tables || false,
       topic_tag: q.topic_tag || null,
@@ -3464,10 +3467,11 @@ async function enforceAnswerability(
     // A repeated task-only refusal means the model will not restate the
     // instruction in isolation; escalate to a full parent-group rewrite.
     const escalate = attempts[groupId] > 1;
+    const rederiveGroup = isMathematicsSubject(scope.subject) && groupDefects.some(defect => defect.code === 'invalid_calculation');
     const outcome = await requestQuestionRepair({
       group, subject, scope, plan, physicsGeneration, defects: describeDefects(groupDefects, group),
       mode: taskOnly && !escalate ? 'task_only' : 'full_group',
-      targetNumbers: escalate ? new Set<string>(group.map((row: any) => String(row.question_number))) : failedNumbers as Set<string>,
+      targetNumbers: escalate || rederiveGroup ? new Set<string>(group.map((row: any) => String(row.question_number))) : failedNumbers as Set<string>,
       previousDiagnostics: lastRejections[groupId],
       sharedStimulus: repairStimulusInstructions(group),
       ...(plan && isGenericPlan(plan) ? {coveredTasks:coveredTasksNote(drafts.filter((row:any) => !groupIds.has(String(row.id ?? row.question_number)))),timeoutMs:aiBudget.remainingMs} : {}),

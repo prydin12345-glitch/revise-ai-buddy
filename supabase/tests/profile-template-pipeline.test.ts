@@ -93,6 +93,50 @@ it("a saved generic template drives the actual bounded exam generator and public
   );
   expect((await publication.run({ draftId: "exam" })).status).toBe(200);
 });
+it("persists complete mathematics in generated written questions and their keys", async () => {
+  const maths = templateFixture();
+  maths.identity = { ...maths.identity, subject: "Mathematics", course: "MATH101", module: "Functions" };
+  maths.topics = ["Trigonometry", "Exponentials and logarithms"];
+  maths.sections[0].groups[0].parts.forEach((part, index) => {
+    part.topic = maths.topics[index];
+    part.resource = "none";
+  });
+  const original = fixture();
+  const saved = prepareProfileSave({ ...proposal, template: maths }, maths);
+  const plan = compileTemplate(maths);
+  const snapshot = {
+    ...original.snapshot,
+    subject_name: maths.identity.subject,
+    course_id: plan.courseId,
+    paper_id: plan.paperId,
+    component_code: plan.componentCode,
+    profile_template: snapshotTemplate({ ...saved.settings, profile_template: saved.context }),
+  };
+  const stems = [
+    String.raw`Evaluate $\sin 5\theta - \cos 12\theta$ at $\theta = \pi/2$.`,
+    String.raw`Write $\ln C$ in terms of $t$ given $C = 40e^{-0.3t}$.`,
+  ];
+  const answers = [
+    String.raw`$\sin (5\pi/2) - \cos (6\pi) = 1 - 1 = 0$`,
+    String.raw`$\ln C = \ln 40 - 0.3t$`,
+  ];
+  const rows = plan.parts.map((part, index) => ({
+    question_number: part.questionNumber, root_question_number: part.parentId,
+    question_type: "short_answer", topic_tag: part.topic, marks: part.marks, has_math: true,
+    task: stems[index], question_text: stems[index], correct_answer: answers[index],
+  }));
+  const result = await extract(false, "short_practice", "paper_1", { rows, snapshot, subject: maths.identity.subject });
+  expect(String(result.error ?? "")).toBe("");
+  expect(result.exam.extraction_status).toBe("completed");
+  expect(result.drafts.map(draft => draft.question_text)).toEqual(stems);
+  expect(result.drafts.map(draft => draft.correct_answer)).toEqual(answers);
+  const publication = await boundaryHandler("publish-exam", result.drafts, "short_practice", "paper_1", snapshot,
+    [], false, { subject_id: maths.identity.subject });
+  expect((await publication.run({ draftId: "exam" })).status).toBe(200);
+  const stored = publication.writes.find(write => write.table === "exam_questions")?.value;
+  expect(stored?.map((row: { question_text: string }) => row.question_text)).toEqual(stems);
+  expect(stored?.map((row: { correct_answer: string }) => row.correct_answer)).toEqual(answers);
+});
 it.each([
   { label: "missing", correctAnswer: null, reason: "correct answer is missing" },
   { label: "mismatched", correctAnswer: "An unlisted answer", reason: "does not match the provided options" },

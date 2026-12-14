@@ -19,6 +19,10 @@ const SYMBOLS: Record<string, string> = {
   percent: '%', ohm: 'Ω',
 };
 const KEEP = new Set(['frac', 'dfrac', 'sqrt', 'vec', 'overrightarrow', 'begin', 'end']);
+const FUNCTIONS = new Set([
+  'sin', 'cos', 'tan', 'csc', 'sec', 'cot', 'arcsin', 'arccos', 'arctan',
+  'sinh', 'cosh', 'tanh', 'ln', 'log', 'exp', 'lim',
+]);
 const SUP: Record<string, string> = {
   '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
   '+': '⁺', '-': '⁻', '−': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', 'n': 'ⁿ', 'i': 'ⁱ', '°': '°', ' ': '',
@@ -50,6 +54,7 @@ const normaliseSegment = (seg: string): string => {
     .replace(/\\%/g, '%');
   out = out.replace(/\\([A-Za-z]+)\b/g, (m, name: string) => {
     if (KEEP.has(name)) return m;
+    if (FUNCTIONS.has(name)) return name;
     return SYMBOLS[name] ?? m;
   });
   // Superscripts: ^{...}, ^-1, ^2, ^-, ^+, ^°, ^0
@@ -68,6 +73,12 @@ export function normalisePlainNotation(text: string): string {
     .split(MATH_SEGMENT)
     .map((seg, i) => (i % 2 === 1 ? seg : normaliseSegment(seg)))
     .join('');
+}
+
+/** Keep the mathematics in questions and answer keys. The feedback sanitizer
+ * intentionally strips LaTeX and is lossy on assessed content. */
+export function sanitiseQuestionText(text: string): string {
+  return normalisePlainNotation(text).trim();
 }
 
 /** True when plain text (outside math delimiters) still contains maths code. */
