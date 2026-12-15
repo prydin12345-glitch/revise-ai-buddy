@@ -1,6 +1,5 @@
 # Current work
-- [x] Recover the authorised QA test exam from its 18 saved drafts.
-- [x] Accept explicit mathematics instructions without unnecessary repair calls while retaining context-only rejection.
-- [x] Restore review flags for multiple-choice questions with missing or mismatched correct answers.
-- [x] Run synthetic regression checks, deploy the affected functions and confirm the recovered exam.
-- No paid AI calls, migrations or website publication.
+- [x] Save each generated batch as it finishes and continue a paused generation in a fresh worker.
+- [x] Open exams straight into sitting mode, without the Student Mode step.
+- [ ] "QA retest" paper (09:21) has no saved questions to restore; waits on the user choosing to regenerate it or copy the QA test questions.
+- No paid AI calls or website publication.

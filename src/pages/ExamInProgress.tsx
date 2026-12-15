@@ -32,13 +32,12 @@ import {
 } from "@/components/nuclear/nuclear-equation-detector";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Clock, Check, Circle, AlertCircle, Menu, ChevronLeft, ChevronRight, MoreVertical, Calculator, Send, Flag, BookOpen, ChevronDown, ChevronUp } from "lucide-react";
+import { Loader2, Clock, Check, Circle, AlertCircle, Menu, ChevronLeft, ChevronRight, Calculator, Send, Flag, BookOpen, ChevronDown, ChevronUp } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { ResourcePack, ResourceItem } from "@/components/practice/ResourcePackUploader";
 import { ResourceViewerModal } from "@/components/exam/ResourceViewerModal";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { QuestionOptionsMenu } from "@/components/quiz/QuestionOptionsMenu";
 import { MathRenderer, ensureString } from "@/components/MathRenderer";
 import { QuizQuestionErrorBoundary } from "@/components/quiz/QuizQuestionErrorBoundary";
@@ -199,7 +198,9 @@ const ExamInProgress = () => {
   const [activeQuestionForMath, setActiveQuestionForMath] = useState<string | null>(null);
   const answerTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const [isTeacher, setIsTeacher] = useState(false); // Explicitly initialize to false
-  const treatAsStudent = modeParam === 'student';
+  // Opening an exam always starts or resumes sitting it. The read-only view
+  // exists only when a link asks for it explicitly.
+  const treatAsStudent = modeParam !== 'preview';
 
   const [timerEnabled, setTimerEnabled] = useState(false);
   const [timerNeedsReinit, setTimerNeedsReinit] = useState(false); // Flag to trigger timer reinit
@@ -1432,7 +1433,7 @@ const ExamInProgress = () => {
                 )}
               </div>
             )}
-            {!timerEnabled && !isTeacher && (
+            {!timerEnabled && !isReadOnly && (
               <div className="flex items-center gap-2 px-4 py-2 rounded-lg bg-muted">
                 <Clock className="w-5 h-5" />
                 <span className="font-mono text-lg">{formatTime(timeElapsed)}</span>
@@ -1467,30 +1468,7 @@ const ExamInProgress = () => {
               </div>
             )}
             
-            {isReadOnly ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" aria-label="Exam options">
-                    <MoreVertical className="h-5 w-5" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56 bg-popover z-50">
-                  <DropdownMenuLabel>Exam Options</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  {isTeacher && !treatAsStudent && (
-                    <DropdownMenuItem
-                      onClick={() => {
-                        if (!examId) return;
-                        navigate(`/exam/${examId}/live?mode=student`);
-                      }}
-                      className="cursor-pointer"
-                    >
-                      Student Mode
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : (
+            {isReadOnly ? null : (
               <QuestionOptionsMenu
                 mode="exam"
                 showMathKeypad={showMathKeypad}
@@ -1666,7 +1644,7 @@ const ExamInProgress = () => {
               </div>
             </div>
 
-            {!isTeacher && (
+            {!(isTeacher && !treatAsStudent) && (
               <Button 
                 size="lg" 
                 onClick={() => guardNavigation(() => setShowSubmitDialog(true))}

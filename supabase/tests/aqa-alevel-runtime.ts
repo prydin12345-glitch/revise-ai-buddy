@@ -25,6 +25,12 @@ interface ExtractionScenario {
   dropSecondBatch?: boolean;
   stimulusResponse?: (request: any) => Response;
   generationResponse?: (request: any, questions: any[], call: number) => Response;
+  /** Saved generation progress, shared between runs of the same exam. */
+  checkpoint?: { row: any | null };
+  /** Milliseconds added to the generator's clock; a test moves it to spend time. */
+  clock?: { offset: number };
+  /** Runs the worker wrapper, recording each hand-over to a fresh worker. */
+  handover?: { prior?: { calls: number; ms: number }; requests: any[] };
 }
 export async function extract(scenario: boolean | ExtractionScenario = false, mode: 'full_mock'|'short_practice' = 'full_mock', paper: 'paper_1'|'paper_2'|'paper_3' = 'paper_1', fixture?:RuntimeFixture) {
   const {rows}=fixture??(paper==='paper_3'?alevelPaper3Fixture:paper==='paper_2'?alevelPaper2Fixture:alevelFixture)(mode);
@@ -60,6 +66,14 @@ export async function extract(scenario: boolean | ExtractionScenario = false, mo
         if(op==='insert') {if(config.rejectResponseSave)return Promise.resolve({data:[],error:null}).then(resolve,reject);responseDrafts=value;}
         data=responseDrafts;
       }
+      if(table==='exam_generation_checkpoints' && config.checkpoint) {
+        const store=config.checkpoint;
+        const matches=store.row && (filters.continuations===undefined || filters.continuations===store.row.continuations);
+        if(op==='upsert'||op==='insert') store.row={continuations:0,...store.row,...value};
+        if(op==='update'){if(matches)store.row={...store.row,...value};data=matches?[store.row]:[];}
+        if(op==='delete') store.row=null;
+        if(op==='select') data=store.row;
+      }
       if(table==='exam_question_drafts') {
         if(op==='delete') drafts=[];
         if(op==='insert') drafts=value.map((r:any,i:number)=>({...r,id:`draft-${i}`}));
@@ -75,7 +89,7 @@ export async function extract(scenario: boolean | ExtractionScenario = false, mo
   }};
   const result=await build({entryPoints:['supabase/functions/extract-exam-questions/index.ts'],bundle:true,write:false,platform:'node',format:'cjs',logLevel:'silent',plugins:[{name:'test-runtime',setup(b){
     if(config.visualFixtures){b.onLoad({filter:/biology-visual-public\.ts$/},args=>({loader:'ts',contents:readFileSync(args.path,'utf8')+'\nAPPROVED_VISUAL_FILES.push(...'+JSON.stringify(simulatedApprovedFiles())+');SYNTHETIC_VISUAL_FILES.length=0;'}));b.onLoad({filter:/biology-visual-library\.ts$/},args=>({loader:'ts',contents:readFileSync(args.path,'utf8')+'\nBIOLOGY_ASSET_LEDGER.push(...'+JSON.stringify(simulatedPublicLedger())+');'}));}
-    b.onLoad({filter:/extract-exam-questions\/index\.ts$/},args=>({loader:'ts',contents:readFileSync(args.path,'utf8')+'\nexport {processExamExtraction};'}));
+    b.onLoad({filter:/extract-exam-questions\/index\.ts$/},args=>({loader:'ts',contents:readFileSync(args.path,'utf8')+'\nexport {processExamExtraction,runExamExtraction};'}));
     b.onResolve({filter:/^https:\/\//},args=>({path:args.path,namespace:'runtime'}));
     b.onLoad({filter:/.*/,namespace:'runtime'},args=>({loader:'js',contents:args.path.includes('supabase-js')?'export const createClient=()=>null;':args.path.includes('server.ts')?'export const serve=()=>{};':''}));
   }}]});
@@ -116,9 +130,17 @@ export async function extract(scenario: boolean | ExtractionScenario = false, mo
       }
       return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify(content)}}]}));
     },Deno:{env:{get:(name:string)=>config.visualFixtures&&name==='BIOLOGY_VISUAL_MARKING_ANNOTATIONS'?simulatedPrivateAnnotationSecret():undefined}},EdgeRuntime:{waitUntil(){}}};
+  if(config.clock){
+    const clock=config.clock;
+    context.Date=class extends Date{constructor(...args:any[]){if(args.length)super(...(args as [any]));else super(Date.now()+clock.offset);}static now(){return Date.now()+clock.offset;}};
+  }
   vm.runInNewContext(result.outputFiles[0].text,context);
   let error:unknown;
-  try {await context.module.exports.processExamExtraction('exam','owner',client,'test-key',false,null);} catch(e){error=e;}
+  try {
+    if(config.handover) await context.module.exports.runExamExtraction('exam','owner',client,'test-key',false,null,config.handover.prior??{calls:0,ms:0},
+      async(progress:any)=>{config.handover!.requests.push(progress);return true;});
+    else await context.module.exports.processExamExtraction('exam','owner',client,'test-key',false,null);
+  } catch(e){error=e;}
   return {drafts,responseDrafts,exam,aiCalls,generationCalls,repairCalls,stimulusCalls,error};
 }
 export async function boundaryHandler(name: string, rows: any[], mode: 'full_mock'|'short_practice' = 'full_mock', paper: 'paper_1'|'paper_2'|'paper_3' = 'paper_1', savedContext?:any, responseDrafts:any[] = [], visualFixtures=false, examOverrides: Record<string, unknown> = {}) {

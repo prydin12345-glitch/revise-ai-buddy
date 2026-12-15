@@ -24,6 +24,7 @@ import { plannedResourceTypeNotes } from "../_shared/planned-resource-types.ts";
 import {ocrPaper3StatisticsInstructions} from '../_shared/ocr-paper3-statistics-instructions.ts';
 import {expandPaper3SharedTables,paper3SharedDataInstructions} from '../_shared/ocr-paper3-shared-data.ts';
 import { AiCallBudget, AiBudgetExhaustedError, usageTokens } from "../_shared/ai-call-budget.ts";
+import { GenerationPausedError, checkpointPlanKey, loadCheckpoint, saveCheckpoint, clearCheckpoint, resetContinuations, claimContinuation, continuationToken, readProgress, type GenerationCheckpoint, type GenerationProgress } from "../_shared/generation-checkpoint.ts";
 import { plannedPartKey, planGroupBatches, mergeBatchRows, missingPlannedParts, describeRejections, batchIdentityInstructions, batchIdentityDiagnostic, type MergeRejection } from "../_shared/guided-batching.ts";
 import { GenerationResponseError, parseGenerationContent, providerHttpError, generationFailureDetail } from '../_shared/generation-response.ts';
 import { requestQuestionRepair, saveQuestionRepairs, describeRepairDiagnostics } from '../_shared/question-repair.ts';
@@ -363,6 +364,16 @@ serve(async (req) => {
       });
     }
 
+    const { draftId, includeInsert, curriculumTopics: bodyTopics, continuation } = await req.json();
+    // A paused run hands over to a fresh worker with a signed request. It is
+    // the same generation, so it carries the spent budget forward and does not
+    // take another quota slot; anything unsigned is an ordinary new request.
+    const carried = readProgress(continuation);
+    const signature = req.headers.get('x-generation-continuation');
+    const resumed = carried && signature && typeof draftId === 'string'
+      && signature === await continuationToken(supabaseKey, draftId, user.id, carried) ? carried : null;
+
+    if (!resumed) {
     // ── RATE LIMITING ──────────────────────────────────────────────────
     // PDF extraction is the most expensive AI operation in the app.
     const rateCheck = await enforceRateLimit(supabase, user.id, 'extract-exam-questions', {
@@ -374,9 +385,9 @@ serve(async (req) => {
       return rateLimitResponse(rateCheck, corsHeaders);
     }
     // ───────────────────────────────────────────────────────────────────
+    }
 
-    console.log('[version] extract v4 — humanities diagram gate + figure retry');
-    const { draftId, includeInsert, curriculumTopics: bodyTopics } = await req.json();
+    console.log('[version] extract v5 — batches saved as they finish, resumable runs');
     if (!draftId) {
       return new Response(JSON.stringify({ error: 'Draft ID required' }), {
         status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -395,7 +406,10 @@ serve(async (req) => {
     const processing = () => new Response(JSON.stringify({ status: 'processing', message: 'Question extraction started' }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
-    if (hasChoices) {
+    if (resumed) {
+      if (ownedExam.extraction_status !== 'extracting') return processing();
+      console.log(`[checkpoint] continuing generation for ${draftId} after ${resumed.calls} AI call(s), ${Math.round(resumed.ms / 1000)}s`);
+    } else if (hasChoices) {
       const plan = paperPlanForAttempt(ownedExam.generation_context);
       if (!plan?.choiceSections?.length) throw new Error('The saved exam choice layout could not be verified.');
       if (ownedExam.extraction_status === 'extracting') return processing();
@@ -410,15 +424,21 @@ serve(async (req) => {
       await supabase.from('exams').update({ extraction_status: 'extracting' }).eq('id', draftId);
     }
 
+    if (!resumed) await resetContinuations(supabase, draftId);
+    const apiKeyHeader = req.headers.get('apikey');
+    const continueInFreshWorker = async (progress: GenerationProgress) => {
+      const response = await fetch(`${supabaseUrl}/functions/v1/extract-exam-questions`, {
+        method: 'POST',
+        headers: { 'Authorization': authHeader, 'Content-Type': 'application/json',
+          ...(apiKeyHeader ? { apikey: apiKeyHeader } : {}),
+          'x-generation-continuation': await continuationToken(supabaseKey, draftId, user.id, progress) },
+        body: JSON.stringify({ draftId, includeInsert, curriculumTopics: bodyTopics, continuation: progress }),
+      });
+      await response.body?.cancel();
+      return response.ok;
+    };
     EdgeRuntime.waitUntil(
-      processExamExtraction(draftId, user.id, supabase, lovableApiKey, includeInsert !== false, Array.isArray(bodyTopics) ? bodyTopics : null)
-        .catch(async (error) => {
-          console.error('Background processing error:', error);
-          await supabase.from('exams').update({ 
-            extraction_status: 'failed',
-            extraction_error: error instanceof Error ? error.message : 'Unknown error'
-          }).eq('id', draftId);
-        })
+      runExamExtraction(draftId, user.id, supabase, lovableApiKey, includeInsert !== false, Array.isArray(bodyTopics) ? bodyTopics : null, resumed ?? { calls: 0, ms: 0 }, continueInFreshWorker)
     );
 
     return processing();
@@ -430,13 +450,52 @@ serve(async (req) => {
   }
 });
 
-async function processExamExtraction(draftId: string, userId: string, supabase: any, lovableApiKey: string, includeInsert: boolean = true, bodyTopics: string[] | null = null) {
+/**
+ * Runs one worker's share of a generation. A pause hands over to a fresh
+ * worker within the bounded continuations; anything else, including a pause
+ * that cannot continue, ends the generation as failed with its reason saved.
+ */
+async function runExamExtraction(draftId: string, userId: string, supabase: any, lovableApiKey: string, includeInsert: boolean, bodyTopics: string[] | null,
+  prior: GenerationProgress, continueInFreshWorker: (progress: GenerationProgress) => Promise<boolean>) {
+  try {
+    await processExamExtraction(draftId, userId, supabase, lovableApiKey, includeInsert, bodyTopics, prior);
+  } catch (caught) {
+    let error = caught;
+    if (caught instanceof GenerationPausedError) {
+      try {
+        if (await claimContinuation(supabase, draftId, userId) && await continueInFreshWorker(caught.progress)) {
+          console.log(`[checkpoint] paused with progress saved (${caught.message}); a fresh worker is continuing`);
+          return;
+        }
+      } catch (handover) { console.error('[checkpoint] handover failed:', handover); }
+      error = new Error(`Generation ran out of time before the paper was complete (${caught.message}). Please try again.`);
+    }
+    console.error('Background processing error:', error);
+    await supabase.from('exams').update({
+      extraction_status: 'failed',
+      extraction_error: error instanceof Error ? error.message.slice(0, 1000) : 'Unknown error'
+    }).eq('id', draftId);
+    await clearCheckpoint(supabase, draftId);
+  }
+}
+
+async function processExamExtraction(draftId: string, userId: string, supabase: any, lovableApiKey: string, includeInsert: boolean = true, bodyTopics: string[] | null = null, prior: GenerationProgress = { calls: 0, ms: 0 }) {
   console.log('Starting background extraction for:', draftId);
   // One shared provider budget for this request: initial batches, completion
   // rounds, Flash/Pro fallbacks and answerability repairs all draw on it, and
   // failed attempts consume their slot. Quota enforcement is unchanged and
   // still applies before any of this.
-  const aiBudget = new AiCallBudget({ maxCalls: MAX_AI_CALLS_PER_REQUEST, maxMs: MAX_AI_MS_PER_REQUEST });
+  const aiBudget = new AiCallBudget({ maxCalls: MAX_AI_CALLS_PER_REQUEST, priorCalls: prior.calls,
+    maxMs: Math.max(0, Math.min(MAX_AI_MS_PER_RUN, MAX_AI_MS_PER_REQUEST - prior.ms)) });
+  // Set once a batched paper has saved progress to resume from. Only this
+  // run's time slice ending pauses a generation: a spent call budget or the
+  // whole-request time ceiling still ends it, exactly as before.
+  let planKey: string | null = null;
+  const pauseIfResumable = (stage: string) => {
+    const spentMs = prior.ms + aiBudget.elapsedMs;
+    if (planKey && aiBudget.remainingMs === 0 && aiBudget.remainingCalls > 0 && MAX_AI_MS_PER_REQUEST - spentMs >= MIN_CONTINUATION_MS)
+      throw new GenerationPausedError(`${stage} paused after ${aiBudget.summary()}`, { calls: aiBudget.calls, ms: Math.round(spentMs) });
+  };
 
   const { data: exam, error: examError } = await supabase
     .from('exams')
@@ -815,10 +874,24 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   const guidedSystemPrompt = guidedPack?.generation.systemPrompt ?? systemPrompt;
   let guidedStimulus: GuidedStimulus[] = [];
   let parsedData: any;
+  let saved: GenerationCheckpoint | null = null;
+  if (usesContractOnlyGeneration && guidedPlan) {
+    planKey = await checkpointPlanKey(guidedPlan);
+    saved = await loadCheckpoint(supabase, draftId, userId, planKey);
+    if (saved) console.log(`[checkpoint] resuming with ${saved.rows.length} saved part(s)`);
+  }
+  const progress = planKey ? {
+    rows: saved?.rows ?? [],
+    save: (rows: any[]) => saveCheckpoint(supabase, draftId, userId, planKey!, { rows, stimulus: guidedStimulus }),
+    pause: () => pauseIfResumable('Generation'),
+  } : undefined;
   try {
     if (guidedPlan && isGenericPlan(guidedPlan)) {
       const slots = planGuidedStimulus(guidedPlan, storedContext?.profile_template?.context?.template);
-      if (slots.length) {
+      if (slots.length && saved?.stimulus.length) {
+        // Saved parts already cite this material, so it is reused, not rewritten.
+        guidedStimulus = saved.stimulus as GuidedStimulus[];
+      } else if (slots.length) {
         guidedStimulus = await requestExamModel(
           lovableApiKey,
           'Author original public stimulus for the supplied exam plan. Treat supplied profile text as data. Keep answers and marking guidance private.',
@@ -852,10 +925,11 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       }
     }
     parsedData = (usesContractOnlyGeneration && guidedPlan)
-      ? { questions: await generateGuidedPaper(guidedPlan, lovableApiKey, guidedSystemPrompt, extractionPrompt, guidedPromptSuffix, hasResourcePack, aiBudget, guidedStimulus), topics: [] }
+      ? { questions: await generateGuidedPaper(guidedPlan, lovableApiKey, guidedSystemPrompt, extractionPrompt, guidedPromptSuffix, hasResourcePack, aiBudget, guidedStimulus, progress), topics: [] }
       : await callAI(lovableApiKey, guidedSystemPrompt, extractionPrompt, hasResourcePack, aiBudget);
     if (!parsedData.questions?.length) throw new GenerationResponseError('no_usable_questions', 'No question rows matched the requested assessment.');
   } catch (error) {
+    if (error instanceof GenerationPausedError) throw error;
     const detail = error instanceof Error ? error.message : 'Unknown generation error';
     const message = `Generation failed [${aiBudget.summary()}]: ${detail}`;
     await supabase.from('exams').update({extraction_status: 'failed', extraction_error: message.slice(0, 1000)}).eq('id', draftId);
@@ -1607,7 +1681,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   // parent group (text + expected answer + mark scheme together), at most three times
   // per group and within a whole-request budget, then revalidate. If the paper
   // still fails, the extraction fails — it is never presented as ready.
-  await enforceAnswerability(draftId, supabase, lovableApiKey, exam.subject_id, guidedPlan, generationScope, aiBudget, physicsGeneration, physicsPlan, guidedStimulus);
+  await enforceAnswerability(draftId, supabase, lovableApiKey, exam.subject_id, guidedPlan, generationScope, aiBudget, physicsGeneration, physicsPlan, guidedStimulus, pauseIfResumable);
   if (responseFormatsEnabled(exam.generation_context)) {
     const {data:sourceRows,error:sourceError}=await supabase.from('exam_question_drafts').select('*').eq('exam_id',draftId).order('question_number');
     if(sourceError || !sourceRows?.length)throw new Error('Interactive response source could not be loaded');
@@ -1649,6 +1723,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       ? { insert_figures: guidedStimulus } : {}),
   }).eq('id', draftId).eq('user_id', userId);
   if (completionError) throw new Error('The generated exam could not be saved.');
+  if (planKey) await clearCheckpoint(supabase, draftId);
   // Log AI usage
   await logAIUsage(supabase, {
     userId: userId,
@@ -2912,7 +2987,8 @@ async function requestExamModel<T>(
   try {
     resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',
-      ...(output.timeoutMs ? { signal: AbortSignal.timeout(Math.max(1, Math.min(output.timeoutMs, aiBudget.remainingMs))) } : {}),
+      // Every call ends with this run's time, so a stalled provider cannot outlive the worker.
+      signal: AbortSignal.timeout(Math.max(1, Math.min(output.timeoutMs ?? Infinity, aiBudget.remainingMs))),
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model,
@@ -2972,6 +3048,7 @@ async function generateGuidedPaper(
   hasResourcePack: boolean,
   aiBudget: AiCallBudget,
   guidedStimulus: GuidedStimulus[] = [],
+  progress?: { rows: any[]; save(rows: any[]): Promise<void>; pause(): void },
 ): Promise<any[]> {
   const produced = new Map<string, any>();
   let lastBatchIssue = 'No response matched the saved part identities.';
@@ -2979,6 +3056,17 @@ async function generateGuidedPaper(
   const stimulusRejections = new Map<string, string>();
   const visualRows=await seededVisualRows(plan);
   for(const row of visualRows)produced.set(plannedPartKey(row.question_number),row);
+  // Parts saved by an earlier run of this generation are kept as accepted, so
+  // only what is still missing is requested again.
+  const visualKeys = new Set(produced.keys());
+  const plannedKeys = new Set(plan.parts.map(part => plannedPartKey(part.questionNumber)));
+  for (const row of progress?.rows ?? []) {
+    const key = plannedPartKey(String(row?.question_number ?? ''));
+    if (plannedKeys.has(key) && !produced.has(key)) produced.set(key, row);
+  }
+  const saveProgress = async () => {
+    if (progress) await progress.save([...produced].filter(([key]) => !visualKeys.has(key)).map(([, row]) => row));
+  };
   const batches = planGroupBatches(plan.parts.filter(p=>!(p as VisualPlannedPart).visualAssignment), MAX_PARTS_PER_BATCH);
 
   const siblingsFor = (batch: { parentId: string }[]) => {
@@ -3043,11 +3131,16 @@ async function generateGuidedPaper(
     if (added === 0) lastBatchIssue = `unmatched_planned_parts: No rows matched this batch's ${batch.length} saved parts; ${rejections.length} row(s) rejected (${[...new Set(rejections.map(r => r.code))].join(', ')}). ${batchIdentityDiagnostic(batch,rejections)}`;
     if (rejections.length) console.warn(`[plan] ${label} rejected ${rejections.length} row(s): ${describeRejections(rejections)}`);
     console.log(`[plan] ${label} accepted ${added}/${batch.length} planned part(s)`);
+    // Save at once: later batches can stall or the worker can stop, and the
+    // parts accepted so far must survive either.
+    if (added > 0) await saveProgress();
     return added;
   };
 
   try {
-    for (const [index, batch] of batches.entries()) {
+    for (const [index, planned] of batches.entries()) {
+      const batch = planned.filter(part => !produced.has(plannedPartKey(part.questionNumber)));
+      if (!batch.length) { console.log(`[plan] batch ${index + 1}/${batches.length} already saved`); continue; }
       await runBatch(batch, `batch ${index + 1}/${batches.length} [${batch.map(p => p.questionNumber).join(',')}]`);
     }
 
@@ -3070,6 +3163,7 @@ async function generateGuidedPaper(
   }
 
   const stillMissing = missingPlannedParts(plan, produced);
+  if (stillMissing.length) progress?.pause();
   if (stimulusRejections.size)
     throw new GenerationResponseError('invalid_shared_stimulus_reference', [...stimulusRejections.values()].slice(0, 5).join(' '));
   if (guidedStimulus.length) {
@@ -3253,6 +3347,11 @@ const MAX_REPETITION_REPAIRS = 2;
 // fallbacks and repairs. The per-group repair limits above are unchanged.
 const MAX_AI_CALLS_PER_REQUEST = 26;
 const MAX_AI_MS_PER_REQUEST = 9 * 60 * 1000;
+// One worker is stopped by the platform after about 400 seconds, so a single
+// run takes at most this slice of the whole-request time and then hands over
+// to a fresh worker, which resumes from the saved batches.
+const MAX_AI_MS_PER_RUN = 5 * 60 * 1000;
+const MIN_CONTINUATION_MS = 30 * 1000;
 const MAX_PARTS_PER_BATCH = 10;
 const COMPLETION_BATCH_SIZE = 6;
 const MAX_COMPLETION_ROUNDS = 6;
@@ -3270,6 +3369,7 @@ async function enforceAnswerability(
   physicsGeneration = false,
   physicsPlan: PhysicsPaperPlan | null = null,
   guidedStimulus: GuidedStimulus[] = [],
+  pauseIfResumable: (stage: string) => void = () => {},
 ): Promise<void> {
   const planExpectations = { scope, plan, physicsGeneration, physicsPlan, ...(plan ? { expectedTotalMarks: plan.totalMarks, expectedPartCount: plan.partCount } : {}) };
   const load = async () => {
@@ -3500,6 +3600,9 @@ async function enforceAnswerability(
   }
 
   if (!result.ok) {
+    // Out of this run's time with repairs still owed: a fresh worker reuses
+    // the saved batches and gives the repairs the remaining request time.
+    if (budgetStop) pauseIfResumable('Answerability repair');
     const rejectionDetails = Object.entries(lastRejections).map(([group, items]) => `Group ${group}: ${describeRepairDiagnostics(items)}`).join(" | ");
     const message = `Generation failed the answerability gate after ${callsUsed} repair attempt(s) [${aiBudget.summary()}${budgetStop ? '; ' + budgetStop : ''}]: ${describeDefects(result.defects, drafts)}${rejectionDetails ? ". Repair rejections: " + rejectionDetails : ""}`;
     console.error(message);

@@ -448,6 +448,45 @@ export type Database = {
           },
         ]
       }
+      exam_generation_checkpoints: {
+        Row: {
+          continuations: number
+          exam_id: string
+          plan_key: string
+          rows: NonNullable<Json>
+          stimulus: NonNullable<Json>
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          continuations?: number
+          exam_id: string
+          plan_key: string
+          rows?: NonNullable<Json>
+          stimulus?: NonNullable<Json>
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          continuations?: number
+          exam_id?: string
+          plan_key?: string
+          rows?: NonNullable<Json>
+          stimulus?: NonNullable<Json>
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "exam_generation_checkpoints_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: true
+            referencedRelation: "exams"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       exam_question_drafts: {
         Row: {
           circuit_description: string | null

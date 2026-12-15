@@ -4,7 +4,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import ExamInProgress from '@/pages/ExamInProgress';
 import { sanitiseQuestionText } from '../../supabase/functions/_shared/plain-notation';
 const fixture = vi.hoisted(() => ({
-    existing: [] as any[], writes: [] as any[], calls: [] as string[], fail: false,
+    existing: [] as any[], writes: [] as any[], calls: [] as string[], fail: false, owner: false,
     text: 'The sugar is [ BLANK ].', choicePaper: false, failChoice: false, failSubmit: false,
     selectedParentIds: [] as string[], choiceRevision: 0,
     choiceWrites: [] as { selectedParentIds: string[]; expectedRevision: number }[],
@@ -30,7 +30,7 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: {
                 if (name === 'get-exam-questions') {
                     return { data: {
                         questions: fixture.choicePaper ? [...choiceQuestions] : [{ id: 'q1', question_number: '1', question_type: 'written', question_text: fixture.text, marks: 1 }],
-                        existingAnswers: fixture.existing, submission: { status: 'in_progress' }, isTeacher: false,
+                        existingAnswers: fixture.existing, submission: { status: 'in_progress' }, isTeacher: fixture.owner,
                         timer: fixture.timer,
                         ...(fixture.choicePaper ? {
                             choiceSections, choiceTotalMarks: 80, selectedParentIds: fixture.selectedParentIds,
@@ -79,6 +79,7 @@ afterEach(() => {
     fixture.existing = [];
     fixture.writes = [];
     fixture.fail = false;
+    fixture.owner = false;
     fixture.calls = [];
     fixture.text = 'The sugar is [ BLANK ].';
     fixture.choicePaper = false;
@@ -124,6 +125,15 @@ it('keeps a full scoped blank draft on save failure and restores it after reload
     fixture.fail = false;
     open();
     expect(await screen.findByDisplayValue('glucose')).toBeTruthy();
+});
+it('opens a paper straight into sitting mode for the person who made it', async () => {
+    fixture.owner = true;
+    open();
+    fireEvent.change(await screen.findByPlaceholderText('answer'), { target: { value: 'glucose' } });
+    expect(screen.queryByText('Student Mode')).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: /Submit exam/i })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /Yes, submit|Submit now|Submit exam/i }));
+    await waitFor(() => expect(fixture.writes.some(x => x.answerText === '{"blank_0":"glucose"}')).toBe(true));
 });
 it('submits a just-edited blank even before its debounce fires', async () => {
     open();

@@ -11,3 +11,5 @@
 - Written-stimulus notes are recoverable only with a verified source layout; real conflicts and unsupported resources remain blocking.
 - Assessed-task detection accepts imperative commands followed by punctuation and explicit mathematics commands such as solve/prove; narrative context still fails and all other answerability gates remain unchanged, preventing needless repairs of valid instructions.
 - Missing or mismatched MCQ answers set the saved review flag and an answer-specific reason; logging alone is insufficient, and the existing blocking answerability gate remains unchanged.
+- Batched exam generation saves every accepted batch to `exam_generation_checkpoints` at once, and one worker run takes only a slice of the request time before a signed hand-over to a fresh worker; call and time ceilings carry across runs, because the platform stops a worker at about 400 seconds and unsaved batches were lost.
+- `ExamInProgress` treats every visit as a sitting unless the link carries `mode=preview`; owners must not need an extra step to answer their own paper.

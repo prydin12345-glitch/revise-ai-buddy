@@ -53,7 +53,7 @@ async function extract(tier: 'foundation'|'higher', scenario: boolean | Extracti
     b.onResolve({filter:/^https:\/\//},args=>({path:args.path,namespace:'runtime'}));
     b.onLoad({filter:/.*/,namespace:'runtime'},args=>({loader:'js',contents:args.path.includes('supabase-js')?'export const createClient=()=>null;':args.path.includes('server.ts')?'export const serve=()=>{};':''}));
   }}]});
-  const context:any={module:{exports:{}},exports:{},console:{log(){},warn(){},error(){}},Request,Response,Headers,URL,TextEncoder,TextDecoder,setTimeout,clearTimeout,
+  const context:any={module:{exports:{}},exports:{},console:{log(){},warn(){},error(){}},Request,Response,Headers,URL,TextEncoder,TextDecoder,setTimeout,clearTimeout,crypto,AbortSignal,
     fetch:async(_url:any,options:any)=>{
       const request=JSON.parse(options.body); aiCalls.push(request);
       const prompt=request.messages.map((m:any)=>m.content).join('\n');

@@ -31,6 +31,8 @@ export interface AiCallBudgetOptions {
   maxCalls: number;
   maxMs: number;
   now?: () => number;
+  /** Calls already spent by earlier runs of the same request. */
+  priorCalls?: number;
 }
 
 export class AiCallBudget implements AiCallBudgetLike {
@@ -42,6 +44,7 @@ export class AiCallBudget implements AiCallBudgetLike {
   constructor(private readonly options: AiCallBudgetOptions) {
     this.now = options.now ?? (() => Date.now());
     this.startedAt = this.now();
+    this.reserved = Math.max(0, options.priorCalls ?? 0);
   }
 
   get calls(): number { return this.reserved; }
