@@ -1,5 +1,5 @@
 // FILE: supabase/functions/_shared/prompt-templates.ts
-import { BIOLOGY_PATTERN, MATHS_NOTATION_PATTERN } from "./subject-detection.ts";
+import { BIOLOGY_PATTERN, isMathematicsSubject, MATHS_NOTATION_PATTERN } from "./subject-detection.ts";
 /**
  * Prompt template builders for practice question generation.
  * Extracted from generate-practice-questions/index.ts for maintainability.
@@ -365,6 +365,15 @@ CRITICAL RULES:
 `;
 }
 
+
+export function mathsIntegrityInstructions(subject: string | null | undefined): string {
+  if (!isMathematicsSubject(subject)) return '';
+  return String.raw`MATHEMATICS ACCURACY:
+- Write the complete student-facing equation inside math delimiters, keeping operators such as \sin, \cos, \tan, \ln and \log. Escape backslashes in JSON. Use one canonical public equation.
+- Derive every “show that” statement independently from the givens before committing to the result. Check all coefficients, signs and constants. For relative positions a + bt, expand the squared distance as (a·a) + 2(a·b)t + (b·b)t².
+- For an exponential model, applying a logarithm transforms both sides. Recompute the intercept and slope and keep the logged variable, axis labels and plotted coordinates consistent.
+- Check every dependent part and private mark scheme against the verified result. If a result is untrue, revise the full group and recompute its answers before returning it.`;
+}
 
 /** Build maths diagram generation instructions (probability trees, Venn, two-way tables, sample space) */
 export function buildMathsInstructions(subject: string | undefined): string {

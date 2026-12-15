@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { sanitiseFeedback } from "../_shared/sanitise-feedback.ts";
+import { sanitiseQuestionText } from "../_shared/plain-notation.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -68,8 +69,8 @@ Deno.serve(async (req) => {
 
     for (const q of questions) {
       totalScanned++;
-      const cleanText = sanitiseFeedback(q.question_text ?? "");
-      const cleanAnswer = sanitiseFeedback(q.correct_answer ?? "");
+      const cleanText = sanitiseQuestionText(q.question_text ?? "");
+      const cleanAnswer = typeof q.correct_answer === "string" ? sanitiseQuestionText(q.correct_answer) : q.correct_answer;
       const cleanRationale = sanitiseFeedback(q.rationale ?? "");
       const cleanWorked = sanitiseFeedback(q.worked_solution ?? "");
 

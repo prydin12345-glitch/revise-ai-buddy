@@ -60,6 +60,41 @@ describe("server-only detailed syllabus expansion", () => {
     expect(JSON.stringify(result.topicDetails)).not.toContain("half-life");
   });
 
+  it("uses verified paper headings and literal content rows to expand a shared numbered table", async () => {
+    const selection = { component: "9MA0/02", componentAliases: ["Paper 2"], course: "9MA0", qualification: "A-level" };
+    const assessment = ["A-level Mathematics (9MA0)", "Paper 2: Pure Mathematics 2 (9MA0/02)",
+      "100 marks", "120 minutes", "Content overview", "● Topic 1 – Proof", "● Topic 2 – Algebra and functions"].join("\n");
+    const table = "Topics\nWhat students need to learn:\nContent   Guidance";
+    const chapter = "Paper 1 and Paper 2: Pure Mathematics";
+    const pages = [assessment,
+      `${chapter}\n${table}\n1\nProof\n1.1   Understand and use the\nstructure of mathematical proof,\nproceeding from assumptions.`,
+      `${table}\n2\nAlgebra and\nfunctions\n2.1   Understand and use the\nlaws of indices for all rational exponents.`,
+      `${table}\n2\nAlgebra and functions\ncontinued\n2.2   Use and manipulate surds, including rationalising a denominator.\nPaper 3: Statistics and Mechanics\n${table}\n2\nData presentation\n2.3   Interpret box plots.`];
+    const evidence = await ownerEvidence();
+    evidence.identity = { ...evidence.identity, qualification: "A-level", course: "9MA0", component: "9MA0/02", subject: "Mathematics" };
+    evidence.documents[0].kind = "specification";
+    evidence.documents[0].locations = [{ id: "overview", page: 1, section: "Assessment", text: assessment }];
+    evidence.facts.topics = ["Proof", "Topic 2 – Algebra and functions"];
+    evidence.claims = evidence.facts.topics.map(quote => ({ field: "topics", documentId: "owner-doc", locationId: "overview", quote, rule: "mandatory" }));
+    const expanded = expandDetailedTopics(evidence, documents(pages), selection);
+    expect(expanded.facts.topics).toEqual([
+      "1.1 Understand and use the structure of mathematical proof",
+      "2.1 Understand and use the laws of indices for all rational exponents",
+      "2.2 Use and manipulate surds",
+    ]);
+    expect(expanded.topicDetails?.map(detail => detail.path[0])).toEqual(["Topic 1 – Proof", "Topic 2 – Algebra and functions", "Topic 2 – Algebra and functions"]);
+    const excerpts = expanded.topicDetails!.flatMap(detail => detail.sources);
+    expect(excerpts.at(-1)?.text).toBe("2.2   Use and manipulate surds, including rationalising a denominator.");
+    for (const excerpt of excerpts) expect(pages[excerpt.page - 1]).toContain(excerpt.text);
+
+    const wrongChapter = pages.map(text => text.replace(chapter, "Paper 1: Pure Mathematics"));
+    expect(expandDetailedTopics(evidence, documents(wrongChapter), selection)).toBe(evidence);
+    const skippedRow = pages.map(text => text.replace("2.2   Use and manipulate", "2.3   Use and manipulate"));
+    expect(expandDetailedTopics(evidence, documents(skippedRow), selection)).toBe(evidence);
+    const uncited = { ...evidence, claims: evidence.claims.slice(0, 1) };
+    expect(expandDetailedTopics(uncited, documents(pages), selection)).toBe(uncited);
+  });
+
   it("never takes an AS-only heading or another course's outcomes", async () => {
     const evidence = await business();
     const pages = [brief, "Theme 1: Marketing\n1.1 Customers\n1.1.1 Research\na) Sampling",

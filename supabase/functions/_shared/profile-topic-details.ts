@@ -3,6 +3,7 @@ import {
   indexDocumentPages,
   scopeDocumentQualification,
   type DocumentSelection,
+  type SourceDocumentIndex,
 } from "./profile-document-index.ts";
 import { topicDetailsSchema, type ProfileTopicDetail } from "./profile-topic-detail-schema.ts";
 import { foldSourceText, sourceTextIncludes } from "./source-text-match.ts";
@@ -26,6 +27,12 @@ const furniture = (line: string) => !line.trim() || /^\s*(?:Subject content(?:\s
   || /^\s*(?:Specification\s*[\u2010-\u2015-]|.*(?:\u00a9|Copyright)\s|Pearson Edexcel Level|AQA\s+(?:AS|A-level)|Contents\s*$|Table of contents\s*$)/i.test(line);
 const boundary = /^(?:Overview|Content|Assessment(?: objectives)?|Appendix(?:\s+\d+)?|Qualification at a glance|Specification overview|Subject content|What students need to learn)\s*[:.]?$/i;
 const scopeBoundary = /^\s*(?:(?:Paper|Component|Assessment)\s+\d|(?:AS(?:[- ]level)?|A[\s\u2010-\u2015-]*level)\b|Contents\s*$|Table of contents\s*$|Assessment objectives\s*$|Appendix\b)/i;
+const numberedOverviewTopic = /^\s*[•●▪◦-]?\s*(?:Topic|Module|Theme)\s+(\d{1,2})\s*[:\u2013\u2014-]\s*(\S.*?)\s*$/gim;
+const tableChapter = /^(?:(Paper|Component|Unit)\s+)(\d{1,2}[a-z]?(?:\s+(?:and|&)\s+(?:(?:Paper|Component|Unit)\s+)?\d{1,2}[a-z]?)*)\s*:\s*([^:]+)$/i;
+const tableContentBoundary = /^(?:Paper|Component|Unit)\s+\d{1,2}[a-z]?\s+[A-Z]/;
+const tableHeader = /(?:^|\n)\s*Topics?\s+(?:What students need to learn:\s+)?Content\s+Guidance\s*(?:\n|$)/i;
+const tableRow = /^\s*(\d{1,2})\.(\d{1,2})(?: {2,}|\t+)\p{L}/u;
+const tableEnd = /^(?:Assessment (?:information|objectives)|Scheme of assessment|Appendix\b)/i;
 
 interface Line { text: string; start: number; end: number }
 interface Heading { code: string; label: string; title: string; last: number }
@@ -159,6 +166,113 @@ function coversTopic(topic: string, nodes: Node[]): boolean {
   return numbers.every(number => nodes.some(node => node.code === String(number)));
 }
 
+interface TableRoot { number: number; label: string; name: string }
+
+function selectedTableRoots(
+  evidence: ProfileEvidence,
+  source: ProfileEvidence["documents"][number],
+  index: SourceDocumentIndex,
+): TableRoot[] | undefined {
+  const cited = evidence.claims.filter(claim => claim.documentId === source.id && claim.field === "topics" && claim.rule === "mandatory");
+  for (const { page, text } of index.chunks.flatMap(chunk => chunk.pages)) {
+    const rows = [...text.matchAll(numberedOverviewTopic)];
+    const roots = evidence.facts.topics.map(topic => {
+      const matches = rows.filter(([label, , name]) => [label.replace(/^\s*[•●▪◦-]?\s*/, ""), name]
+        .some(value => foldSourceText(value) === foldSourceText(topic)));
+      const row = matches.length === 1 ? matches[0] : undefined;
+      if (!row || !cited.some(claim => sourceTextIncludes(claim.quote, topic) &&
+        source.locations.some(location => location.id === claim.locationId && location.page === page &&
+          sourceTextIncludes(location.text, claim.quote) && sourceTextIncludes(text, location.text)))) return undefined;
+      return { number: Number(row[1]), label: row[0].replace(/^\s*[•●▪◦-]?\s*/, ""), name: row[2] };
+    });
+    if (roots.length === rows.length && roots.length && roots.every(root => root !== undefined) &&
+        new Set(roots.map(root => root.number)).size === roots.length) return roots;
+  }
+}
+
+const tableName = (name: string) => foldSourceText(name).replace(/[^\p{L}\p{N}]/gu, "");
+
+function tableOutcomeLabel(text: string): string {
+  const words = normalized(text);
+  const clause = words.match(/^(.+?)(?:[;:.](?:\s|$)|,\s+(?:including|where|proceeding|for example)\b|\s+(?:Students (?:should|may|will)|The notation|Examples? (?:of|include|could)|Need to know|These identities)\b|$)/)?.[1] ?? words;
+  return clause.length <= 180 ? clause : clause.slice(0, 181).replace(/\s+\S*$/, "");
+}
+
+/** A table's first column names the topic and its second gives numbered
+ * outcomes, sometimes beginning with a command instead of a subheading. */
+function numberedTableDetails(
+  evidence: ProfileEvidence,
+  source: ProfileEvidence["documents"][number],
+  selection: DocumentSelection,
+  index: SourceDocumentIndex,
+  pages: Array<{ page: number; text: string }>,
+): ProfileTopicDetail[] | null | undefined {
+  const roots = selectedTableRoots(evidence, source, index);
+  if (!roots) return undefined;
+  const assessmentNames = new Set([selection.component, ...(selection.componentAliases ?? [])].flatMap(value => {
+    const match = value.match(/\b(Paper|Component|Unit)\s*(\d{1,2}[a-z]?)\b/i);
+    return match ? [`${match[1]} ${match[2]}`.toLowerCase()] : [];
+  }));
+  if (!assessmentNames.size) return undefined;
+  const details: ProfileTopicDetail[] = [];
+  const found = new Map<number, number>();
+  let selected = false, hasTable = false, lastPage = 0;
+  for (const page of pages) {
+    if (page.page > lastPage + 1) selected = false;
+    lastPage = page.page;
+    const lines = linesOf(page.text);
+    // A chapter heading starts a new scope even when the table begins lower on
+    // the same physical page. Assessment summaries lack the table header.
+    const tableStarts = new Set([...page.text.matchAll(new RegExp(tableHeader.source, "gi"))]
+      .map(match => match.index! + match[0].length));
+    let table = false;
+    const rows: Array<{ at: number; root: TableRoot; labelStart: number; end?: number }> = [];
+    for (let at = 0; at < lines.length; at++) {
+      const line = lines[at].text.trim();
+      const chapter = line.match(tableChapter);
+      if (chapter || tableEnd.test(line) || tableContentBoundary.test(line)) {
+        const last = rows[rows.length - 1];
+        if (last && last.end === undefined) last.end = lines[at].start;
+        selected = Boolean(chapter && [...chapter[2].matchAll(/\d{1,2}[a-z]?/gi)]
+          .some(([member]) => assessmentNames.has(`${chapter[1]} ${member}`.toLowerCase())));
+        table = false;
+      }
+      if (!selected) continue;
+      if (tableStarts.has(lines[at].start)) { table = true; hasTable = true; }
+      const row = table && line.match(tableRow);
+      if (!row) continue;
+      const number = Number(row[1]), outcome = Number(row[2]);
+      const root = roots.find(candidate => candidate.number === number);
+      if (!root || outcome !== (found.get(number) ?? 0) + 1) return null;
+      let labelStart = at;
+      // The column title is in a short physical span just before its row.
+      // A fresh topic number cannot inherit the preceding topic's label.
+      const previous = rows[rows.length - 1]?.at ?? -1;
+      for (let before = at - 1; before > previous && before >= at - 7; before--) {
+        if (lines[before].text.trim() !== row[1]) continue;
+        const name = lines.slice(before + 1, at).map(item => item.text).join(" ").replace(/\bcontinued\s*$/i, "");
+        if (tableName(name) === tableName(root.name)) labelStart = before;
+        break;
+      }
+      if (outcome === 1 && labelStart === at) return null;
+      rows.push({ at, root, labelStart });
+      found.set(number, outcome);
+    }
+    rows.forEach(({ at, root, end }, index) => {
+      const next = rows[index + 1];
+      const text = page.text.slice(lines[at].start, end ?? (next ? lines[next.labelStart].start : page.text.length)).trim();
+      // A compact literal clause is usable as a topic label. Keep the full
+      // cell excerpt separately, with its equations and guidance untouched.
+      const topic = tableOutcomeLabel(text);
+      const sources: ProfileTopicDetail["sources"] = [];
+      for (let offset = 0; offset < text.length; offset += LIMITS.excerpt)
+        sources.push({ documentId: source.id, page: page.page, text: text.slice(offset, offset + LIMITS.excerpt) });
+      details.push({ topic, path: [root.label], sources });
+    });
+  }
+  return !hasTable ? undefined : roots.every(root => found.has(root.number)) ? details : null;
+}
+
 function capacityResult(evidence: ProfileEvidence): ProfileEvidence {
   if (evidence.unresolved.includes(TOPIC_DETAIL_CAPACITY_WARNING)) return evidence;
   return evidence.unresolved.length < 30
@@ -212,6 +326,14 @@ export function expandDetailedTopics(
     let roots: string[] | undefined;
     if (!spans.length) {
       const scopedPages = scope.fragments.map(fragment => ({ page: fragment.page, text: fragment.text }));
+      const table = numberedTableDetails(evidence, active, selected, index, scopedPages);
+      if (table === null) return evidence;
+      if (table) {
+        if (table.some(detail => detail.sources.length > LIMITS.sources)) return capacityResult(evidence);
+        evidence.facts.topics.forEach(topic => covered.add(topic));
+        details.push(...table);
+        continue;
+      }
       const pointerRoots = new Set<string>();
       const governingSets: string[] = [];
       for (const claim of evidence.claims) {

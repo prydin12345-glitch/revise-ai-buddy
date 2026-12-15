@@ -30,6 +30,7 @@ import { NOTATION_RULES, SKETCH_TYPE_RULE, NUCLEAR_EQUATION_COMPLETION_INSTRUCTI
 import { removeAnswerLeaks } from "./answer-leak-validator.ts";
 import { hasBrokenDiagramReference, scrubBrokenDiagramReferences } from "./question-text-scrubber.ts";
 import { sanitiseFeedback } from "./sanitise-feedback.ts";
+import { sanitiseQuestionText } from "./plain-notation.ts";
 import {
   parseFunctionFromText,
   parseTransformFromText,
@@ -3090,7 +3091,7 @@ Generate questions that are meaningfully different from all of the above.`;
           set_id: setId,
           question_number: q.question_number,
           question_number_int: Number.parseInt(String(q.question_number), 10) || null,
-          question_text: sanitiseFeedback(q.question_text),
+          question_text: sanitiseQuestionText(q.question_text),
           question_latex: null,
           question_type: q.question_type,
           marks: q.marks,
@@ -4787,7 +4788,7 @@ Generate questions that are meaningfully different from all of the above.`;
         set_id: setId,
         question_number: q.question_number,
         question_number_int: questionNumberInt,
-        question_text: sanitiseFeedback(q.question_text),
+        question_text: sanitiseQuestionText(q.question_text),
         question_latex: q.question_latex || null,
         question_type: q.question_type,
         marks: q.marks,
@@ -4795,7 +4796,7 @@ Generate questions that are meaningfully different from all of the above.`;
         difficulty_level: q.difficulty_level,
         has_math: q.has_math || false,
         equation_complexity: q.equation_complexity || null,
-        correct_answer: typeof correctAnswer === 'string' ? sanitiseFeedback(correctAnswer) : correctAnswer,
+        correct_answer: typeof correctAnswer === 'string' ? sanitiseQuestionText(correctAnswer) : correctAnswer,
         options: options,
         rationale: typeof q.rationale === 'string' ? sanitiseFeedback(q.rationale) : (q.rationale || null),
         diagram_config: (() => {

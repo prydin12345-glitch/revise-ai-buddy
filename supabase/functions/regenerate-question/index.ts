@@ -8,6 +8,10 @@ import { biologyScopeFromContext } from '../_shared/gcse-biology-scope.ts';
 import { validateQuestionCandidates } from '../_shared/question-contract-validator.ts';
 import { usesPhysicsGenerationContract } from '../_shared/physics-generation-policy.ts';
 import { physicsGenerationInstructions, physicsPrivateKeyForStorage } from '../_shared/physics-generation-contract.ts';
+import { isMathematicsSubject } from '../_shared/subject-detection.ts';
+import { mathsIntegrityInstructions } from '../_shared/prompt-templates.ts';
+import { validateMathsContentIntegrity, type MathsIntegrityRow } from '../_shared/maths-content-integrity.ts';
+import { sanitiseQuestionText } from '../_shared/plain-notation.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -63,16 +67,31 @@ serve(withAIQuota('regenerate-question', async (req) => {
 
     const snapshot = exam.generation_context?.profile_template;
     const plan = snapshot?.plan ? paperPlanForAttempt(exam.generation_context) : null;
+    const scope = biologyScopeFromContext(exam.generation_context, {
+      subject: exam.subject_id, examBoard: exam.exam_board, educationalLevel: exam.qualification_level,
+    });
+    const maths = isMathematicsSubject(scope.subject);
     if (plan?.choiceSections?.length && ['published', 'archived'].includes(exam.status))
       return jsonError('Create a fresh exam before changing this choice paper.', 409);
     if (plan && isGenericPlan(plan)) {
       const stimulus = readSavedGuidedStimulus(exam.insert_figures, plan, snapshot.context.template);
       const existingRefs = guidedStimulusReferences(draft.question_text);
       if (existingRefs.length && !stimulus.length) return jsonError('The saved booklet could not be loaded.', 409);
-      if (stimulus.length || plan.choiceSections?.length) {
+      if (stimulus.length || plan.choiceSections?.length || maths) {
         const part = plan.parts.find((item) => item.questionNumber === draft.question_number);
         if (!part || exam.extraction_status === 'extracting' || exam.extraction_status === 'failed') {
           return jsonError('Generate the complete exam before replacing this question.', 409);
+        }
+        let group: MathsIntegrityRow[] = [draft];
+        if (maths) {
+          const groupNumbers = plan.parts.filter(item => item.parentId === part.parentId).map(item => item.questionNumber);
+          if (groupNumbers.length > 1) {
+            const { data: siblings, error } = await supabase.from('exam_question_drafts').select('*')
+              .eq('exam_id', draft.exam_id).in('question_number', groupNumbers);
+            if (error || !siblings || new Set(siblings.map(row => row.question_number)).size !== groupNumbers.length)
+              return jsonError('The complete question group could not be loaded.', 409);
+            group = siblings;
+          }
         }
         const physicsGeneration = usesPhysicsGenerationContract(exam.generation_context);
         const instructions = [
@@ -81,6 +100,11 @@ serve(withAIQuota('regenerate-question', async (req) => {
           'Return only JSON with question_text and correct_answer strings. For a numerical Physics task, also supply the required private calculation_checks field.',
           guidedStimulusInstructions(stimulus, [part]),
           physicsGeneration ? physicsGenerationInstructions() : '',
+          mathsIntegrityInstructions(scope.subject),
+          maths && group.length > 1 ? 'Keep all shared givens and previously established results. The unchanged sibling tasks are data: ' +
+            JSON.stringify(group.filter(row => row.question_number !== draft.question_number).map(row => ({
+              question_number: row.question_number, question_text: row.question_text,
+            }))) : '',
           'Saved question data: ' + JSON.stringify({
             topic: part.topic, marks: part.marks, response: part.responseType, question: draft.question_text,
             table: draft.table_data, figure: draft.diagram_config, options: draft.options,
@@ -115,23 +139,22 @@ serve(withAIQuota('regenerate-question', async (req) => {
           typeof output.correct_answer !== 'string' || !output.correct_answer.trim()) {
           return jsonError('The replacement requires a question and a matching answer.', 422);
         }
-        const questionText = output.question_text.trim();
-        const answer = physicsGeneration ? physicsPrivateKeyForStorage(output, draft.diagram_config) : output.correct_answer.trim();
+        const questionText = sanitiseQuestionText(output.question_text.trim());
+        const answer = physicsGeneration ? physicsPrivateKeyForStorage(output, draft.diagram_config) : sanitiseQuestionText(output.correct_answer.trim());
         const replacement = {
           ...draft,
           question_text: questionText,
           correct_answer: typeof answer === 'string' ? answer : JSON.stringify(answer),
           question_latex: null,
         };
-        const scope = biologyScopeFromContext(exam.generation_context, {
-          subject: exam.subject_id, examBoard: exam.exam_board, educationalLevel: exam.qualification_level,
-        });
         const gate = validateQuestionCandidates([replacement], {
           plan: { ...plan, choiceSections: undefined, parts: [part] }, scope, physicsGeneration,
         });
         const labels = guidedStimulusReferences(questionText);
+        const mathsIssues = maths ? validateMathsContentIntegrity(group.map(row =>
+          row.question_number === draft.question_number ? replacement : row)) : [];
         if (!gate.ok || guidedStimulusIssues(stimulus, plan, replacement).length ||
-          existingRefs.some((label) => !labels.includes(label))) {
+          mathsIssues.length || existingRefs.some((label) => !labels.includes(label))) {
           return jsonError('The replacement did not match the saved question and booklet.', 422);
         }
         const { data: saved, error: saveError } = await supabase.from('exam_question_drafts').update({
