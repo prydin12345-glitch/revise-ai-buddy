@@ -4,7 +4,10 @@ import { runInNewContext } from 'node:vm';
 import { beforeAll, expect, it } from 'vitest';
 import { compileTemplate } from '../functions/_shared/profile-template';
 import { parseGuidedStimulus, planGuidedStimulus } from '../functions/_shared/guided-stimulus';
-import { templateFixture } from './profile-builder-fixtures';
+import { prepareProfileSave } from '../functions/_shared/profile-builder-service';
+import { snapshotTemplate } from '../functions/_shared/profile-template-context';
+import { evidenceFingerprint } from '../functions/_shared/profile-evidence';
+import { ownerEvidence, templateFixture } from './profile-builder-fixtures';
 
 let code: string;
 beforeAll(async () => {
@@ -86,7 +89,7 @@ function setup(owned: boolean, output: Record<string, unknown>, choice = false, 
     },
   };
   const runtime: any = {
-    client, Request, Response, AbortSignal, Deno: { env: { get: () => 'test-only' } },
+    client, Request, Response, AbortSignal, TextEncoder, Deno: { env: { get: () => 'test-only' } },
     console: { log() {}, error() {} },
     fetch: async (_url: string, request: RequestInit) => {
       calls.push(JSON.parse(String(request.body)));
@@ -98,7 +101,7 @@ function setup(owned: boolean, output: Record<string, unknown>, choice = false, 
     method: 'POST', headers: { Authorization: 'Bearer test' },
     body: JSON.stringify({ questionId: draft.id, originalText: 'Client text should stay out of the prompt.' }),
   })) as Promise<Response>;
-  return { run, calls, writes };
+  return { run, calls, writes, draft, exam };
 }
 
 const good = {
@@ -146,4 +149,44 @@ it.each(['published', 'archived'])('prevents regenerating a %s choice paper befo
   expect((await run()).status).toBe(409);
   expect(calls).toHaveLength(0);
   expect(writes).toHaveLength(0);
+});
+
+it('checks verified spans on a compulsory essay replacement even without a choice or booklet', async () => {
+  const template = templateFixture();
+  template.identity = { ...template.identity, subject: 'Geography', course: 'GEO', component: 'Changes in land use' };
+  template.topics = ['Rural land use'];
+  template.mode = 'full_mock';
+  template.sections = [{ id: 'land', title: 'Section A', groups: [{ id: 'essay', parts: [
+    { id: 'change', topic: template.topics[0], marks: 6, response: 'long_form', demand: 'AO1', resource: 'none' },
+  ] }] }];
+  const evidence = await ownerEvidence();
+  evidence.identity = template.identity;
+  evidence.facts.topics = template.topics;
+  evidence.facts.formats = ['long_form'];
+  const directions = 'Section A: Each essay must cover at least 30 years.';
+  evidence.documents[0].locations[0].text =
+    'Untiered. Rural land use. 6 marks. 30 minutes. No calculator allowed. Answer all questions. Essay questions.\n' + directions;
+  for (const claim of evidence.claims) {
+    if (claim.field === 'topics') claim.quote = template.topics[0];
+    if (claim.field === 'formats') claim.quote = 'Essay questions';
+  }
+  evidence.claims.push({ field: 'assessment_layout', documentId: 'owner-doc', locationId: 'brief',
+    quote: directions, rule: 'mandatory' });
+  const saved = prepareProfileSave({ proposalVersion: 1, promptVersion: 1, origin: 'source_backed_ai', template,
+    evidence, evidenceVersion: await evidenceFingerprint(evidence), presetId: null, profileSettings: null }, template);
+  const snapshot = snapshotTemplate({ ...saved.settings, profile_template: saved.context })!;
+  for (const [end, status] of [[2001, 422], [2030, 200]]) {
+    const { run, calls, writes, draft, exam } = setup(true, {
+      question_text: 'Assess how rural land use changed from 2000 to ' + end + '.',
+      correct_answer: 'Weigh changes in farming practice against the growing demand for housing.',
+    });
+    Object.assign(exam.generation_context, { profile_template: snapshot });
+    exam.insert_figures = [];
+    Object.assign(draft, { question_number: '1', question_type: 'long_form', marks: 6, topic_tag: template.topics[0],
+      question_text: 'Evaluate trends in farming from 1970 to 2000.' });
+    const response = await run();
+    expect(response.status, await response.clone().text()).toBe(status);
+    expect(calls[0].messages[1].content).toContain('at least 30 years');
+    expect(writes).toHaveLength(status === 200 ? 1 : 0);
+  }
 });

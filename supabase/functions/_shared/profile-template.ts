@@ -1,3 +1,4 @@
+import { assessmentRuleInstructions } from "./assessment-rules.ts";
 import { z } from "zod";
 import { printedPlanMarks, type PaperPlan, type PlanChoiceSection, type PlannedPart } from "./paper-contract-types.ts";
 
@@ -272,7 +273,7 @@ export function templateInstructions(plan: PaperPlan, batch = plan.parts) {
   const choices = plan.choiceSections?.length
     ? ` The whole printed question pool contains ${printedPlanMarks(plan)} marks. Students answer only the stated number of whole parent questions in each choice section: ${JSON.stringify(plan.choiceSections)}. Produce every planned alternative allocated to this batch with distinct content and equal demand. Keep parent question identities and do not add another choice inside an option.`
     : "";
-  return `USER-REVIEWED TEMPLATE. Layout is an Examly design, not an official fixed question count. Whole assessment: ${plan.totalMarks}${choices ? " achievable" : ""} marks, ${plan.durationMinutes} minutes.${choices} Write ONLY these parts: ${JSON.stringify(batch)}. Return JSON question rows with exact question_number, root_question_number, parent_question_number, context, separate assessed task, question_text, topic_tag, marks, question_type, private correct_answer. Single-select MCQs need four distinct options and one matching key. Required tables/graphs need consistent chart_data. Never reveal private answers in public resources.`;
+  return `USER-REVIEWED TEMPLATE. Layout is an Examly design, not an official fixed question count. Whole assessment: ${plan.totalMarks}${choices ? " achievable" : ""} marks, ${plan.durationMinutes} minutes.${choices} Write ONLY these parts: ${JSON.stringify(batch)}. Return JSON question rows with exact question_number, root_question_number, parent_question_number, context, separate assessed task, question_text, topic_tag, marks, question_type, private correct_answer. Single-select MCQs need four distinct options and one matching key. Required tables/graphs need consistent chart_data. Never reveal private answers in public resources. ${assessmentRuleInstructions(batch)}`.trimEnd();
 }
 export interface SavedTemplateContext {
   version: 1;

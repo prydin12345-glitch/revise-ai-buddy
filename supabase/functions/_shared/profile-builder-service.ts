@@ -1,5 +1,6 @@
 import { coverSpecificationIssueConflict } from "./profile-source-version.ts";
 import { z } from "zod";
+import { balanceEssayTopics } from "./profile-topic-balance.ts";
 import { fingerprint } from "./profile-fingerprint.ts";
 import {
   approvalCatalogue,
@@ -22,6 +23,7 @@ import {
   validateEvidence,
   validateEvidenceTemplate,
   verifiedOptionalLayout,
+  verifiedAssessmentRules,
   evidenceFingerprint,
   parseOwnerDocument,
   EXTRACTION_SYSTEM,
@@ -383,6 +385,7 @@ export async function proposeProfile(
       );
     if (evidence?.conflicts.length)
       throw Error("Resolve conflicting source evidence before drafting.");
+    const assessmentRules = evidence ? verifiedAssessmentRules(evidence) : [];
     const optionalLayout = evidence ? verifiedOptionalLayout(evidence) : null;
     if (evidence?.facts.selection === "optional" && !optionalLayout)
       throw Error("Add source instructions showing the required question choices and marks.");
@@ -392,6 +395,7 @@ export async function proposeProfile(
       mode: input.mode,
       evidence: evidence ? { ...evidence, topicDetails: undefined } : null,
       ...(optionalLayout ? { verifiedOptionalLayout: optionalLayout } : {}),
+      ...(assessmentRules.length ? { verifiedAssessmentRules: assessmentRules } : {}),
       unverified: input.unverified,
       limits: {
         maxParts: 50,
@@ -409,7 +413,7 @@ export async function proposeProfile(
         throw Error("Draft changed requested identity/mode.");
       compileTemplate(t);
       if (evidence) validateEvidenceTemplate(t, evidence);
-      return t;
+      return balanceEssayTopics(t, assessmentRules);
     };
     try {
       template = validate(raw);

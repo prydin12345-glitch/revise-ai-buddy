@@ -54,8 +54,11 @@ export function buildQuestionRepairPrompt(input: RepairRequest): string {
   const targets = new Set([...input.targetNumbers].map(repairNumberKey));
   const sample = input.group.find(row => Number(row.marks) > 0 && (!taskOnly || targets.has(repairNumberKey(row.question_number))));
   const plannedParts = plannedRepairParts(input);
+  const generic = isGenericPlan(input.plan);
   const essay = plannedParts.some(p => p.resource === 'essay_choice');
   const comprehension = plannedParts.some(p => p.resource === 'passage');
+  const hasLocalResources = !generic || plannedParts.some(p => p.resource !== 'none' && p.resource !== 'passage')
+    || input.group.some(row => row.diagram_config || row.table_data);
   const sharedNotes = taskOnly ? '' : paper3SharedDataInstructions(input.plan,plannedParts,'diagram_config');
   const statisticalParts = !taskOnly && input.plan?.courseId === 'ocr_alevel_biology_a_h420' && input.plan.paperId === 'paper_3'
     && /missing_required_resource|invalid_resource|answer_mismatch|conflicting_resource_data/.test(input.defects)
@@ -72,6 +75,8 @@ export function buildQuestionRepairPrompt(input: RepairRequest): string {
   const levelScheme = input.plan && !isGenericPlan(input.plan) ? packForBiologyPlan(input.plan).validation.levelSchemeAtMarks : 6;
   const resourceChecklist = input.group.map(row => {
     const planned = plannedParts.find(part => repairNumberKey(part.questionNumber) === repairNumberKey(row.question_number));
+    if (generic && planned?.resource === 'passage')
+      return `${questionLabel(row.question_number)}: use the assigned booklet passages unchanged. Cite their exact labels. Leave diagram_config null.`;
     const reference = referencesResource(assembleQuestionText(row));
     return `${questionLabel(row.question_number)}: planned resource=${planned?.resource ?? 'not specified'}; current reference=${reference ? 'yes' : 'no'}; saved payload=${row.diagram_config || row.table_data ? 'present (validate it)' : 'absent'}.`;
   });
@@ -125,21 +130,23 @@ export function buildQuestionRepairPrompt(input: RepairRequest): string {
       : 'correct_answer must contain the task-specific marking points, numerical working where relevant, acceptable alternatives and caps for the saved mark allocation. Do not add a GCSE three-level scheme.',
     taskOnly ? 'Each entry in "parts" must contain only question_number, task and correct_answer for a target. Do not emit a new context, table, graph, options or unrelated siblings.'
       : 'Return every sibling. For context-only unmarked parents, retain context and zero marks. For scored parts return context, task and correct_answer.',
-    taskOnly ? '' : essay ? 'Return the two public titles as biology_essay_choice in diagram_config, with no answer content. Rebuild both matching private schemes in correct_answer. Do not substitute a table or create two scored rows.' : comprehension
+    taskOnly ? '' : generic
+      ? 'Keep the assigned booklet material unchanged and separate. Only return question-local resources in diagram_config. Keep the task and key consistent with all assigned material.'
+      : essay ? 'Return the two public titles as biology_essay_choice in diagram_config, with no answer content. Rebuild both matching private schemes in correct_answer. Do not substitute a table or create two scored rows.' : comprehension
       ? 'Keep ONE coherent original comprehension passage for this group. Return its full biology_comprehension payload on (a) and matching biology_comprehension_ref payloads on siblings, using diagram_config. All tasks and rewritten keys must agree with that source. Do not substitute a table or lose its paragraph numbering.'
       : 'Keep all required resources. Store one coherent results table in diagram_config with type data_table, headers and rows; no Markdown/HTML copy. Rewrite keys to agree with the repaired data.',
-    'Continuous observations need type line_chart with numeric datasets [{label,data:[{x,y}]}]. Never silently discard conflicting observations or invent point timestamps for interval summaries.',
-    'Captions must be neutral; no [Graph showing ...] placeholders or answer-revealing descriptions.',
+    hasLocalResources ? 'Continuous observations need type line_chart with numeric datasets [{label,data:[{x,y}]}]. Never silently discard conflicting observations or invent point timestamps for interval summaries.' : '',
+    hasLocalResources ? 'Captions must be neutral. Avoid [Graph showing ...] placeholders or answer-revealing descriptions.' : '',
     taskOnly ? 'For an MCQ, use the ORIGINAL choices when checking correct_answer; do not emit or change the choices.'
       : 'For every MCQ row return an options array of exactly four distinct non-empty choices (plain text, no A./B. prefixes) plus a correct_answer that matches one of them exactly. Never omit or null the options.',
     input.physicsGeneration ? 'Use plain Unicode physics notation and units consistently; do not duplicate a stem in LaTeX.' : 'Put mathematics inside $...$.',
     biologyRepairInstructions(input.plan, new Set(plannedParts.map(part => part.questionNumber)), !taskOnly),
     taskOnly ? 'TASK-ONLY OUTPUT: the plan above is context, not an instruction to replace resources. Return {"parts":[...]} with question_number, task and correct_answer in each target entry.'
-      : 'FULL-GROUP OUTPUT: use diagram_config for the repaired canonical resource, even where generation instructions above say chart_data. Return every sibling and every planned resource. A resource=none part may instead be rewritten to remove a dependency, but its task must remain answerable and its key must be rewritten too.',
+      : 'FULL-GROUP OUTPUT: use diagram_config for the repaired canonical resource, even where generation instructions above say chart_data. Return every sibling and every planned question-local resource. A resource=none part may instead be rewritten to remove a dependency, but its task must remain answerable and its key must be rewritten too.',
     taskOnly ? '' : 'RESOURCE CHECKLIST:\n' + resourceChecklist.join('\n'),
     taskOnly ? '' : plannedResourceTypeNotes(plannedParts, 'diagram_config'),
     taskOnly ? '' : 'Every scored part MUST have a non-empty "task" field holding its assessed instruction (for example "Calculate ...", "Explain ..."), separate from "context". Do not leave task empty or put the instruction only inside question_text.',
-    taskOnly ? '' : questionResourceInstructions('diagram_config'),
+    taskOnly || !hasLocalResources ? '' : questionResourceInstructions('diagram_config'),
     input.physicsGeneration ? physicsGenerationInstructions() : '',
     'Planned parts: ' + JSON.stringify(plannedParts),
     'Current group: ' + JSON.stringify(input.group.map(row => ({ question_number: row.question_number,
@@ -206,7 +213,12 @@ async function performQuestionRepair(input: RepairRequest, apiKey: string, reque
     const shape = candidate === null ? 'null' : Array.isArray(candidate) ? 'empty array' : typeof candidate;
     return failure('parse', 'invalid_response_shape', `Expected a non-empty parts array of explicitly numbered repairs, even for one target. Received ${containers.length ? containers[0] + ': ' : ''}${shape}; no numbered repairs found.`);
   }
-  const requiredParts = new Set((input.plan?.parts ?? []).filter(p => p.resource !== 'none').map(p => p.questionNumber));
+  // Generic passages are supplied by the immutable booklet. The caller checks
+  // every citation against that booklet on the merged paper before saving.
+  const hasBooklet = isGenericPlan(input.plan) && !!input.sharedStimulus;
+  const requiredParts = new Set((input.plan?.parts ?? [])
+    .filter(p => p.resource !== 'none' && !(hasBooklet && p.resource === 'passage'))
+    .map(p => p.questionNumber));
   const expanded = input.mode === 'full_group' ? expandPaper3SharedTables(parts,input.plan) : {rows:parts,diagnostics:[]};
   if(expanded.diagnostics.length)return {ok:false,replacements:{},phase:'validation',diagnostics:expanded.diagnostics};
   const optionalResourceRemovals = new Set(input.plan && isGenericPlan(input.plan)
@@ -217,7 +229,9 @@ async function performQuestionRepair(input: RepairRequest, apiKey: string, reque
     const mathsIssues = isMathematicsSubject(input.scope.subject ?? input.subject) ? validateMathsContentIntegrity(proposed) : [];
     if (mathsIssues.length) return {ok: false, replacements: {}, phase: 'validation',
       diagnostics: mathsIssues.map(issue => ({code: 'invalid_calculation', detail: issue.detail, partNumber: issue.questionNumber}))};
-    const groupPlan = input.plan && {...input.plan, parts: plannedRepairParts(input)};
+    // Choice totals are a whole-paper invariant. A repair contains one parent
+    // group only, so validate its parts here and the full pool after merging.
+    const groupPlan = input.plan && {...input.plan, choiceSections: undefined, parts: plannedRepairParts(input)};
     const defects = groupPlan ? validateBiologyPlan(proposed, groupPlan, {physicsFigures:input.physicsGeneration}) : [];
     if (defects.length) return {ok: false, replacements: {}, phase: 'validation',
       diagnostics: defects.map(d => ({code: d.code, detail: d.detail,

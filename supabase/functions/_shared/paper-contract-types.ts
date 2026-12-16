@@ -5,7 +5,15 @@ export type PaperMode = "full_mock" | "short_practice" | "custom";
 export type ResponseType = "mcq_single" | "short_answer" | "long_form";
 export type ResourceKind = "data_table" | "graph" | "diagram" | "passage" | "essay_choice" | "none";
 
+// Resolved from verified assessment instructions, never authored by a draft model.
+export interface AssessmentRule {
+  taskFamily?: 'interpretation_evaluation' | 'source_utility';
+  minimumYears?: number;
+  excludeSingleEvent?: boolean;
+}
+
 export interface PlannedPart {
+  assessmentRule?: AssessmentRule;
   partId: string;
   parentId: string;
   questionNumber: string;

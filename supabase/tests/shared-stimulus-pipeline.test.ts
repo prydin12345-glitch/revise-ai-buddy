@@ -6,8 +6,9 @@ import { completeOwnedAssessmentEvidence } from "../functions/_shared/profile-ev
 import { evidenceFingerprint } from "../functions/_shared/profile-evidence";
 import { prepareProfileSave } from "../functions/_shared/profile-builder-service";
 import { compileTemplate, type ProfileTemplate } from "../functions/_shared/profile-template";
-import { snapshotTemplate } from "../functions/_shared/profile-template-context";
-import { planGuidedStimulus } from "../functions/_shared/guided-stimulus";
+import { checkpointPlanKey } from "../functions/_shared/generation-checkpoint";
+import { snapshotTemplate, templateSnapshotPlan } from "../functions/_shared/profile-template-context";
+import { parseGuidedStimulus, planGuidedStimulus } from "../functions/_shared/guided-stimulus";
 
 type Task = {
   text: string;
@@ -87,7 +88,7 @@ const stockChart = {
 async function savedFixture(
   subject: string,
   tasks: Task[][],
-  options: { course: string; component: string; topic: string; sectionTitle?: string; business?: true; historyChoices?: true },
+  options: { course: string; component: string; topic: string; sectionTitle?: string; business?: true; historyChoices?: true; assessmentClauses?: string[] },
 ) {
   const template = templateFixture();
   template.identity = {
@@ -131,7 +132,7 @@ async function savedFixture(
           { id: "section-b", title: "Section B", groups: groups.slice(1), answerCount: 2 },
         ]
       : [{ id: "section", title: options.sectionTitle ?? "Written assessment", groups }];
-  const evidence = options.business ? await businessEvidence(template) : options.historyChoices ? await historyEvidence(template) : null;
+  const evidence = options.business ? await businessEvidence(template) : options.historyChoices ? await historyEvidence(template, options.assessmentClauses) : null;
   const saved = prepareProfileSave({
     proposalVersion: 1,
     promptVersion: 1,
@@ -216,7 +217,7 @@ async function businessEvidence(template: ProfileTemplate) {
   return completeOwnedAssessmentEvidence(evidence);
 }
 
-async function historyEvidence(template: ProfileTemplate) {
+async function historyEvidence(template: ProfileTemplate, clauses: string[] = []) {
   const evidence = await ownerEvidence();
   evidence.identity = { ...template.identity };
   const document = evidence.documents[0];
@@ -226,7 +227,7 @@ async function historyEvidence(template: ProfileTemplate) {
   const facts = [
     ["durationMinutes", "Duration: 2 hours 30 minutes."],
     ["marks", "80 marks available."],
-    ["topics", "Russia in the Age of Absolutism and Enlightenment, 1682–1796: Peter the Great."],
+    ["topics", template.topics[0]],
     ["formats", optional, summary],
     ["selection", optional, summary],
   ];
@@ -246,6 +247,12 @@ async function historyEvidence(template: ProfileTemplate) {
     practicalRequirement: null,
   };
   evidence.claims = facts.map(([field, quote]) => ({ field, documentId: document.id, locationId: field, quote, rule: "mandatory" }));
+  for (const [index, text] of clauses.entries()) {
+    const id = "assessment-" + index;
+    document.locations.push({ id, page: 76, section: "Assessment", text });
+    evidence.claims.push({ field: "assessment_layout", documentId: document.id, locationId: id,
+      quote: text.slice(0, 200).trim(), rule: "mandatory" });
+  }
   return completeOwnedAssessmentEvidence(evidence);
 }
 
@@ -558,4 +565,82 @@ it("generates a standalone paper without changing the saved layout or adding sha
   expect(result.stimulusCalls).toHaveLength(0);
   expect(result.generationCalls).toHaveLength(1);
   expect(result.drafts).toMatchObject([{ question_number: "1", marks: 3, question_text: f.rows[0].question_text }]);
+});
+
+const crusadesFixture = async () => stimulusFixture(await savedFixture("History", [
+  [{ text: "Using historical context, assess how convincing the arguments are about the survival of the Crusader states.",
+    answer: "Weigh each interpretation against the context of regional rivalry, military aid and economic ties.",
+    marks: 30, resource: "passage", passageCount: 3, uses: [0, 1, 2], response: "long_form" }],
+  [{ text: "Assess how far political rivalry shaped relations between Byzantium and the West from 1071 to 1091.",
+    answer: "Weigh political rivalries against commercial ties and religious division.", marks: 25, response: "long_form" }],
+  [{ text: "Evaluate the importance of port cities in the development of the Latin East between 1099 and 1149.",
+    answer: "Consider coastal trade and supply routes alongside inland settlement and military alliances.", marks: 25, response: "long_form" }],
+  [{ text: "Assess the extent of change in Muslim leadership in the years 1149–1187.",
+    answer: "Compare the aims and resources of successive rulers and assess political continuity.", marks: 25, response: "long_form" }],
+], { course: "7042", component: "7042/1A", topic: "The Age of the Crusades, c1071–1204", historyChoices: true,
+  assessmentClauses: [
+    "There will be a compulsory question in Section A testing students’ ability to analyse and evaluate the views of historians (AO3).",
+    "Section B will contain three essay questions of which students are required to answer two. Each essay tests AO1 and assesses historical understanding of developments and issues within a broad and coherent chronology, covering a minimum of 20 years. Thus, questions with a narrow focus, such as those focused on specific events, will not be set.",
+  ] }), [{
+  extracts: ["Regional rivalries", "Overseas reinforcements", "Maritime commerce"].map((title, i) => ({
+    title, paragraphs: [title + " mattered more than any other factor in the survival of the early settlements. " +
+      ["Divisions among neighbouring rulers limited the scale of the threats and opened up opportunities for local alliances and truces.",
+       "New arrivals strengthened garrisons and allowed rulers to defend vulnerable territory while mounting campaigns further afield.",
+       "Access to coastal markets and shipping sustained the movement of supplies and gave rulers a valuable source of regular income."][i]],
+  })),
+}]);
+
+const utilityError = "Using Booklet Extract A, Booklet Extract B and Booklet Extract C, assess the value of these three extracts to an historian studying the Crusader states.";
+
+it("recovers scoped assessment rules from a v1 profile and enforces them through 1A publication", async () => {
+  const f = await crusadesFixture();
+  const snapshot = f.snapshot.profile_template!;
+  const plan = templateSnapshotPlan(JSON.parse(JSON.stringify(snapshot)))!;
+  expect(plan.parts.map(p => p.assessmentRule)).toEqual([
+    { taskFamily: "interpretation_evaluation" }, ...Array(3).fill({ minimumYears: 20, excludeSingleEvent: true }),
+  ]);
+  expect(JSON.stringify(snapshot)).not.toContain("Each essay tests AO1");
+  const changed = structuredClone(snapshot);
+  delete changed.plan!.parts[1].assessmentRule;
+  expect(() => templateSnapshotPlan(changed)).toThrow(/Snapshot plan/);
+  const altered = structuredClone(snapshot);
+  altered.context.evidence!.assessmentRules![1].rule.minimumYears = 1;
+  expect(() => templateSnapshotPlan(altered)).toThrow(/Frozen evidence binding/);
+
+  const r = await extract({ stimulusResponse: () => providerResponse({ stimuli: f.stimuli }) }, "full_mock", "paper_1", f);
+  expect(String(r.error ?? "")).toBe("");
+  expect(r.stimulusCalls).toHaveLength(1);
+  expect(JSON.stringify(r.stimulusCalls)).toContain("interpretation_evaluation");
+  expect(r.generationCalls).toHaveLength(1);
+  expect(JSON.stringify(r.generationCalls)).toContain("at least 20 years");
+  expect(r.repairCalls).toHaveLength(0);
+  const valid = await publication(r, f, { status: "draft" });
+  expect((await valid.run({ draftId: "exam" })).status).toBe(200);
+  for (const [i, question_text] of [utilityError, "Assess the extent of change from 1095 to 1099."].entries()) {
+    const drafts = structuredClone(r.drafts);
+    drafts[i].question_text = question_text;
+    const invalid = await publication({ ...r, drafts }, f, { status: "draft" });
+    expect((await invalid.run({ draftId: "exam" })).status).toBe(422);
+    expect(invalid.writes.map(w => w.table)).toEqual(["exams"]);
+  }
+});
+
+it("checks resumed questions against frozen rules and repairs only the defective task using its original booklet", async () => {
+  const f = await crusadesFixture();
+  const plan = templateSnapshotPlan(f.snapshot.profile_template)!;
+  const stimulus = parseGuidedStimulus({ stimuli: f.stimuli }, f.slots);
+  const checkpoint = { row: {
+    plan_key: await checkpointPlanKey(plan),
+    stimulus: stimulus.map(asset => ({ ...asset, sourceLine: "Adapted from a book (2000)" })),
+    rows: f.rows.map((r, i) => i ? r : { ...r, task: utilityError, question_text: utilityError }),
+  } };
+  const r = await extract({ checkpoint, repair: () => ({ parts: [f.rows[0]] }) }, "full_mock", "paper_1", f);
+  expect(String(r.error ?? "")).toBe("");
+  expect(r.stimulusCalls).toHaveLength(0);
+  expect(r.generationCalls).toHaveLength(0);
+  expect(r.repairCalls).toHaveLength(1);
+  expect(JSON.stringify(r.repairCalls)).toContain("how convincing");
+  expect(r.drafts.map(d => d.question_text)).toEqual(f.rows.map(row => row.question_text));
+  expect(r.exam.insert_figures).toEqual(stimulus);
+  expect(checkpoint.row).toBeNull();
 });

@@ -1,4 +1,7 @@
 import { foldSourceText } from "./source-text-match.ts";
+import { scopeDocumentQualification } from "./profile-document-index.ts";
+import type { AssessmentRule } from "./paper-contract-types.ts";
+import type { TemplateIdentity } from "./profile-template.ts";
 
 const numberWords = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const number = `(?:${numberWords.join("|")}|\\d{1,2})`;
@@ -80,12 +83,58 @@ export function isVerifiedWrittenStimulusNote(
   return compulsory.some(rule => rule.section === section && (marks === undefined || rule.marks === Number(marks)));
 }
 
-function sectionPassages(text: string) {
+function sectionPassages(text: string, limit = 650) {
   const anchors = [...text.matchAll(namedSection)];
   return anchors.map((anchor, i) => ({
     section: `${anchor[1].toLowerCase() === "part" ? "Part" : "Section"} ${anchor[2].toUpperCase()}`,
-    text: text.slice(anchor.index, Math.min(anchors[i + 1]?.index ?? text.length, anchor.index + 650)).split(nextAssessment)[0].trim(),
+    text: text.slice(anchor.index, Math.min(anchors[i + 1]?.index ?? text.length, anchor.index + limit)).split(nextAssessment)[0].trim(),
   }));
+}
+
+// An older citation may retain more than one assessment block. Keep the
+// selected qualification and numbered assessment, including its parent when
+// the saved component identifies an option (e.g. 1A under Component 1).
+export function assessmentBlocks(source: string, identity: TemplateIdentity) {
+  const scope = scopeDocumentQualification([source], identity.qualification, identity.course);
+  if (scope.ambiguous) return [];
+  const component = identity.component.match(/(?:^|\/|(?:component|paper|unit)\s+)0*(\d{1,2})([a-z]?)\b/i);
+  return scope.fragments.flatMap(({ text }) => {
+    const headings = [...text.matchAll(/^[ \t]*(?:\d+(?:\.\d+)*[.)]?[ \t]+)?(?:component|paper|unit)[ \t]+0*(\d{1,2})([a-z]?)\b/gim)];
+    if (!headings.length) return [text];
+    return headings.flatMap((heading, i) => {
+      if (!component || component[1] !== heading[1] || (heading[2] && heading[2].toLowerCase() !== component[2].toLowerCase())) return [];
+      const block = text.slice(heading.index, headings[i + 1]?.index);
+      // A flattened comparison row has no reliable assignment of its clauses.
+      return /\b(?:component|paper|unit)\s+\d/.test(foldSourceText(block.slice(heading[0].length))) ? [] : [block];
+    });
+  });
+}
+
+const interpretations = /\b(?:evaluate|assess|judge) (?:the )?(?:(?:views|arguments|interpretations) of historians|historians' (?:views|arguments|interpretations)|historical interpretations|how convincing (?:the |these )?(?:arguments|interpretations))\b/;
+const utility = /\b(?:evaluate|assess|judge) (?:the )?(?:(?:value|utility|usefulness) of |how useful )(?:(?:the|these|three|two|primary|written|contemporary|historical|supplied|provided|\d+) ){0,4}(?:sources?|extracts?)\b/;
+const yearMinimum = /\b(?:(?:each|every) (?:essay|question)|essays|questions)\b[^.!?;]{0,180}?\b(?:cover(?:s|ing)?|span(?:s|ning)?) (?:(?:a )?period of )?(?:(?:a )?minimum (?:period )?of|at least) (\d{1,4}) years?\b/g;
+const eventExclusion = /\b(?:questions?|essays?)\b[^.!?;]{0,120}\b(?:single|specific|individual|particular) events?,? (?:will not be set|are prohibited|are not permitted)\b|\b(?:questions?|essays?) (?:must|will) not (?:focus on|be (?:focused on|limited to|confined to|set on)) (?:a |one )?(?:single|specific|individual|particular) events?\b/;
+
+/** Only literal assessment instructions can establish a skill or time span.
+ * Return every value so inconsistent requirements cannot be settled by order. */
+export function sourceAssessmentRulePassages(source: string, identity: TemplateIdentity) {
+  if (!/\b(?:section|part)\s+[a-z0-9]/i.test(source)) return [];
+  const blocks = assessmentBlocks(source, identity)
+    .flatMap(block => block.split(/(?<=[.!?;])[ \t]+(?=(?:section|part)\s+(?:[a-z]|\d{1,2})\b)/i));
+  return blocks.flatMap(block => sectionPassages(block, 1000)).flatMap(passage => {
+    const rules: AssessmentRule[] = [];
+    for (const clause of foldSourceText(passage.text).split(/[.!?;]+/)) {
+      if (/\b(?:may|might|could|can|optional|if|unless|except|example|instead of|rather than|either|or|one of|some|only one|teaching|taught|study programme)\b/.test(clause)) continue;
+      if (eventExclusion.test(clause)) rules.push({ excludeSingleEvent: true });
+      if (/\b(?:no|not|never|without|cannot|needn't|mustn't)\b/.test(clause)) continue;
+      if (interpretations.test(clause)) rules.push({ taskFamily: "interpretation_evaluation" });
+      if (utility.test(clause)) rules.push({ taskFamily: "source_utility" });
+      for (const match of clause.matchAll(yearMinimum)) {
+        if (Number(match[1]) > 0) rules.push({ minimumYears: Number(match[1]) });
+      }
+    }
+    return rules.length ? [{ ...passage, rules }] : [];
+  });
 }
 
 /** Template headings may add a descriptive suffix to the literal section ID. */

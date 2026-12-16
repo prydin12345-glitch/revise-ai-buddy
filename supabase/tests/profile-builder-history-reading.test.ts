@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { expect, it, vi } from "vitest";
-import { advanceSourceJob, prepareSourceJob, type SourceJobDeps } from "../functions/_shared/profile-builder-jobs";
+import { advanceSourceJob, confirmSourceJob, prepareSourceJob, type SourceJobDeps } from "../functions/_shared/profile-builder-jobs";
 import { validateEvidence, verifiedOptionalLayout } from "../functions/_shared/profile-evidence";
-import { ownerEvidence } from "./profile-builder-fixtures";
+import { ownerEvidence, templateFixture } from "./profile-builder-fixtures";
 import { memoryJobStore, ownerKey } from "./profile-builder-jobs-fixtures";
 
 const owner = "96000000-0000-4000-8000-000000000001";
@@ -10,10 +10,10 @@ const rules = "Section A – one compulsory question linked to historical interp
 const stimulusNote = "Section A is a mandatory stimulus section requiring three written extracts.";
 const reportedStimulusNote = "Mandatory stimulus section: Section A contains one compulsory question linked to historical interpretations where three extracts will be provided (30 marks).";
 
-async function historyReading({ invented = false, conflict = stimulusNote, additionalRule = "" } = {}) {
+async function historyReading({ invented = false, conflict = stimulusNote, additionalRule = "", essayRule = "" } = {}) {
   const assessmentRules = additionalRule ? rules.replace("\nSection B", ` ${additionalRule}\nSection B`) : rules;
   const source = ["AQA A-level History (7042)", "1A The Age of the Crusades", "80 marks", "Written exam: 2 hours 30 minutes",
-    "Crusader government", "Supporting context. ".repeat(80), assessmentRules].join("\n");
+    "Crusader government", "Supporting context. ".repeat(80), assessmentRules + essayRule].join("\n");
   const memory = memoryJobStore(), requestId = crypto.randomUUID();
   const model = vi.fn<SourceJobDeps["model"]>(async (_system, raw: any) => {
     const document = raw.documents[0];
@@ -32,7 +32,7 @@ async function historyReading({ invented = false, conflict = stimulusNote, addit
     return { value: { evidence, identityClaims: [{ field: "course", documentId: document.id, locationId: "long", quote: "7042" }] },
       promptTokens: 1, completionTokens: 1 };
   });
-  const deps: SourceJobDeps = { store: memory.store, model };
+  const deps: SourceJobDeps = { store: memory.store, model, parsePdf: vi.fn(async () => []) };
   await prepareSourceJob(owner, { action: "prepare_source", requestId, mode: "full_mock", specificationVersionIntent: "source",
     identity: { country: "GB", educationSystem: "UK", stage: "Secondary", qualification: "A-level", subject: "History",
       organisation: "AQA", course: "7042", component: "1A", specificationVersion: "Not verified", tier: null },
@@ -79,4 +79,36 @@ it.each([
   const data = r.memory.records.get(ownerKey(owner, r.requestId))!.data;
   expect(data.evidence?.conflicts).toEqual([conflict]);
   expect(data.needs).toContain("The source contains conflicting or unsupported assessment requirements. Review its assessment structure.");
+});
+
+it("uses the same read and proposal calls to carry verified task rules into drafting", async () => {
+  const r = await historyReading({ additionalRule: "Students must evaluate the views of historians.",
+    essayRule: " Each essay must cover at least 20 years." });
+  const ready = await advanceSourceJob(owner, r.requestId, r.deps);
+  expect(ready.stage).toBe("ready");
+  await confirmSourceJob(owner, r.requestId, { identity: ready.identity!, mode: ready.mode }, r.deps);
+  const template = templateFixture();
+  template.mode = ready.mode;
+  template.identity = ready.identity!;
+  template.topics = ["Crusader government"];
+  template.marks = 80;
+  template.durationMinutes = 150;
+  template.calculator = "unknown";
+  template.sections = [
+    { id: "a", title: "Section A", groups: [{ id: "first", parts: [
+      { id: "interpretations", resource: "passage", passageCount: 3, response: "long_form",
+        demand: "AO3", topic: template.topics[0], marks: 30 },
+    ] }] },
+    { id: "b", title: "Section B", answerCount: 2, groups: [2, 3, 4].map(i => ({ id: "g" + i, parts: [
+      { id: "essay" + i, resource: "none", response: "long_form", demand: "AO1", topic: template.topics[0], marks: 25 },
+    ] })) },
+  ];
+  r.model.mockResolvedValueOnce({ value: template, promptTokens: 1, completionTokens: 1 });
+  const result = await advanceSourceJob(owner, r.requestId, r.deps);
+  expect(r.model).toHaveBeenCalledTimes(2);
+  expect(r.model.mock.calls[1][1]).toMatchObject({ verifiedAssessmentRules: [
+    { section: "Section A", taskFamily: "interpretation_evaluation" },
+    { section: "Section B", minimumYears: 20 },
+  ] });
+  expect(result.stage, JSON.stringify(result.validationIssues)).toBe("complete");
 });

@@ -23,7 +23,10 @@ const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map(b => b.toStri
 
 /** Identifies the saved layout, so rows are never reused for a different plan. */
 export async function checkpointPlanKey(plan: { parts: any[] }): Promise<string> {
-  const layout = plan.parts.map(p => [p.questionNumber, p.parentId, p.marks, p.topic, p.responseType, p.resource]);
+  const layout = plan.parts.map(p => [p.questionNumber, p.parentId, p.marks, p.topic, p.responseType, p.resource,
+    // Preserve existing keys on attempts frozen before assessment rules.
+    ...(p.assessmentRule ? [p.partId, p.passageCount, p.assessmentRule.taskFamily,
+      p.assessmentRule.minimumYears, p.assessmentRule.excludeSingleEvent] : [])]);
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(layout))));
 }
 

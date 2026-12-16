@@ -5,6 +5,7 @@ import {
   guidedStimulusInstructions, guidedStimulusIssues, guidedStimulusReferences, readSavedGuidedStimulus,
 } from '../_shared/guided-stimulus.ts';
 import { biologyScopeFromContext } from '../_shared/gcse-biology-scope.ts';
+import { assessmentRuleInstructions } from '../_shared/assessment-rules.ts';
 import { validateQuestionCandidates } from '../_shared/question-contract-validator.ts';
 import { usesPhysicsGenerationContract } from '../_shared/physics-generation-policy.ts';
 import { physicsGenerationInstructions, physicsPrivateKeyForStorage } from '../_shared/physics-generation-contract.ts';
@@ -77,8 +78,8 @@ serve(withAIQuota('regenerate-question', async (req) => {
       const stimulus = readSavedGuidedStimulus(exam.insert_figures, plan, snapshot.context.template);
       const existingRefs = guidedStimulusReferences(draft.question_text);
       if (existingRefs.length && !stimulus.length) return jsonError('The saved booklet could not be loaded.', 409);
-      if (stimulus.length || plan.choiceSections?.length || maths) {
-        const part = plan.parts.find((item) => item.questionNumber === draft.question_number);
+      const part = plan.parts.find((item) => item.questionNumber === draft.question_number);
+      if (stimulus.length || plan.choiceSections?.length || maths || part?.assessmentRule) {
         if (!part || exam.extraction_status === 'extracting' || exam.extraction_status === 'failed') {
           return jsonError('Generate the complete exam before replacing this question.', 409);
         }
@@ -98,6 +99,7 @@ serve(withAIQuota('regenerate-question', async (req) => {
           'Rewrite this one assessed task and its private answer. Maintain its planned learning objective, response type and mark value.',
           'Keep the existing booklet, question-local table or graph and any choice options. Use their exact facts and numerical values. Preserve every booklet citation in the original question.',
           'Return only JSON with question_text and correct_answer strings. For a numerical Physics task, also supply the required private calculation_checks field.',
+          assessmentRuleInstructions([part]),
           guidedStimulusInstructions(stimulus, [part]),
           physicsGeneration ? physicsGenerationInstructions() : '',
           mathsIntegrityInstructions(scope.subject),
