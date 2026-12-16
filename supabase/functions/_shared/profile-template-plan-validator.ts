@@ -1,3 +1,4 @@
+import { assessmentRuleIssue } from "./assessment-rules.ts";
 import { achievablePlanMarks, type PaperPlan } from "./paper-contract-types.ts";
 import type {
   CandidatePart,
@@ -62,12 +63,20 @@ export function validateGenericPlan(
       continue;
     }
     seen.add(number);
+    const resource = resolveQuestionResources(r);
+    if (p.assessmentRule) {
+      const detail = assessmentRuleIssue(p.assessmentRule, resource.text);
+      if (detail) defects.push({
+        partId: String(r.id ?? number), parentId: p.parentId, code: "assessment_rule_mismatch",
+        detail, repairable: true,
+      });
+    }
     if (hasChoicePlan && [r.root_question_number, r.parent_question_number]
       .some(value => value != null && value !== "" && String(value) !== p.parentId))
       fail("Question group differs from the saved choice plan.");
     if (
       Number(r.marks) !== p.marks ||
-      (r as CandidatePart & { topic_tag?: string }).topic_tag !== p.topic
+      r.topic_tag !== p.topic
     )
       fail("Marks/topic differ from the saved template.");
     if (isMcqType(r.question_type) !== (p.responseType === "mcq_single"))
@@ -79,7 +88,6 @@ export function validateGenericPlan(
         "A reviewed course/asset adapter is required for this resource.",
         "invalid_resource",
       );
-    const resource = resolveQuestionResources(r);
     if (p.resource === "data_table" && !resource.table)
       fail("Planned table is missing.", "missing_required_resource");
     if (

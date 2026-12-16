@@ -15,6 +15,8 @@ import {
   guidedStimulusIssues,
   guidedStimulusPaperIssues,
   parseGuidedStimulus,
+  readSavedGuidedStimulus,
+  normalizeGeneratedStimulus,
   planGuidedStimulus,
   type GuidedStimulus,
 } from '../_shared/guided-stimulus.ts';
@@ -890,7 +892,9 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       const slots = planGuidedStimulus(guidedPlan, storedContext?.profile_template?.context?.template);
       if (slots.length && saved?.stimulus.length) {
         // Saved parts already cite this material, so it is reused, not rewritten.
-        guidedStimulus = saved.stimulus as GuidedStimulus[];
+        guidedStimulus = normalizeGeneratedStimulus(readSavedGuidedStimulus(
+          saved.stimulus, guidedPlan, storedContext?.profile_template?.context?.template,
+        ));
       } else if (slots.length) {
         guidedStimulus = await requestExamModel(
           lovableApiKey,

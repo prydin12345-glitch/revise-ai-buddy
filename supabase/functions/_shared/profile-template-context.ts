@@ -2,6 +2,7 @@ import {
   compileTemplate,
   canonical,
   type SavedTemplateContext,
+  type ProfileTemplate,
 } from "./profile-template.ts";
 import {
   evaluateApproval,
@@ -15,9 +16,49 @@ import {
   assertTopicScope,
   validateSourceChoiceLayout,
   verifiedOptionalLayout,
+  verifiedAssessmentRules,
 } from "./profile-evidence.ts";
+import { sourceSectionName } from "./profile-source-choice.ts";
+import type { AssessmentRule, PaperPlan } from "./paper-contract-types.ts";
 import { z } from "zod";
 import { fingerprint } from "./profile-fingerprint.ts";
+
+const boundRule = z.object({
+  sectionId: z.string().min(1).max(180),
+  partId: z.string().min(1).max(180),
+  rule: z.object({
+    taskFamily: z.enum(["interpretation_evaluation", "source_utility"]).optional(),
+    minimumYears: z.number().int().positive().optional(),
+    excludeSingleEvent: z.boolean().optional(),
+  }).strict(),
+}).strict();
+type BoundRule = z.infer<typeof boundRule>;
+
+// Never use question order, AO or free-form design notes as evidence. If a
+// section contains mixed tasks, constrain only an unambiguous assessed part.
+function bindRules(template: ProfileTemplate, rules: Array<AssessmentRule & { section: string }>): BoundRule[] {
+  return rules.flatMap(({ section, ...rule }) => {
+    const matches = template.sections.filter(s => sourceSectionName(s.title) === section);
+    if (matches.length !== 1) return [];
+    const [target] = matches;
+    return target.groups.flatMap(group => {
+      const parts = group.parts.filter(p => p.response !== "mcq_single" &&
+        (rule.taskFamily ? p.resource === "passage" : p.response === "long_form"));
+      if (parts.length !== 1) return [];
+      return [{ sectionId: target.id, partId: parts[0].id, rule }];
+    });
+  });
+}
+
+function applyRules(plan: PaperPlan, template: ProfileTemplate, rules: BoundRule[]) {
+  for (const { sectionId, partId, rule } of rules) {
+    const section = template.sections.find(s => s.id === sectionId);
+    const part = plan.parts.find(p => p.partId === partId);
+    if (!part || part.assessmentRule || !section?.groups.some(g => g.parts.some(p => p.id === partId)))
+      throw Error("Frozen assessment rule differs from the saved section.");
+    part.assessmentRule = { ...rule };
+  }
+}
 
 // Exam attempts may be shared with recipients. Keep extracted document spans,
 // private titles and upload references solely in the owner-scoped profile.
@@ -26,6 +67,7 @@ const frozenEvidenceSchema = z
     version: z.literal(1),
     identity: evidenceSchema.shape.identity,
     facts: evidenceSchema.shape.facts,
+    assessmentRules: z.array(boundRule).min(1).max(50).optional(),
     choiceSections: z.array(z.object({
       section: z.string().regex(/^(?:Section|Part) (?:[A-Z]|\d{1,2})$/),
       answerCount: z.number().int().min(1).max(49),
@@ -78,6 +120,7 @@ export function resolveSavedTemplate(profile: Record<string, any>) {
       generic: false,
     };
   const plan = compileTemplate(ctx.template);
+  let rules: BoundRule[] = [];
   if (ctx.origin === "source_backed_ai") {
     const evidence = validateEvidence(ctx.evidence);
     if (ctx.evidenceVersion !== fingerprint(canonical(evidence)))
@@ -85,10 +128,12 @@ export function resolveSavedTemplate(profile: Record<string, any>) {
         "Profile evidence version differs from its validated contents.",
       );
     validateEvidenceTemplate(ctx.template, evidence);
+    rules = bindRules(ctx.template, verifiedAssessmentRules(evidence));
+    applyRules(plan, ctx.template, rules);
   }
   if (ctx.origin === "model_knowledge_ai" && ctx.template.mode === "full_mock")
     throw Error("Unverified profiles are general practice only.");
-  return { context: ctx, plan, approval, generic: true };
+  return { context: ctx, plan, approval, generic: true, rules };
 }
 export function snapshotTemplate(profile: Record<string, any>) {
   const r = resolveSavedTemplate(profile);
@@ -103,6 +148,7 @@ export function snapshotTemplate(profile: Record<string, any>) {
         version: 1 as const,
         identity: original.identity,
         facts: original.facts,
+        ...(r?.rules?.length ? { assessmentRules: r.rules } : {}),
         ...(optionalLayout ? { choiceSections: optionalLayout.choices,
           writtenExtractSections: optionalLayout.extracts, compulsorySections: optionalLayout.compulsory } : {}),
         documents: original.documents.map((d) => ({
@@ -144,8 +190,6 @@ export function templateSnapshotPlan(raw: unknown) {
     throw Error("Invalid saved template snapshot.");
   if (!s.plan) return null;
   const p = compileTemplate(s.context.template);
-  if (canonical(p) !== canonical(s.plan))
-    throw Error("Snapshot plan differs from saved template.");
   if (s.context.origin === "source_backed_ai") {
     const evidence = frozenEvidenceSchema.parse(s.context.evidence),
       t = s.context.template;
@@ -154,6 +198,7 @@ export function templateSnapshotPlan(raw: unknown) {
       s.evidenceBindingChecksum !== fingerprint(canonical(evidence))
     )
       throw Error("Frozen evidence binding changed.");
+    applyRules(p, t, evidence.assessmentRules ?? []);
     if (
       canonical(t.identity) !== canonical(evidence.identity) ||
       t.identity.tier !== evidence.facts.tier
@@ -184,6 +229,8 @@ export function templateSnapshotPlan(raw: unknown) {
       throw Error("Frozen source choice rules differ from the saved evidence.");
     }
   }
+  if (canonical(p) !== canonical(s.plan))
+    throw Error("Snapshot plan differs from saved template.");
   return p;
 }
 export function templateSnapshotInstructions(ctx: Record<string, any>) {

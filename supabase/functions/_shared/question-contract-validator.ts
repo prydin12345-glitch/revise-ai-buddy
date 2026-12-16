@@ -36,6 +36,7 @@ import { biologyQuestionIssues, statedFoodChain } from './biology-assessment-res
 export const CONTRACT_VERSION = 2;
 
 export type DefectCode =
+  | "assessment_rule_mismatch"
   | "invalid_calculation"
   | "unverified_calculation"
   | "contradictory_mark_scheme"
@@ -70,6 +71,7 @@ export interface CandidatePart extends ResourceQuestion {
   parent_question_number?: string | null;
   root_question_number?: string | null;
   question_type?: string | null;
+  topic_tag?: string | null;
   /** Unmarked stimulus/context. Never assessed on its own. */
   context?: string | null;
   /** The explicit instruction for this scored part. */

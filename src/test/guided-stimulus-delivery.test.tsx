@@ -4,7 +4,11 @@ import { InsertPanel } from "@/components/insert/InsertPanel";
 import { ProfilePaperPreview } from "@/components/stats/profile/ProfilePaperPreview";
 import { generateExamPDF } from "@/lib/exam-pdf-generator";
 import { templateFixture } from "../../supabase/tests/profile-builder-fixtures";
-import type { GuidedStimulus } from "../../supabase/functions/_shared/guided-stimulus";
+import {
+  buildGuidedStimulusPrompt, normalizeGeneratedStimulus, parseGuidedStimulus, parsePublicGuidedStimulus,
+  type GuidedStimulus, type GuidedStimulusSlot,
+} from "../../supabase/functions/_shared/guided-stimulus";
+import { compileTemplate } from "../../supabase/functions/_shared/profile-template";
 import { prepareProfileSave } from "../../supabase/functions/_shared/profile-builder-service";
 import { snapshotTemplate } from "../../supabase/functions/_shared/profile-template-context";
 
@@ -77,6 +81,57 @@ const paper = {
 };
 
 afterEach(cleanup);
+
+const slot: GuidedStimulusSlot = {
+  slotId: "stimulus-1", type: "text_extract", displayLabel: "Booklet Extract A",
+  scope: sectionA, partIds: ["q1-a"],
+};
+const extract = { slotId: slot.slotId, type: "text_extract", title: "Choosing an investment", paragraphs: [caseStudy] };
+const invented = "Adapted from a modern historical study of the Latin East (2000).";
+const original = "Original practice extract written for Examly";
+
+it("assigns attribution to generated extracts without requiring or trusting a model citation", async () => {
+  const generated = parseGuidedStimulus({ stimuli: [{ ...extract, sourceLine: invented }] }, [slot]);
+  expect(generated[0]).toMatchObject({ sourceLine: original, paragraphs: [caseStudy] });
+  expect(parseGuidedStimulus({ stimuli: [extract] }, [slot])).toEqual(generated);
+  expect(() => parseGuidedStimulus({ stimuli: [{ ...extract, answerKey: "private" }] }, [slot])).toThrow();
+  render(<InsertPanel figures={generated} />);
+  expect(screen.getByText(original, { exact: false })).toBeVisible();
+  expect(screen.queryByText(invented, { exact: false })).toBeNull();
+  const pdf = await generateExamPDF({ ...paper, insert_figures: generated }, { includeWorkingSpace: false });
+  expect(pdf.output()).toContain(original);
+  expect(pdf.output()).not.toContain("Latin East");
+});
+
+it("corrects known generated checkpoint labels while leaving legacy and supplied attributions intact", () => {
+  const first = figures[0];
+  if (first.type !== "text_extract") throw Error("Expected an extract");
+  const saved = { ...first, sourceLine: invented };
+  expect(normalizeGeneratedStimulus([saved, figures[1]])).toEqual([{ ...saved, sourceLine: original }, figures[1]]);
+  expect(saved.sourceLine).toBe(invented);
+  expect(parsePublicGuidedStimulus(saved)).toEqual(saved);
+  const supplied = "From the supplied local archive, accession 24.";
+  render(<InsertPanel figures={[{ ...extract, figureNumber: "1", sourceLine: supplied }]} />);
+  expect(screen.getByText(supplied, { exact: false })).toBeVisible();
+});
+
+it("gives each booklet only the task guidance verified for the linked parts", () => {
+  const plan = compileTemplate(templateFixture());
+  plan.parts[0].partId = slot.partIds[0];
+  plan.parts[1].assessmentRule = { taskFamily: "source_utility" };
+  const neutral = buildGuidedStimulusPrompt(plan, [slot]);
+  expect(neutral).not.toMatch(/source_utility|interpretation_evaluation|sourceLine/);
+  plan.parts[0].assessmentRule = { taskFamily: "interpretation_evaluation" };
+  const interpretations = buildGuidedStimulusPrompt(plan, [slot]);
+  expect(interpretations).toContain('"assessmentRule":{"taskFamily":"interpretation_evaluation"}');
+  expect(interpretations).toMatch(/distinct.*argument/i);
+  expect(interpretations).not.toContain("source_utility");
+  plan.parts[0].assessmentRule = { taskFamily: "source_utility" };
+  const sources = buildGuidedStimulusPrompt(plan, [slot]);
+  expect(sources).toContain('"assessmentRule":{"taskFamily":"source_utility"}');
+  expect(sources).toMatch(/simulated contemporary source/i);
+  expect(sources).not.toContain("interpretation_evaluation");
+});
 
 it("prints every option but displays the achievable choice-paper marks and instructions", async () => {
   const template = templateFixture();

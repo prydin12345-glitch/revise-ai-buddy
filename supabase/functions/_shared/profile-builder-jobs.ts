@@ -1,5 +1,6 @@
 /** Resumable, owner-scoped source analysis. Provider work is never replayed implicitly. */
 import { z } from "zod";
+import { balanceEssayTopics } from "./profile-topic-balance.ts";
 import {
   canonical,
   checksum,
@@ -12,9 +13,11 @@ import {
 } from "./profile-template.ts";
 import {
   modelEvidenceSchema,
+  assessmentRuleFields,
   validateEvidence,
   validateEvidenceTemplate,
   verifiedOptionalLayout,
+  verifiedAssessmentRules,
   evidenceFingerprint,
   EXTRACTION_SYSTEM,
   MAX_EXTRACTED_TEXT,
@@ -23,6 +26,8 @@ import {
 } from "./profile-evidence.ts";
 import {
   isVerifiedWrittenStimulusNote,
+  assessmentBlocks,
+  sourceAssessmentRulePassages,
   sourceChoicePassages,
   sourceCompulsoryPassages,
   sourceWrittenExtractPassages,
@@ -2302,7 +2307,8 @@ function nameSectionTopics(
     e = validateEvidence(expandDetailedTopics(e, documents, ownedDocumentSelection(data)));
   // A named topic does not prove every unresolved numbered pointer. Keep
   // remaining pointers visible until their entire referenced scope resolves.
-  return e;
+  // Layout and topic evidence have priority under the v1 citation limits.
+  return recoverChoiceEvidence(e, data, "task");
 }
 /**
  * If the reader cited an assessment block for marks/time/topics but skipped
@@ -2407,28 +2413,40 @@ function recoverWrittenQuestionLayout(evidence: ProfileEvidence, data: SourceJob
 
 /** Recover only literal rule passages from the already-supplied, scoped pages.
  * Old ready receipts can retain terse model quotes while still keeping the
- * exact source passage needed to establish counts, marks and written extracts.
+ * exact source passage needed to establish counts, marks and assessed tasks.
  */
-export function recoverChoiceEvidence(evidence: ProfileEvidence, data: SourceJobData): ProfileEvidence {
-  if (evidence.facts.selection !== "optional") return evidence;
+export function recoverChoiceEvidence(
+  evidence: ProfileEvidence,
+  data: SourceJobData,
+  pass: "layout" | "task" = "layout",
+): ProfileEvidence {
+  if (pass === "layout" && evidence.facts.selection !== "optional") return evidence;
   const next = structuredClone(evidence);
   for (const document of next.documents) {
     if (document.authority !== "owner_supplied" || document.state !== "active" ||
         !data.documents.some(source => source.id === document.id && source.checksum === document.checksum)) continue;
+    if (pass === "task" && document.kind !== "specification" && document.kind !== "institution_brief") continue;
     for (const chunk of data.chunks) {
       for (const source of chunk.sources) {
         if (source.documentId !== document.id) continue;
         for (const { page, text } of source.pages) {
-          const layouts = [
-            ...sourceChoicePassages(text).map(passage => ({ ...passage, field: "selection" })),
-            ...sourceWrittenExtractPassages(text).map(passage => ({ ...passage, field: "assessment_layout" })),
-            ...sourceCompulsoryPassages(text).map(passage => ({ ...passage, field: "assessment_layout" })),
-          ];
+          const layouts = pass === "task"
+            ? sourceAssessmentRulePassages(text, evidence.identity).map(passage => ({ ...passage, field: "assessment_task" }))
+            : assessmentBlocks(text, evidence.identity).flatMap(block => [
+                ...sourceChoicePassages(block).map(passage => ({ ...passage, field: "selection" })),
+                ...sourceWrittenExtractPassages(block).map(passage => ({ ...passage, field: "assessment_layout" })),
+                ...sourceCompulsoryPassages(block).map(passage => ({ ...passage, field: "assessment_layout" })),
+              ]);
           for (const layout of layouts) {
-            if (document.locations.length >= 40 || next.claims.length >= 60 ||
-                document.locations.some(location => location.page === page && location.text === layout.text &&
-                  next.claims.some(claim => claim.locationId === location.id && claim.documentId === document.id &&
-                    claim.field === layout.field && claim.rule === "mandatory"))) continue;
+            const fields = pass === "task" ? assessmentRuleFields : [layout.field];
+            if (document.locations.some(location => location.page === page && location.text === layout.text &&
+                next.claims.some(claim => claim.locationId === location.id && claim.documentId === document.id &&
+                  claim.rule === "mandatory" && fields.includes(claim.field)))) continue;
+            if (document.locations.length >= 40 || next.claims.length >= 60) {
+              // Never let a claim budget select one side of a conflicting pair.
+              if (pass === "task") return evidence;
+              continue;
+            }
             let id = `${document.id}-choice-${page}-${document.locations.length}`;
             while (document.locations.some(location => location.id === id)) id += "x";
             document.locations.push({ id, page, section: layout.section, text: layout.text });
@@ -2439,6 +2457,7 @@ export function recoverChoiceEvidence(evidence: ProfileEvidence, data: SourceJob
       }
     }
   }
+  if (pass === "task") return validateEvidence(next);
   const layout = verifiedOptionalLayout(next);
   if (layout?.extracts.length) {
     next.conflicts = next.conflicts.filter(note => !isVerifiedWrittenStimulusNote(note, layout.extracts, layout.compulsory));
@@ -3237,6 +3256,7 @@ export async function advanceSourceJob(
     }
     if (r.stage !== "drafting" || !data.evidence)
       throw Error("The source is not ready for drafting.");
+    const assessmentRules = verifiedAssessmentRules(data.evidence);
     const optionalLayout = verifiedOptionalLayout(data.evidence);
     const writtenDefaults = writtenResponseDefaults(data.evidence);
     const draftValue = await runModel(
@@ -3249,6 +3269,7 @@ export async function advanceSourceJob(
         // private learning-point excerpt. The owned proposal retains details.
         evidence: { ...data.evidence, topicDetails: undefined },
         ...(optionalLayout ? { verifiedOptionalLayout: optionalLayout } : {}),
+        ...(assessmentRules.length ? { verifiedAssessmentRules: assessmentRules } : {}),
         ...(writtenDefaults.length ? { writtenResponseDefaults: writtenDefaults } : {}),
         limits: {
           maxParts: 50,
@@ -3289,6 +3310,7 @@ export async function advanceSourceJob(
       if (template.mode !== data.mode) throw new SourceIdentityValidationError("mode");
       compileTemplate(template);
       validateEvidenceTemplate(template, data.evidence);
+      template = balanceEssayTopics(template, assessmentRules);
       discloseWrittenResponseDefaults(template, data.evidence);
       if (data.manualComponentCode?.status === "user_provided") {
         if (template.designDecisions.length >= 20) template.designDecisions.pop();
