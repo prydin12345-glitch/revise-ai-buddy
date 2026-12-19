@@ -8,6 +8,7 @@ export type ResourceKind = "data_table" | "graph" | "diagram" | "passage" | "ess
 // Resolved from verified assessment instructions, never authored by a draft model.
 export interface AssessmentRule {
   taskFamily?: 'interpretation_evaluation' | 'source_utility';
+  period?: { start: number; end: number; group: "first" | "second" | "both"; boundary: number };
   minimumYears?: number;
   excludeSingleEvent?: boolean;
 }

@@ -1,3 +1,4 @@
+import { validTopicBalance } from "./profile-topic-balance.ts";
 import { assessmentRuleIssue } from "./assessment-rules.ts";
 import { achievablePlanMarks, type PaperPlan } from "./paper-contract-types.ts";
 import type {
@@ -39,6 +40,7 @@ export function validateGenericPlan(
   const hasChoicePlan = plan.choiceSections !== undefined;
   if (hasChoicePlan) {
     try {
+      if (!validTopicBalance(plan)) throw Error("The offered essays do not balance the compulsory question across both parts.");
       if (achievablePlanMarks(plan) !== plan.totalMarks)
         throw Error("Achievable marks differ from the choice plan total.");
     } catch (error) {

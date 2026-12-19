@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { uploadExam } from "@/lib/upload-exam";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -152,11 +152,7 @@ export default function UploadExam() {
         }
       }
 
-      const { data, error } = await supabase.functions.invoke('upload-exam', {
-        body: formData,
-      });
-
-      if (error) throw error;
+      const data = await uploadExam(formData);
 
       toast({
         title: "Upload Successful",

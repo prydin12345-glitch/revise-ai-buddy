@@ -32,6 +32,7 @@ export interface ProfileContextProfile {
 
 export interface ProfileContextInput {
   subjectName: string;
+  practice?: boolean;
   profile?: ProfileContextProfile | null;
   subjectExamBoard?: string | null;
   manualExamBoard?: string | null;
@@ -93,7 +94,7 @@ export const resolveProfileContext = (
 
   if (profile?.profile_template) {
     try {
-      const saved = snapshotTemplate(profile as unknown as Record<string, any>);
+      const saved = snapshotTemplate(profile as unknown as Record<string, any>, { practice: input.practice });
       if (saved?.plan) {
         const i = saved.context.template.identity;
         return {contextVersion: GENERATION_CONTEXT_VERSION, subjectName:i.subject,

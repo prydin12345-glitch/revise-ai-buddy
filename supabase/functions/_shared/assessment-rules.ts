@@ -4,7 +4,7 @@ import type { AssessmentRule, PlannedPart } from "./paper-contract-types.ts";
 // do not establish that the intervening years are part of the task.
 export function yearRanges(text: string): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
-  const period = /\b(between\s+)?(?:c(?:irca)?\.?\s*)?(\d{1,4})\s*(BCE?|AD|CE)?\s*([-–—−]|to\b|until\b|through\b|and\b)\s*(?:c(?:irca)?\.?\s*)?(\d{1,4})\s*(BCE?|AD|CE)?\b/gi;
+  const period = /\b(between\s+)?(?:c(?:irca)?\.?\s*)?(\d{1,4})\s*(BCE?|AD|CE)?\s*([-\u2010-\u2015−]|to\b|until\b|through\b|and\b)\s*(?:c(?:irca)?\.?\s*)?(\d{1,4})\s*(BCE?|AD|CE)?\b/gi;
   for (const [, between, first, era1, link, last, era2] of text.matchAll(period)) {
     if (link.toLowerCase() === "and" && !between) continue;
     if (!era1 && !era2 && (first.length < 3 || last.length < 2)) continue;
@@ -21,6 +21,21 @@ export function yearRanges(text: string): Array<{ start: number; end: number }> 
   return ranges;
 }
 
+// An unrelated background period cannot stand in for the assessed dates.
+// The claim in a "validity of this view" essay is itself part of the task.
+export function assessedPeriod(text: string): { start: number; end: number } | null {
+  const ranges = yearRanges(text);
+  const [range] = ranges;
+  if (!range || ranges.some(r => r.start !== range.start || r.end !== range.end)) return null;
+  const clauses = text.replace(/\bc(?:irca)?\.\s*(?=\d)/gi, "c").split(/[.?!]["'”’]?\s+|\n\s*\n/);
+  const command = /\b(?:assess|evaluate|examine|discuss|analyse|explain|judge|to what extent|how (?:far|convincing|persuasive))\b/i;
+  const refersBack = /\b(?:this (?:view|statement|claim|argument|interpretation)|do you agree)\b/i;
+  if (clauses.some(c => command.test(c)) && !clauses.some((clause, i) =>
+    (command.test(clause) || refersBack.test(clauses[i + 1] ?? "")) && yearRanges(clause).length
+  )) return null;
+  return range;
+}
+
 function directions(rule: AssessmentRule): string {
   const notes = [];
   if (rule.taskFamily === "interpretation_evaluation")
@@ -28,7 +43,15 @@ function directions(rule: AssessmentRule): string {
   if (rule.taskFamily === "source_utility")
     notes.push("Ask students to assess the value or usefulness of the sources as evidence for the stated enquiry, using contextual knowledge.");
   if (rule.minimumYears)
-    notes.push(`Assess developments within the planned topic across at least ${rule.minimumYears} years. State the whole period explicitly in the question (start year to end year).`);
+    notes.push(`Assess developments within the planned topic across at least ${rule.minimumYears} years.`);
+  if (rule.period) {
+    const { start, end, group, boundary } = rule.period;
+    notes.push("Use the assigned topic, copying its full label exactly into topic_tag. This assignment takes priority over older design notes.");
+    const limits = start + "–" + end;
+    notes.push(`State one connected date range in the assessed task or claim, entirely within ${limits}. Use full years.`);
+    if (group === "both")
+      notes.push(`Cover both parts. Start before ${boundary} and finish after ${boundary}.`);
+  } else if (rule.minimumYears) notes.push("State the whole period explicitly in the question (start year to end year).");
   if (rule.excludeSingleEvent)
     notes.push("Assess broad developments over time. Do not centre the task on one event, even within a longer date range.");
   return notes.join(" ");
@@ -71,9 +94,17 @@ function focusesOnOneEvent(task: string): boolean {
 // cannot establish what the student has been asked to do.
 export function assessmentRuleIssue(rule: AssessmentRule, text: string): string | null {
   const task = text.replace(/\s+/g, " ");
-  const { taskFamily, minimumYears, excludeSingleEvent } = rule;
+  const { taskFamily, minimumYears, excludeSingleEvent, period } = rule;
   if (taskFamily && !matchesTask(task, taskFamily)) return directions(rule);
-  if (minimumYears && !yearRanges(task).some(({ start, end }) => end - start >= minimumYears))
+  if (period) {
+    const range = assessedPeriod(text);
+    if (!range || range.start < period.start || range.end > period.end ||
+      (minimumYears && range.end - range.start < minimumYears))
+      return directions(rule);
+    if (period.group === "both" &&
+      (period.boundary === undefined || range.start >= period.boundary || range.end <= period.boundary))
+      return directions(rule);
+  } else if (minimumYears && !yearRanges(task).some(({ start, end }) => end - start >= minimumYears))
     return directions(rule);
   if (excludeSingleEvent && focusesOnOneEvent(task)) return directions(rule);
   return null;

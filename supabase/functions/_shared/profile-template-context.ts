@@ -18,6 +18,7 @@ import {
   verifiedOptionalLayout,
   verifiedAssessmentRules,
 } from "./profile-evidence.ts";
+import { allocateBreadthPaper } from "./profile-topic-balance.ts";
 import { sourceSectionName } from "./profile-source-choice.ts";
 import type { AssessmentRule, PaperPlan } from "./paper-contract-types.ts";
 import { z } from "zod";
@@ -28,6 +29,10 @@ const boundRule = z.object({
   partId: z.string().min(1).max(180),
   rule: z.object({
     taskFamily: z.enum(["interpretation_evaluation", "source_utility"]).optional(),
+    period: z.object({
+      group: z.enum(["first", "second", "both"]),
+      start: z.number().int(), end: z.number().int(), boundary: z.number().int(),
+    }).strict().optional(),
     minimumYears: z.number().int().positive().optional(),
     excludeSingleEvent: z.boolean().optional(),
   }).strict(),
@@ -97,7 +102,7 @@ const frozenEvidenceSchema = z
   })
   .strict();
 /** Call only after loading a row using the existing ownership filter. Database guard is authority. */
-export function resolveSavedTemplate(profile: Record<string, any>) {
+export function resolveSavedTemplate(profile: Record<string, any>, forFullExam = false) {
   const ctx = profile.profile_template as SavedTemplateContext | undefined;
   if (!ctx) return null;
   if (ctx.resolved_by !== "server" || ctx.version !== 1)
@@ -119,7 +124,7 @@ export function resolveSavedTemplate(profile: Record<string, any>) {
       approval,
       generic: false,
     };
-  const plan = compileTemplate(ctx.template);
+  let template = ctx.template;
   let rules: BoundRule[] = [];
   if (ctx.origin === "source_backed_ai") {
     const evidence = validateEvidence(ctx.evidence);
@@ -128,15 +133,20 @@ export function resolveSavedTemplate(profile: Record<string, any>) {
         "Profile evidence version differs from its validated contents.",
       );
     validateEvidenceTemplate(ctx.template, evidence);
-    rules = bindRules(ctx.template, verifiedAssessmentRules(evidence));
-    applyRules(plan, ctx.template, rules);
+    const verified = verifiedAssessmentRules(evidence);
+    // Keep the original profile available for editing, duplication and practice.
+    const allocation = forFullExam && allocateBreadthPaper(ctx.template, evidence, verified);
+    if (allocation) template = allocation.template;
+    rules = allocation ? allocation.rules : bindRules(template, verified);
   }
+  const plan = compileTemplate(template);
+  applyRules(plan, template, rules);
   if (ctx.origin === "model_knowledge_ai" && ctx.template.mode === "full_mock")
     throw Error("Unverified profiles are general practice only.");
-  return { context: ctx, plan, approval, generic: true, rules };
+  return { context: { ...ctx, template }, plan, approval, generic: true, rules };
 }
-export function snapshotTemplate(profile: Record<string, any>) {
-  const r = resolveSavedTemplate(profile);
+export function snapshotTemplate(profile: Record<string, any>, options: { practice?: boolean } = {}) {
+  const r = resolveSavedTemplate(profile, !options.practice);
   const original = r?.context.evidence
     ? validateEvidence(r.context.evidence)
     : null;

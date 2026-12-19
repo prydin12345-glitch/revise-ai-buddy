@@ -119,7 +119,7 @@ it("checks the 105 printed marks separately from the 80 achievable marks and pre
   expect(() => achievablePlanMarks({ ...plan, choiceSections: [] })).toThrow(/planned choice sections/);
 });
 
-it("freezes source choice and extract rules without exposing private passages in an attempt", async () => {
+it("flags missing topic groups for new mocks while preserving previous choice and extract snapshots", async () => {
   const template = historyTemplate();
   const evidence = await ownerEvidence();
   evidence.identity = template.identity;
@@ -140,7 +140,10 @@ it("freezes source choice and extract rules without exposing private passages in
   const p = { ...proposal(), template, evidence, evidenceVersion: await evidenceFingerprint(evidence),
     origin: "source_backed_ai" as const };
   const save = prepareProfileSave(p, template);
-  const snapshot = snapshotTemplate({ ...save.settings, profile_template: save.context })!;
+  const profile = { ...save.settings, profile_template: save.context };
+  expect(() => snapshotTemplate(profile)).toThrow(/Review this profile.*Part one and Part two/);
+  // Practice preserves the same snapshot format as a previous attempt.
+  const snapshot = snapshotTemplate(profile, { practice: true })!;
   expect(JSON.stringify(snapshot)).not.toContain(choice);
   expect(JSON.stringify(snapshot)).not.toContain(passages);
   expect(JSON.stringify(snapshot)).not.toContain(brief.title);
@@ -208,8 +211,7 @@ it("reuses a frozen snapshot despite later profile changes; stale settings must 
       profile_template: save.context,
     },
     snapshot = snapshotTemplate(profile)!;
-  profile.time_limit_minutes = 31;
-  expect(() => snapshotTemplate(profile)).toThrow(/Settings changed/);
+  expect(() => snapshotTemplate({ ...profile, time_limit_minutes: 31 })).toThrow(/Settings changed/);
   expect(templateSnapshotPlan(snapshot)?.durationMinutes).toBe(30);
   snapshot.plan!.durationMinutes = 40;
   expect(() => templateSnapshotPlan(snapshot)).toThrow(/differs/);

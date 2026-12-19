@@ -2297,11 +2297,11 @@ function nameSectionTopics(
   e = fillFormatsFromCitedBlock(e);
   e = recoverWrittenQuestionLayout(e, data);
   e = recoverChoiceEvidence(e, data);
-  if (data.sourceAssessment?.assessmentOption && !e.facts.topics.length && data.retainedDocuments?.length) {
+  if (data.sourceAssessment?.assessmentOption && data.retainedDocuments?.length) {
     e = validateEvidence(recoverSelectedOptionTopics(e, data.retainedDocuments.map(document => ({
       ...document,
       selection: ownedDocumentSelection(data, document),
-    }))));
+    })), data.mode));
   }
   if (documents?.some(document => document.pages?.length))
     e = validateEvidence(expandDetailedTopics(e, documents, ownedDocumentSelection(data)));
@@ -3310,7 +3310,7 @@ export async function advanceSourceJob(
       if (template.mode !== data.mode) throw new SourceIdentityValidationError("mode");
       compileTemplate(template);
       validateEvidenceTemplate(template, data.evidence);
-      template = balanceEssayTopics(template, assessmentRules);
+      template = balanceEssayTopics(template, assessmentRules, data.evidence);
       discloseWrittenResponseDefaults(template, data.evidence);
       if (data.manualComponentCode?.status === "user_provided") {
         if (template.designDecisions.length >= 20) template.designDecisions.pop();
