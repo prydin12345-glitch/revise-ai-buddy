@@ -26,7 +26,9 @@ export async function checkpointPlanKey(plan: { parts: any[] }): Promise<string>
   const layout = plan.parts.map(p => [p.questionNumber, p.parentId, p.marks, p.topic, p.responseType, p.resource,
     // Preserve existing keys on attempts frozen before assessment rules.
     ...(p.assessmentRule ? [p.partId, p.passageCount, p.assessmentRule.taskFamily,
-      p.assessmentRule.minimumYears, p.assessmentRule.excludeSingleEvent] : [])]);
+      p.assessmentRule.minimumYears, p.assessmentRule.excludeSingleEvent] : []),
+    ...(p.assessmentRule?.period ? [p.assessmentRule.period.start, p.assessmentRule.period.end,
+      p.assessmentRule.period.group, p.assessmentRule.period.boundary] : [])]);
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(layout))));
 }
 

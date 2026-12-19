@@ -413,7 +413,7 @@ export async function proposeProfile(
         throw Error("Draft changed requested identity/mode.");
       compileTemplate(t);
       if (evidence) validateEvidenceTemplate(t, evidence);
-      return balanceEssayTopics(t, assessmentRules);
+      return balanceEssayTopics(t, assessmentRules, evidence);
     };
     try {
       template = validate(raw);

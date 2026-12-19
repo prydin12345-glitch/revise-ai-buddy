@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { getLevelsForBoard } from "@/lib/board-level-mapping";
 import { useUserPreferences } from "@/hooks/useUserPreferences";
 import { supabase } from "@/integrations/supabase/client";
+import { uploadExam } from "@/lib/upload-exam";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -282,11 +283,7 @@ export default function CreateTutorExam() {
       if (resourcePack) formData.append('resourcePackId', resourcePack.id);
       if (selectedProfile) formData.append('profileId', selectedProfile);
 
-      const { data: uploadData, error: uploadError } = await supabase.functions.invoke('upload-exam', {
-        body: formData,
-      });
-
-      if (uploadError) throw uploadError;
+      const uploadData = await uploadExam(formData);
 
       const draftId = uploadData.draftId;
 

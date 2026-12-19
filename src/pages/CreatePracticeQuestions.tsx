@@ -402,6 +402,7 @@ const CreatePracticeQuestions = () => {
         : null;
       const generationContext = resolveProfileContext({
         subjectName: subjectId,
+        practice: true,
         profile: activeProfile as any,
         subjectExamBoard: getSubjectExamBoard(subjectId),
         manualExamBoard: examBoard === "other" ? customExamBoard.trim() : effectiveExamBoard,

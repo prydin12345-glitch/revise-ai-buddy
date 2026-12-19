@@ -1,11 +1,12 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
 import { boundaryHandler, extract } from "./aqa-alevel-runtime";
-import { ownerEvidence, templateFixture } from "./profile-builder-fixtures";
+import { ownerEvidence, spain, templateFixture } from "./profile-builder-fixtures";
 import { completeOwnedAssessmentEvidence } from "../functions/_shared/profile-evidence-ingestion";
 import { evidenceFingerprint } from "../functions/_shared/profile-evidence";
 import { prepareProfileSave } from "../functions/_shared/profile-builder-service";
-import { compileTemplate, type ProfileTemplate } from "../functions/_shared/profile-template";
+import type { ProfileTemplate } from "../functions/_shared/profile-template";
+import { yearRanges } from "../functions/_shared/assessment-rules";
 import { checkpointPlanKey } from "../functions/_shared/generation-checkpoint";
 import { snapshotTemplate, templateSnapshotPlan } from "../functions/_shared/profile-template-context";
 import { parseGuidedStimulus, planGuidedStimulus } from "../functions/_shared/guided-stimulus";
@@ -85,10 +86,38 @@ const stockChart = {
   datasets: [{ label: "Stock", data: [{ x: 0, y: 180 }, { x: 1, y: 130 }, { x: 2, y: 80 }, { x: 2, y: 260 }, { x: 3, y: 210 }] }],
 };
 
+type HistoryOption = { topics: string[]; initial: number[] };
+
+// AQA 7042 subject-content headings, including the short final subtopic of 1A
+// and the 18-year second subtopic of 1E.
+const crusades: HistoryOption = {
+  topics: [
+    "Part one: the Crusader states and Outremer, c1071–1149",
+    "The origins of conflict and the First Crusade, c1071–c1099",
+    "The foundation of new states and the Second Crusade, c1099–1149",
+    "Part two: the revival of Islam and the later Crusades, 1149–1204 (A-level only)",
+    "The Muslim Counter-Crusade and Crusader states, 1149–1187 (A-level only)",
+    "The Third and Fourth Crusades, 1187–1204 (A-level only)",
+  ],
+  initial: [0, 1, 2, 4],
+};
+const russia: HistoryOption = {
+  topics: [
+    "Part one: Peter the Great and Russia, 1682–1725",
+    "Establishing authority, 1682–1707",
+    "Increasing the glory of Russia, 1707–1725",
+    "Part two: Enlightenment Russia, 1725–1796",
+    "The epoch of palace coups, 1725–1762",
+    "Catherine the Great and Russia, 1762–1796",
+  ],
+  initial: [0, 1, 4, 5],
+};
+
 async function savedFixture(
   subject: string,
   tasks: Task[][],
-  options: { course: string; component: string; topic: string; sectionTitle?: string; business?: true; historyChoices?: true; assessmentClauses?: string[] },
+  options: { course: string; component: string; sectionTitle?: string; business?: true; assessmentClauses?: string[] } &
+    ({ topic: string; historyChoices?: never } | { topic?: never; historyChoices: HistoryOption }),
 ) {
   const template = templateFixture();
   template.identity = {
@@ -104,7 +133,8 @@ async function savedFixture(
     tier: "not_tiered",
   };
   template.mode = options.business || options.historyChoices ? "full_mock" : "short_practice";
-  template.topics = [options.topic];
+  const history = options.historyChoices;
+  template.topics = history ? [...history.topics] : [options.topic];
   template.calculator = "unknown";
   template.marks = options.historyChoices ? 80 : tasks.flat().reduce((sum, task) => sum + task.marks, 0);
   template.durationMinutes = options.business ? 120 : options.historyChoices ? 150 : 15;
@@ -112,10 +142,11 @@ async function savedFixture(
     id: `group-${groupIndex + 1}`,
     parts: group.map((task, partIndex) => ({
       id: `part-${groupIndex + 1}-${partIndex + 1}`,
-      topic: options.topic,
+      topic: template.topics[history ? history.initial[groupIndex] : 0],
       marks: task.marks,
       response: task.response ?? "short_answer",
-      demand: "AO2",
+      // Keep the original 1E fixture's stale AO2 tags to exercise recovery.
+      demand: history && history !== russia ? (groupIndex === 0 ? "AO3" : "AO1") : "AO2",
       resource: task.resource ?? "none",
       ...(task.passageCount ? { passageCount: task.passageCount } : {}),
     })),
@@ -143,7 +174,8 @@ async function savedFixture(
     presetId: null,
     profileSettings: null,
   }, template);
-  const plan = compileTemplate(template);
+  const snapshot = snapshotTemplate({ ...saved.settings, profile_template: saved.context });
+  const plan = templateSnapshotPlan(snapshot)!;
   const assessedTasks = tasks.flat();
   return {
     subject,
@@ -178,7 +210,7 @@ async function savedFixture(
       paper_id: plan.paperId,
       component_code: plan.componentCode,
       paper_contract: null,
-      profile_template: snapshotTemplate({ ...saved.settings, profile_template: saved.context }),
+      profile_template: snapshot,
     },
     assessedTasks,
   };
@@ -227,7 +259,6 @@ async function historyEvidence(template: ProfileTemplate, clauses: string[] = []
   const facts = [
     ["durationMinutes", "Duration: 2 hours 30 minutes."],
     ["marks", "80 marks available."],
-    ["topics", template.topics[0]],
     ["formats", optional, summary],
     ["selection", optional, summary],
   ];
@@ -247,6 +278,11 @@ async function historyEvidence(template: ProfileTemplate, clauses: string[] = []
     practicalRequirement: null,
   };
   evidence.claims = facts.map(([field, quote]) => ({ field, documentId: document.id, locationId: field, quote, rule: "mandatory" }));
+  for (const [index, topic] of template.topics.entries()) {
+    const id = "topic-" + index;
+    document.locations.push({ id, page: 14, section: template.identity.component, text: topic });
+    evidence.claims.push({ field: "topics", documentId: document.id, locationId: id, quote: topic, rule: "mandatory" });
+  }
   for (const [index, text] of clauses.entries()) {
     const id = "assessment-" + index;
     document.locations.push({ id, page: 76, section: "Assessment", text });
@@ -290,22 +326,51 @@ const businessFixture = async () => stimulusFixture(await savedFixture("Business
 }), businessMaterials);
 
 const historyOptionsFixture = async () => stimulusFixture(await savedFixture("History", [
-  [{ text: "Evaluate how convincing the interpretations are about the aims of Peter the Great's reforms.",
+  [{ text: "Using historical context, evaluate how convincing the interpretations are about the aims of Peter the Great's reforms in 1682–1725.",
     answer: "Compare how each interpretation explains reform, considering the historical context and limits of its argument.",
     marks: 30, resource: "passage", passageCount: 3, uses: [0, 1, 2], response: "long_form" }],
-  [{ text: "Assess how far war determined Peter the Great's policies.",
+  [{ text: "Assess how far war determined Peter the Great's policies between 1682 and 1707.",
     answer: "Weigh military pressures against dynastic politics, trade and administrative change.", marks: 25, response: "long_form" }],
-  [{ text: "Evaluate the impact of Peter the Great's reforms on the nobility.",
-    answer: "Consider obligations of service, access to office and the continued political influence of elite households.", marks: 25, response: "long_form" }],
-  [{ text: "Assess the significance of religious policy in Peter the Great's approach to government.",
-    answer: "Balance changes to church administration and oversight against other priorities of his government.", marks: 25, response: "long_form" }],
-], { course: "7042", component: "7042/1E", topic: "Peter the Great", historyChoices: true }), [{
+  [{ text: "Evaluate the extent of change in the political influence of the Russian nobility in the years 1725–1762.",
+    answer: "Consider obligations of service, access to office and the influence of elite households on succession.", marks: 25, response: "long_form" }],
+  [{ text: "Assess the significance of religious policy in Catherine the Great's approach to government from 1762 to 1796.",
+    answer: "Balance secularisation and religious toleration against the priorities of provincial government and noble privilege.", marks: 25, response: "long_form" }],
+], { course: "7042", component: "7042/1E", historyChoices: russia }), [{
   extracts: [
     { title: "The cost of war", paragraphs: ["Maintaining armies forced the government to reorganise recruitment and taxation. Reforms often followed the urgent needs of battle, supply and shipbuilding. In this account, the expansion of military capacity explains the shape and timing of many administrative changes."] },
     { title: "Managing elite service", paragraphs: ["Compulsory service and new routes into administration gave the monarch ways to direct the ambitions of elite families. The reforms had political purposes within the state even when their immediate implementation depended on provincial officials and long-standing local networks."] },
     { title: "Foreign knowledge", paragraphs: ["Travel and contact with foreign specialists created opportunities to introduce different technical practices. The changes were uneven: borrowing a tool or a way of training workers was easier than transforming social customs. Reform had practical and cultural motives that could overlap."] },
   ],
 }]);
+
+function expectHistoryCoverage(
+  f: Awaited<ReturnType<typeof savedFixture>>,
+  drafts: { topic_tag: string; question_text: string }[],
+  option: HistoryOption,
+  assigned: number[],
+) {
+  const plan = templateSnapshotPlan(JSON.parse(JSON.stringify(f.snapshot.profile_template)))!;
+  const expected = assigned.map(index => option.topics[index]);
+  expect(f.template.sections.flatMap(s => s.groups.map(g => g.parts[0].topic)))
+    .toEqual(option.initial.map(index => option.topics[index]));
+  expect(plan.parts.map(p => p.topic)).toEqual(expected);
+  expect(plan.parts.map(p => p.demand)).toEqual(["AO3", "AO1", "AO1", "AO1"]);
+  expect(plan.parts[0]).toMatchObject({ resource: "passage", passageCount: 3 });
+  expect(plan.parts.map(p => p.assessmentRule)).toMatchObject([
+    { taskFamily: "interpretation_evaluation" }, ...Array(3).fill({ minimumYears: 20, excludeSingleEvent: true }),
+  ]);
+  expect(drafts.map(row => row.topic_tag)).toEqual(expected);
+  expect(drafts[0].question_text).toMatch(/how convincing/i);
+  for (const [i, part] of plan.parts.entries()) {
+    const [bounds] = yearRanges(expected[i]);
+    const dates = yearRanges(drafts[i].question_text);
+    expect(dates).toHaveLength(1);
+    expect(dates[0].start).toBeGreaterThanOrEqual(bounds.start);
+    expect(dates[0].end).toBeLessThanOrEqual(bounds.end);
+    if (i > 0) expect(dates[0].end - dates[0].start).toBeGreaterThanOrEqual(20);
+    expect(part.assessmentRule?.period).toMatchObject({ ...bounds, group: bounds.end <= yearRanges(option.topics[0])[0].end ? "first" : "second" });
+  }
+}
 
 async function publication(result: Awaited<ReturnType<typeof extract>>, f: Awaited<ReturnType<typeof savedFixture>>, overrides: Record<string, unknown> = {}) {
   return boundaryHandler("publish-exam", structuredClone(result.drafts),
@@ -415,6 +480,7 @@ it("generates AQA 7042/1E with three compulsory extracts and publishes all three
     ["1", 30], ["2", 25], ["3", 25], ["4", 25],
   ]);
   expect(result.drafts[0].question_text).toMatch(/Booklet Extract A.*Booklet Extract B.*Booklet Extract C/);
+  expectHistoryCoverage(fixture, result.drafts, russia, [0, 1, 4, 5]);
   const publish = await publication(result, fixture, { status: "draft" });
   const response = await publish.run({ draftId: "exam" });
   expect(response.status, await response.clone().text()).toBe(200);
@@ -568,16 +634,16 @@ it("generates a standalone paper without changing the saved layout or adding sha
 });
 
 const crusadesFixture = async () => stimulusFixture(await savedFixture("History", [
-  [{ text: "Using historical context, assess how convincing the arguments are about the survival of the Crusader states.",
+  [{ text: "Using historical context, assess how convincing the arguments are about the survival of the Crusader states in 1099–1149.",
     answer: "Weigh each interpretation against the context of regional rivalry, military aid and economic ties.",
     marks: 30, resource: "passage", passageCount: 3, uses: [0, 1, 2], response: "long_form" }],
   [{ text: "Assess how far political rivalry shaped relations between Byzantium and the West from 1071 to 1091.",
     answer: "Weigh political rivalries against commercial ties and religious division.", marks: 25, response: "long_form" }],
-  [{ text: "Evaluate the importance of port cities in the development of the Latin East between 1099 and 1149.",
-    answer: "Consider coastal trade and supply routes alongside inland settlement and military alliances.", marks: 25, response: "long_form" }],
+  [{ text: "Evaluate the importance of maritime trade in shaping the course of crusading from 1149 to 1204.",
+    answer: "Compare the commercial interests of Italian ports and the need for sea transport with religious purpose and political rivalry.", marks: 25, response: "long_form" }],
   [{ text: "Assess the extent of change in Muslim leadership in the years 1149–1187.",
     answer: "Compare the aims and resources of successive rulers and assess political continuity.", marks: 25, response: "long_form" }],
-], { course: "7042", component: "7042/1A", topic: "The Age of the Crusades, c1071–1204", historyChoices: true,
+], { course: "7042", component: "7042/1A", historyChoices: crusades,
   assessmentClauses: [
     "There will be a compulsory question in Section A testing students’ ability to analyse and evaluate the views of historians (AO3).",
     "Section B will contain three essay questions of which students are required to answer two. Each essay tests AO1 and assesses historical understanding of developments and issues within a broad and coherent chronology, covering a minimum of 20 years. Thus, questions with a narrow focus, such as those focused on specific events, will not be set.",
@@ -590,15 +656,12 @@ const crusadesFixture = async () => stimulusFixture(await savedFixture("History"
   })),
 }]);
 
-const utilityError = "Using Booklet Extract A, Booklet Extract B and Booklet Extract C, assess the value of these three extracts to an historian studying the Crusader states.";
+const utilityError = "Using Booklet Extract A, Booklet Extract B and Booklet Extract C, assess the value of these three extracts to an historian studying the Crusader states in 1099–1149.";
+const wrongPeriod = "Evaluate the importance of port cities in the development of the Latin East between 1099 and 1149.";
 
 it("recovers scoped assessment rules from a v1 profile and enforces them through 1A publication", async () => {
   const f = await crusadesFixture();
   const snapshot = f.snapshot.profile_template!;
-  const plan = templateSnapshotPlan(JSON.parse(JSON.stringify(snapshot)))!;
-  expect(plan.parts.map(p => p.assessmentRule)).toEqual([
-    { taskFamily: "interpretation_evaluation" }, ...Array(3).fill({ minimumYears: 20, excludeSingleEvent: true }),
-  ]);
   expect(JSON.stringify(snapshot)).not.toContain("Each essay tests AO1");
   const changed = structuredClone(snapshot);
   delete changed.plan!.parts[1].assessmentRule;
@@ -614,9 +677,13 @@ it("recovers scoped assessment rules from a v1 profile and enforces them through
   expect(r.generationCalls).toHaveLength(1);
   expect(JSON.stringify(r.generationCalls)).toContain("at least 20 years");
   expect(r.repairCalls).toHaveLength(0);
+  expectHistoryCoverage(f, r.drafts, crusades, [0, 1, 3, 4]);
   const valid = await publication(r, f, { status: "draft" });
   expect((await valid.run({ draftId: "exam" })).status).toBe(200);
-  for (const [i, question_text] of [utilityError, "Assess the extent of change from 1095 to 1099."].entries()) {
+  for (const [i, question_text] of [
+    utilityError, "Assess the extent of change from 1095 to 1099.", wrongPeriod,
+    "Assess the extent of change in Muslim leadership in the years 1160–1204.",
+  ].entries()) {
     const drafts = structuredClone(r.drafts);
     drafts[i].question_text = question_text;
     const invalid = await publication({ ...r, drafts }, f, { status: "draft" });
@@ -625,22 +692,60 @@ it("recovers scoped assessment rules from a v1 profile and enforces them through
   }
 });
 
-it("checks resumed questions against frozen rules and repairs only the defective task using its original booklet", async () => {
+it.each([
+  [0, utilityError, "how convincing"],
+  [2, wrongPeriod, "1204"],
+] as const)("checks resumed questions against frozen rules and repairs only defective row %i using its original booklet", async (badRow, task, instruction) => {
   const f = await crusadesFixture();
   const plan = templateSnapshotPlan(f.snapshot.profile_template)!;
   const stimulus = parseGuidedStimulus({ stimuli: f.stimuli }, f.slots);
   const checkpoint = { row: {
     plan_key: await checkpointPlanKey(plan),
     stimulus: stimulus.map(asset => ({ ...asset, sourceLine: "Adapted from a book (2000)" })),
-    rows: f.rows.map((r, i) => i ? r : { ...r, task: utilityError, question_text: utilityError }),
+    rows: f.rows.map((r, i) => i === badRow ? { ...r, task, question_text: task } : r),
   } };
-  const r = await extract({ checkpoint, repair: () => ({ parts: [f.rows[0]] }) }, "full_mock", "paper_1", f);
+  const r = await extract({ checkpoint, repair: () => ({ parts: [f.rows[badRow]] }) }, "full_mock", "paper_1", f);
   expect(String(r.error ?? "")).toBe("");
   expect(r.stimulusCalls).toHaveLength(0);
   expect(r.generationCalls).toHaveLength(0);
   expect(r.repairCalls).toHaveLength(1);
-  expect(JSON.stringify(r.repairCalls)).toContain("how convincing");
+  expect(JSON.stringify(r.repairCalls)).toContain(instruction);
+  expectHistoryCoverage(f, r.drafts, crusades, [0, 1, 3, 4]);
   expect(r.drafts.map(d => d.question_text)).toEqual(f.rows.map(row => row.question_text));
   expect(r.exam.insert_figures).toEqual(stimulus);
   expect(checkpoint.row).toBeNull();
+});
+
+it("balances 1B before booklet and question calls and blocks the original Spain mix at publication", async () => {
+  const option = { topics: spain.slice(0, 6), initial: [1, 1, 2, 4] };
+  const fixture = stimulusFixture(await savedFixture("History", [
+    [{ text: "Using historical context, assess how convincing the arguments are about royal authority under Ferdinand and Isabella in 1469–1516.",
+      answer: "Weigh the different claims against evidence of royal institutions, noble power and regional liberties.",
+      marks: 30, resource: "passage", passageCount: 3, uses: [0, 1, 2], response: "long_form" }],
+    [{ text: "Assess the extent to which finance limited the foreign policy of Philip II from 1556 to 1598.",
+      answer: "Evaluate the costs of war alongside religious goals and the resources of the monarchy.", marks: 25, response: "long_form" }],
+    [{ text: "Assess how far overseas commitments shaped the government of Spain under Charles I between 1516 and 1556.",
+      answer: "Consider the demands of empire alongside domestic taxation and political resistance.", marks: 25, response: "long_form" }],
+    [{ text: "Evaluate the significance of religious patronage for Spanish culture in the years 1556–1598.",
+      answer: "Weigh the role of the Church against the court, urban patrons and artistic traditions.", marks: 25, response: "long_form" }],
+  ], { course: "7042", component: "1B", historyChoices: option }), [{
+    extracts: [
+      { title: "The royal councils", paragraphs: ["The monarchy strengthened its authority by drawing on legal expertise. Royal officers and councils gave the rulers more consistent means of dealing with disputes and enforcing their decisions across Castile."] },
+      { title: "Noble cooperation", paragraphs: ["The influence of great families was central to the monarchy. The rulers depended on cooperation from aristocrats who retained extensive estates and local jurisdiction in return for accepting royal leadership."] },
+      { title: "Regional institutions", paragraphs: ["The marriage brought a common dynasty to the crowns of Castile and Aragon. Their political institutions remained distinct, however, and the rulers continued to bargain with representative assemblies over resources."] },
+    ],
+  }]);
+  const result = await extract({ stimulusResponse: () => providerResponse({ stimuli: fixture.stimuli }) },
+    "full_mock", "paper_1", fixture);
+  expect(String(result.error ?? "")).toBe("");
+  expect(result.stimulusCalls).toHaveLength(1);
+  expect(result.generationCalls).toHaveLength(1);
+  expect(result.repairCalls).toHaveLength(0);
+  expectHistoryCoverage(fixture, result.drafts, option, [1, 5, 2, 4]);
+  const valid = await publication(result, fixture, { status: "draft" });
+  expect((await valid.run({ draftId: "exam" })).status).toBe(200);
+  const drafts = structuredClone(result.drafts);
+  drafts[1].question_text = "Assess the significance of religious policy under Ferdinand and Isabella in 1469–1516.";
+  const invalid = await publication({ ...result, drafts }, fixture, { status: "draft" });
+  expect((await invalid.run({ draftId: "exam" })).status).toBe(422);
 });

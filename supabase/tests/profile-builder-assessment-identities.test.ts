@@ -14,6 +14,7 @@ import {
 } from "../functions/_shared/profile-builder-jobs";
 import { discoverSourceAssessments } from "../functions/_shared/profile-assessment-discovery";
 import { checksum } from "../functions/_shared/profile-template";
+import { snapshotTemplate, templateSnapshotPlan } from "../functions/_shared/profile-template-context";
 import { prepareProfileSave } from "../functions/_shared/profile-builder-service";
 import { hasQuestionChoiceCount, sourceChoicePassages } from "../functions/_shared/profile-source-choice";
 import { memoryJobStore, ownerKey } from "./profile-builder-jobs-fixtures";
@@ -202,7 +203,9 @@ describe("owned assessment identity and manually confirmed component codes", () 
     { ...expected, stimulusNote: false, emptyTopics: false },
     { ...expected, stimulusNote: true, emptyTopics: false },
     { ...expected, stimulusNote: true, emptyTopics: true },
-  ]))("reads, recovers and saves the selected $qualification option with its choice format ($stimulusNote, $emptyTopics)", async (expected) => {
+    ...(expected.course === "7042" ? [{ ...expected, topic: "Elizabethan government, 1558–1603",
+      stimulusNote: false, emptyTopics: false, datedParts: true }] : []),
+  ]))("reads, recovers and saves the selected $qualification option for $topic ($stimulusNote, $emptyTopics)", async (expected) => {
     const construction = [
       "AQA AS and A-level History\nAS (7041)\nA-level (7042)\nSpecification",
       "2 Specification at a glance\nComponent 1: Breadth study\n1C The Tudors: England, 1485–1603 (page 6)\n1D Stuart Britain, 1603–1702 (A-level only) (page 8)",
@@ -213,13 +216,22 @@ describe("owned assessment identity and manually confirmed component codes", () 
       "Part two: The later Tudor dynasty (A-level only)\nElizabethan government\n• Parliament and ministers\n• The royal court",
       "1D Stuart Britain, 1603–1702 (A-level only)\nStuart government\n• Attitudes to monarchy\n• Parliament",
     ];
-    const expectedTopics = expected.emptyTopics
+    const dated = "datedParts" in expected;
+    const earlier = "Part one: The Tudor dynasty, 1485–1547";
+    const later = "Part two: The later Tudor dynasty, 1547–1603 (A-level only)";
+    const earlyTopic = "Early Tudor government, 1485–1509";
+    if (dated) {
+      construction[5] = construction[5].replace("Part one: The Tudor dynasty", earlier).replace("Early Tudor government", earlyTopic);
+      construction[6] = construction[6].replace("Part two: The later Tudor dynasty (A-level only)", later)
+        .replace("Elizabethan government", expected.topic);
+    }
+    const expectedTopics = dated ? [expected.topic, earlier, earlyTopic, later] : expected.emptyTopics
       ? ["Part one: The Tudor dynasty", "Early Tudor government", ...(expected.qualification === "A-level"
         ? ["Part two: The later Tudor dynasty (A-level only)", "Elizabethan government"] : [])]
       : [expected.topic];
     const memory = memoryJobStore();
     const part = (id: string, marks: number, passage = false) => ({
-      id, marks, topic: expected.topic, response: "long_form" as const, demand: "AO1",
+      id, marks, topic: expected.topic, response: "long_form" as const, demand: "AO1" as const,
       resource: passage ? "passage" as const : "none" as const,
       ...(passage ? { passageCount: 3 } : {}),
     });
@@ -314,6 +326,11 @@ describe("owned assessment identity and manually confirmed component codes", () 
     const record = memory.records.get(ownerKey(owner, input.requestId))!;
     const stored = record.data.evidence!;
     expect(stored.facts.topics).toEqual(expectedTopics);
+    if (dated) {
+      expect(stored.claims.filter(c => c.field === "topics").map(c => c.quote)).toEqual(expectedTopics);
+      expect(stored.documents[0].locations.filter(l => l.id.startsWith("selected-option-topic-")).map(l => l.page))
+        .toEqual([6, 6, 7]);
+    }
     if (expected.emptyTopics) {
       const selectedDocument = stored.documents.find(document => document.authority === "owner_supplied")!;
       for (const topic of expectedTopics) {
@@ -344,6 +361,12 @@ describe("owned assessment identity and manually confirmed component codes", () 
     expect(saved.context.template.marks).toBe(expected.marks);
     expect(saved.context.template.sections[1]).toMatchObject({ answerCount: expected.answerCount });
     expect(saved.settings.question_count).toBe(expected.groupCount + 1);
+    if (expected.qualification === "AS" || dated) {
+      const frozen = templateSnapshotPlan(snapshotTemplate({ ...saved.settings, profile_template: saved.context }))!;
+      expect(frozen.totalMarks).toBe(expected.marks);
+      expect(frozen.parts.map(p => p.assessmentRule?.period?.group)).toEqual(dated
+        ? ["second", "first", "first", "second"] : [undefined, undefined, undefined]);
+    }
     expect(model.mock.calls.map(call => call[3])).toEqual(["extraction", "draft"]);
     const invalid = structuredClone(proposal.template);
     invalid.sections[1].groups.push({ id: "extra-essay", parts: [part("extra-essay-part", 25)] });

@@ -183,3 +183,15 @@ export function genericRows() {
       : {}),
   }));
 }
+
+// AQA 7042/1B subject content. Both later themes span the same 42 years.
+// The option title is also a verified cross-period topic in this fixture.
+export const spain = [
+  "Part one: the establishment of a 'New Monarchy', 1469–1556",
+  "The forging of a new state, 1469–1516",
+  "The drive to 'Great Power' status, 1516–1556",
+  "Part two: Philip II's Spain, 1556–1598 (A-level only)",
+  "The 'Golden Age', 1556–1598 (A-level only)",
+  "Spain: The 'Great Power', 1556–1598 (A-level only)",
+  "Spain in the Age of Discovery, 1469–1598",
+];

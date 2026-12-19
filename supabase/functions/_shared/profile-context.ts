@@ -3,6 +3,7 @@ import {edexcelBiologyBContentIssue} from './edexcel-alevel-biology-b-scope.ts';
 import {selectVisualAssessment,applyVisualAssessment,seededVisualRows} from './biology-visual-assessment.ts';
 import {buildPaperPlan} from './biology-paper-contract.ts';
 import type {SavedVisualAssessment} from './biology-visual-types.ts';
+import { TopicReviewError } from './profile-topic-balance.ts';
 import { snapshotTemplate } from './profile-template-context.ts';
 import { PHYSICS_GENERATION_VERSION } from './physics-generation-policy.ts';
 import {buildPhysicsPaperPlan, type PhysicsPaperPlan} from './physics-paper-plan.ts';
@@ -55,6 +56,7 @@ const clean = (v?: string | null) => {
 };
 
 export interface ResolveArgs {
+  practice?: boolean;
   userId: string;
   subjectName: string;
   /** Optional: a profile the caller claims. Must belong to the caller. */
@@ -95,7 +97,13 @@ export const resolveProfileContext = async (
     clean(profile?.educational_tier) ?? clean(args.educationalTier);
 
   // Only a row loaded through the ownership filter can supply trusted provenance.
-  const savedTemplate = profile ? snapshotTemplate(profile) : null;
+  let savedTemplate: ReturnType<typeof snapshotTemplate>;
+  try {
+    savedTemplate = profile ? snapshotTemplate(profile, { practice: args.practice }) : null;
+  } catch (error) {
+    if (error instanceof TopicReviewError) throw new ProfileContextError(error.message, 422);
+    throw error;
+  }
   const profileApproval = profile ? evaluateApproval(profile, profile.profile_template?.presetId) : undefined;
   if (savedTemplate?.plan) {
     const identity = savedTemplate.context.template.identity;
@@ -289,6 +297,7 @@ export const establishGenerationContext = async (
   }
 
   const resolved = await resolveProfileContext(supabase, {
+    practice: true,
     userId,
     subjectName: setData?.subject_id ?? "",
     profileId: setData?.profile_id ?? null,
