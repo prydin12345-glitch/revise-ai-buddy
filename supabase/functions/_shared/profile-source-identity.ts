@@ -1,6 +1,7 @@
 import type { TemplateIdentity } from "./profile-template.ts";
 import { resolveSourceAssessment, type DiscoveredAssessment } from "./profile-assessment-discovery.ts";
 import { foldSourceText } from "./source-text-match.ts";
+import { isSourceCoursePlaceholder } from "./profile-builder-identity.ts";
 
 const uk = (value: string) => ["gb", "uk", "united kingdom"].includes(foldSourceText(value));
 const board = (value: string) => {
@@ -28,6 +29,12 @@ export function canonicaliseOwnedSourceIdentity(
     next.organisation = expected.organisation;
 
   if (!assessment?.references.length) return next;
+  // A reader can repeat the intake label even after discovery verified a
+  // course code. A different explicit code must still fail identity checks.
+  if (assessment.courseCodeReference && assessment.courseCode === expected.course &&
+      next.subject === expected.subject && next.qualification === expected.qualification &&
+      isSourceCoursePlaceholder(next))
+    next.course = expected.course;
   const resolves = (value: string) => value !== assessment.id &&
     resolveSourceAssessment([assessment], value)?.id === assessment.id;
   const code = (value: string) => value.replace(/\s/g, "").toLowerCase();

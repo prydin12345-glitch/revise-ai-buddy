@@ -440,7 +440,8 @@ export function resolveSourceAssessment(
 }
 
 const sameScope = (a: FoundAssessment, b: FoundAssessment) =>
-  a.qualification === b.qualification && a.edition === b.edition;
+  a.qualification === b.qualification && a.edition === b.edition &&
+  (!a.courseCode || !b.courseCode || a.courseCode === b.courseCode);
 
 function sourceEdition(pages: string[]): string | undefined {
   for (const page of pages)
@@ -480,6 +481,32 @@ const levelKey = (value: string) => /^(?:A(?:\s*[-–]\s*|\s*)level|advanced lev
 const optionTitleKey = (value: string) => normaliseAssessmentAlias(clean(value).replace(levelOnly, ""))
   .replace(/(\d)\s*-\s*(?=c?\d)/gi, "$1-");
 const datedOptionTitle = /^(.*?)\b((?:c\.?)?\d{3,4})\s*-\s*(?:c\.?)?(\d{3,4})$/i;
+
+/** Some specification covers print the qualification, subject and (code)
+ * on separate lines. Require the complete title at the top of this source. */
+function splitCoverCourse(document: AssessmentDiscoveryDocument, scope: AssessmentDiscoveryScope) {
+  const qualification = levelKey(scope.qualification ?? "");
+  if (!qualification || !scope.subject?.trim()) return;
+  const heading = document.pages[0].trimStart().match(
+    /^([^\n]{1,40})\n\s{0,20}([^\n]{1,120})\n\s{0,20}\([ \t]*([A-Z0-9]{4,12})[ \t]*\)[^\S\n]*(?=\n|$)/i,
+  );
+  if (!heading || levelKey(clean(heading[1]).replace(/[\u2010-\u2015]/g, "-")) !== qualification ||
+      clean(heading[2]).toLowerCase() !== clean(scope.subject).toLowerCase()) return;
+  const courseCode = heading[3].toUpperCase();
+  if (!/\d/.test(courseCode) || /^(19|20)\d{2}$/.test(courseCode)) return;
+
+  // A single cover cannot assign uncoded rows in a multi-course source.
+  for (const page of document.pages) {
+    for (const line of page.split("\n")) {
+      const text = line.trim();
+      const other = text.match(/^(?:(?:AS|A[ -]?level)\b.{0,100})?\(\s*([A-Z0-9]{3,12})\s*\)$/i)?.[1] ??
+        text.match(/^(?:course|qualification|specification)\s+code\s*:\s*([A-Z0-9]{3,12})$/i)?.[1] ??
+        ((numberedHeading.test(text) || componentCodeLine.test(text)) ? text.match(explicitComponentCode)?.[1].split("/")[0] : undefined);
+      if (other && /\d/.test(other) && other.toUpperCase() !== courseCode) return;
+    }
+  }
+  return { courseCode, courseCodeReference: literalReference(document, 1, heading[0]) };
+}
 
 function declaredOptionCourse(document: AssessmentDiscoveryDocument, qualification: string | undefined) {
   if (!qualification) return;
@@ -707,6 +734,7 @@ export async function discoverSourceAssessments(
         // AS/A-level comparison table. The student can supply its assessment brief.
         if (scope.qualification?.trim()) return [];
       }
+      const cover = !scoped.ambiguous && scoped.qualifications.length <= 1 && splitCoverCourse(document, scope);
       const verifiedOptions = !scoped.ambiguous ? collectReferencedOptions(document, scoped.fragments,
         scope.qualification || (scoped.qualifications.length === 1 ? scoped.qualifications[0] : undefined),
         scope.sourcePages,
@@ -717,6 +745,8 @@ export async function discoverSourceAssessments(
           .filter(assessment => !assessment.base || !verifiedOptions?.parents.has(assessment.base)).map(
           (assessment) => {
             if (edition) assessment.edition = edition;
+            if (cover && (!assessment.componentCode || assessment.componentCode.toUpperCase().startsWith(cover.courseCode + "/")))
+              Object.assign(assessment, cover);
             if (fragment.qualification)
               assessment.qualification = fragment.qualification;
             if (fragment.qualificationReference)
@@ -814,6 +844,17 @@ export async function discoverSourceAssessments(
   // A short contents entry and its detailed heading refer to one option when
   // there is exactly one supported detailed/code-bearing identity for that base.
   const collapsed = values.filter((item) => {
+    // A second file may repeat the same assessment without the course cover.
+    if (!item.courseCode) {
+      const declared = values.filter(other => other.courseCode && sameScope(other, item) &&
+        other.kind === item.kind && other.componentCode === item.componentCode &&
+        other.nonExamAssessment === item.nonExamAssessment &&
+        normaliseAssessmentAlias(other.label) === normaliseAssessmentAlias(item.label));
+      if (declared.length === 1) {
+        mergeAssessment(declared[0], item);
+        return false;
+      }
+    }
     if (!item.base && item.componentCode) {
       const numbered = values.find(
         (other) =>
@@ -863,7 +904,7 @@ export async function discoverSourceAssessments(
     const alias = normaliseAssessmentAlias(assessment.base ?? assessment.label);
     const keys = ambiguity.get(alias) ?? new Set<string>();
     keys.add(
-      `${assessment.qualification ?? ""}:${assessment.edition ?? ""}:${assessment.componentCode?.toLowerCase() ?? ""}:${normaliseAssessmentAlias(assessment.label)}`,
+      `${assessment.qualification ?? ""}:${assessment.edition ?? ""}:${assessment.courseCode ?? ""}:${assessment.componentCode?.toLowerCase() ?? ""}:${normaliseAssessmentAlias(assessment.label)}`,
     );
     ambiguity.set(alias, keys);
   }

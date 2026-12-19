@@ -52,6 +52,7 @@ interface ChoicePassage {
 export interface CompulsorySourceSection {
   section: string;
   marks: number;
+  allQuestions?: true;
 }
 
 /** A model may mislabel a supported written stimulus as a conflict. Only
@@ -160,13 +161,36 @@ function positiveChoiceText(text: string) {
     !negatedChoice.test(clause) && !conditionalChoice.test(clause)).join(". ");
 }
 
+// Match the whole instruction so qualifications and compound choices are
+// never mistaken for a fixed pool. A following question-types row is separate.
+function sectionInstruction(text: string) {
+  return foldSourceText(text)
+    .replace(/^(?:[•●]\s*)?(?:in )?(?:section|part) (?:[a-z]|\d{1,2})\b\s*[:.-]?\s*/, "")
+    .split(/ (?:[•●]\s*)?question types?\s*:/)[0].replace(/[.;]$/, "");
+}
+
+function eitherQuestions(text: string) {
+  const row = sectionInstruction(text).match(/^(?:answer|choose|select) either (question \d{1,2}(?: or question \d{1,2})+)(?:\s*\(\s*(\d{1,2}) marks?\s*\))?$/);
+  if (!row) return;
+  const ids = row[1].match(/\d+/g)!.map(Number);
+  if (ids.includes(0) || ids.length > 50 || new Set(ids).size !== ids.length) return;
+  return { groupCount: ids.length, marksPerGroup: Number(row[2] ?? 0) };
+}
+
 export function hasQuestionChoiceCount(text: string): boolean {
-  return questionCounts(positiveChoiceText(foldSourceText(text))).size > 0;
+  return questionCounts(positiveChoiceText(foldSourceText(text))).size > 0 ||
+    !!eitherQuestions(text) || sectionPassages(text).some(passage => !!eitherQuestions(passage.text));
 }
 
 /** Locate literal section spans; parse only a fixed count and an equal mark tariff. */
 export function sourceChoicePassages(source: string): ChoicePassage[] {
   return sectionPassages(source).flatMap<ChoicePassage>(passage => {
+    const either = eitherQuestions(passage.text);
+    if (either) {
+      const { groupCount, marksPerGroup } = either;
+      const rule = marksPerGroup ? { section: passage.section, answerCount: 1, groupCount, marksPerGroup } : null;
+      return [{ ...passage, answerCount: 1, groupCount, ambiguous: false, rule }];
+    }
     const notes = positiveChoiceText(foldSourceText(passage.text));
     const counts = questionCounts(notes);
     if (!counts.size) return [];
@@ -203,7 +227,11 @@ export function sourceWrittenExtractPassages(source: string) {
 }
 
 export function sourceCompulsoryPassages(source: string) {
-  return sectionPassages(source).flatMap(passage => {
+  return sectionPassages(source).flatMap<CompulsorySourceSection & { text: string }>(passage => {
+    const all = sectionInstruction(passage.text).match(/^answer all questions\s*\(\s*(\d{1,3}) marks?\s*\)$/);
+    if (all && Number(all[1]) > 0 && Number(all[1]) <= 300) {
+      return [{ ...passage, marks: Number(all[1]), allQuestions: true }];
+    }
     const notes = foldSourceText(passage.text);
     if (!/\b(?:one|a|1)\s+compulsory\s+question\b/.test(notes) || questionCounts(notes).size) return [];
     const marks = new Set([
