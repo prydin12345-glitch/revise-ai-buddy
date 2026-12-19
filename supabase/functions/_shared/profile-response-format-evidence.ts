@@ -10,6 +10,7 @@ const teaching =
   /\b(?:teach(?:er|ers|ing)?|taught|learn(?:ing)?|lessons?|classroom|homework|revision|practi[cs]e|practising|practicing|sample answers?)\b/i;
 const negative =
   /\b(?:no|not|never|without|neither|nor|cannot|can't|won't|isn't|aren't|doesn't|don't|shouldn't|zero|exclud(?:e|es|ed|ing)|prohibit(?:ed)?|forbidden|unassessed|unnecessary|removed|replaced|except)\b|\b(?:instead of|rather than)\b/i;
+const marking = /\b(?:marking|marked|mark[ -]*schemes?|examiners?|rubrics?|descriptors?|award(?:ing|ed)? marks?)\b/;
 const choice = /\b(?:multiple[ -]+choice|mcqs?|single[ -]+select)\b/;
 const unsupportedContext = (text: string) => {
   const s = foldSourceText(text);
@@ -27,9 +28,10 @@ function contextualClauses(text: string) {
   });
 }
 
-function classify(clause: string, includesChoiceContext: boolean): SourceResponseFormat[] {
+function classify(clause: string, contexts: string[], section: string): SourceResponseFormat[] {
   const formats: SourceResponseFormat[] = [];
   const s = foldSourceText(clause);
+  const includesChoiceContext = contexts.some(context => choice.test(context));
   if (choice.test(s))
     formats.push("mcq_single");
   const short =
@@ -45,8 +47,13 @@ function classify(clause: string, includesChoiceContext: boolean): SourceRespons
   if (short.test(s) || shortCalculation || (!includesChoiceContext && shortQuestion.test(s)) ||
       (stimulusQuestion.test(s) && multipart.test(s)))
     formats.push("short_answer");
+  // A levels-of-response mark scheme can also apply to shorter answers.
+  // Check the enclosing text even when the quote omits the marking guidance.
+  const levelsQuestion = /\blevels?[ -]+of[ -]+response\b/.test(s) &&
+    !marking.test(foldSourceText(section)) && !contexts.some(context => marking.test(context));
   if (
-    /\b(?:extended[ -]+(?:(?:open[ -]+)?responses?|answers?|writing|essays?|questions?)|essays?|long[ -]+(?:form|answers?|responses?)|open[ -]+responses?)\b/.test(s) ||
+    levelsQuestion ||
+    /\b(?:extended[ -]+(?:(?:open[ -]+)?responses?|answers?|writing|prose|essays?|questions?)|essays?|long[ -]+(?:form|answers?|responses?)|open[ -]+responses?)\b/.test(s) ||
     (!includesChoiceContext && s !== withoutExtendedProblems)
   )
     formats.push("long_form");
@@ -77,8 +84,8 @@ export function sourceResponseFormats(
       continue;
     // The length or number of marks can describe multiple-choice questions
     // too. Keep that context when the quoted fragment omits the choice wording.
-    const includesChoiceContext = contexts.some(({ context }) => choice.test(foldSourceText(context)));
-    for (const format of classify(clause, includesChoiceContext)) formats.add(format);
+    const enclosing = contexts.map(({ context }) => foldSourceText(context));
+    for (const format of classify(clause, enclosing, section)) formats.add(format);
   }
   return [...formats];
 }

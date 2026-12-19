@@ -10,8 +10,8 @@ import { ownerEvidence } from "./profile-builder-fixtures";
 import { businessFormatExcerpts } from "./fixtures/business-response-format-evidence";
 
 type Formats = ProfileEvidence["facts"]["formats"];
-// Synthetic minimal brief; only the Business format sentences above are public
-// source excerpts. Tests never read student data, call a model or fetch a URL.
+// Synthetic brief with short Business and Geography format excerpts.
+// Tests never read student data, call a model or fetch a URL.
 async function brief(text: string, formats: Formats = [], quote = text) {
   const e = await ownerEvidence();
   e.identity.tier = null;
@@ -47,6 +47,13 @@ const supported: Array<{ text: string; formats: Formats }> = [
   { text: "Essay questions.", formats: ["long_form"] },
   { text: "Extended open-response questions.", formats: ["long_form"] },
   { text: "Extended writing.", formats: ["long_form"] },
+  // AQA A-level Geography 7037, Component 1, page 8.
+  { text: "Question types: multiple-choice, short answer, levels of response and extended prose.", formats: ["mcq_single", "short_answer", "long_form"] },
+  { text: "Questions require levels of response and extended prose.", formats: ["long_form"] },
+  { text: "Questions require extended\nprose.", formats: ["long_form"] },
+  { text: "Question types: levels of response.", formats: ["long_form"] },
+  { text: "Short answers are marked using levels of response.", formats: ["short_answer"] },
+  { text: "Level-of-response questions.", formats: ["long_form"] },
   { text: "Long-form answers.", formats: ["long_form"] },
   { text: "Short structured answers and calculations.", formats: ["short_answer"] },
   { text: "Short and long answer questions; multiple-choice questions.", formats: ["short_answer", "long_form", "mcq_single"] },
@@ -65,6 +72,11 @@ const unsupported: Array<{ text: string; format: Formats[number] }> = [
   { text: "Case-study questions.", format: "short_answer" },
   { text: "Several case studies are used to teach business.", format: "short_answer" },
   { text: "The extended curriculum covers business strategy.", format: "long_form" },
+  { text: "A passage of prose is provided.", format: "long_form" },
+  { text: "Extended prose is not required.", format: "long_form" },
+  { text: "Students practise levels of response in class.", format: "long_form" },
+  { text: "Levels of response are used in the mark scheme.", format: "long_form" },
+  { text: "Marking guidance:\n• Levels of response.", format: "long_form" },
   { text: "A short course with structured teaching.", format: "short_answer" },
   { text: "No short-answer questions are assessed.", format: "short_answer" },
   { text: "Multiple-choice questions are excluded.", format: "mcq_single" },
@@ -105,6 +117,9 @@ describe("source response format validation", () => {
 
   it.each([
     ["No essay questions are included.", "essay questions", "long_form"],
+    ["No extended prose is required.", "extended prose", "long_form"],
+    ["Examiners use levels of response to award marks.", "levels of response", "long_form"],
+    ["Short answers are marked using levels of response.", "levels of response", "long_form"],
     ["Short-answer questions are not assessed.", "Short-answer questions", "short_answer"],
     ["Teachers use multi-part case-study questions in lessons.", "multi-part case-study questions", "short_answer"],
     ["Students practise multiple-choice questions.", "multiple-choice questions", "mcq_single"],

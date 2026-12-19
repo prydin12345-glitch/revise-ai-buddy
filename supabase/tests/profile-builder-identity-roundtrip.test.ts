@@ -26,7 +26,12 @@ const text = [
 ].join("\n");
 const initial = () => builderInitialIdentity({ subject: "Business", board: "Edexcel", level: "level3", region: "GB" });
 
-async function extraction(payload: any) {
+type ReaderPayload = {
+  identity: ReturnType<typeof identitySchema.parse>;
+  documents: Array<{ id: string; checksum: string }>;
+};
+
+async function extraction(payload: ReaderPayload) {
   const evidence = await ownerEvidence();
   evidence.identity = { ...payload.identity, course: "9BS0", specificationVersion: "2026", tier: null };
   evidence.documents[0] = {
@@ -240,6 +245,74 @@ it("accepts null optional identity labels while retaining canonical identities a
   expect(identitySchema.safeParse({ ...identity, institution: 123 }).success).toBe(false);
   expect(identitySchema.safeParse({ ...identity, module: " " }).success).toBe(false);
   expect(identitySchema.safeParse({ ...identity, subject: null }).success).toBe(false);
+});
+
+it("reads AQA Geography 7037 Component 1 format wording and observed identity claims together", async () => {
+  // Synthetic brief isolates the page 8 question types from the rest of the specification.
+  const wording = "Question types: multiple-choice, short answer, levels of response and extended prose";
+  const topic = "Water and carbon cycles";
+  const source = ["AQA A-level Geography (7037)", "Component 1 — Physical geography",
+    "Version 1.1 21 January 2019", topic, wording, "6 marks; 30 minutes. Answer all questions."].join("\n");
+  const r = runtime([async (payload: ReaderPayload) => {
+    const evidence = await ownerEvidence();
+    const { id, checksum } = payload.documents[0];
+    const ref = { documentId: id, locationId: "brief", rule: "observed" as const };
+    evidence.identity = { ...payload.identity, specificationVersion: "1.1 21 January 2019", tier: null };
+    evidence.documents[0] = { ...evidence.documents[0], id, checksum, kind: "specification",
+      title: "Synthetic Geography brief", version: evidence.identity.specificationVersion,
+      locations: [{ id: "brief", page: 1, section: "Assessment", text: source }] };
+    evidence.facts = { ...evidence.facts, topics: [topic], tier: null, calculator: "unknown",
+      formats: ["mcq_single", "short_answer", "long_form"] };
+    evidence.claims = [["marks", "6 marks"], ["durationMinutes", "30 minutes"], ["topics", topic],
+      ["selection", "Answer all questions"], ["formats", wording]].map(([field, quote]) => ({ ...ref, field, quote }));
+    return { evidence, identityClaims: [
+      { ...ref, field: "course", quote: "7037" },
+      { ...ref, field: "component", quote: "Component 1 — Physical geography" },
+      { ...ref, field: "specificationVersion", quote: "Version 1.1 21 January 2019" },
+    ] };
+  }]);
+  const requestId = crypto.randomUUID();
+  await invokeProfileBuilder({ action: "prepare_source", requestId, mode: "full_mock",
+    identity: { ...initial(), organisation: "AQA", subject: "Geography", course: "7037", component: "Component 1", specificationVersion: "" },
+    specificationVersionIntent: "source", uploads: [{ contentType: "text/plain", base64: Buffer.from(source).toString("base64") }],
+  });
+  const job = (await invokeProfileBuilder({ action: "advance_source", jobId: requestId })).job!;
+  expect(job, JSON.stringify(job)).toMatchObject({ stage: "ready", identity: { specificationVersion: "1.1 21 January 2019" } });
+  expect(r.provider).toHaveLength(1);
+  const read = r.memory.records.get(ownerKey(owner, requestId))!.data.evidence!;
+  expect(read.facts.formats).toEqual(["mcq_single", "short_answer", "long_form"]);
+  expect(read.claims.some(c => c.field === "specificationVersion")).toBe(false);
+});
+
+it.each([
+  { metadata: {}, issue: null },
+  { metadata: { rule: "observed" }, issue: null },
+  { metadata: { rule: "mandatory" }, issue: null },
+  { metadata: { rule: "unknown" }, issue: null },
+  { metadata: { rule: "invented" }, issue: "invalid_structure" },
+  { metadata: { rule: "observed", extra: true }, issue: "invalid_structure" },
+  { metadata: { rule: "observed", quote: "Version 2026 revised" }, issue: "missing_reference" },
+])("checks identity claim metadata and literal references for $metadata", async ({ metadata, issue }) => {
+  const r = runtime([async (payload: ReaderPayload) => {
+    const result = await extraction(payload);
+    return { ...result, identityClaims: result.identityClaims.map(claim =>
+      claim.field === "specificationVersion" ? { ...claim, ...metadata } : claim) };
+  }]);
+  const requestId = crypto.randomUUID();
+  await invokeProfileBuilder({ action: "prepare_source", requestId,
+    identity: { ...initial(), course: "9BS0", component: "Paper 1", specificationVersion: "" },
+    specificationVersionIntent: "source", mode: "full_mock",
+    uploads: [{ contentType: "text/plain", base64: Buffer.from(text).toString("base64") }],
+  });
+  const result = (await invokeProfileBuilder({ action: "advance_source", jobId: requestId })).job!;
+  expect(r.provider).toHaveLength(1);
+  if (issue) {
+    expect(result.stage).not.toBe("ready");
+    expect(result.validationIssues).toMatchObject([{ code: issue }]);
+  } else {
+    expect(result.validationIssues).toBeUndefined();
+    expect(result).toMatchObject({ stage: "ready", identity: { specificationVersion: "2026" } });
+  }
 });
 
 it("handles null optional identity labels across source reading, confirmation, drafting and saving", async () => {
