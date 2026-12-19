@@ -1634,8 +1634,12 @@ export async function prepareSourceJob(
   }
 }
 
+const evidenceClaimSchema = modelEvidenceSchema.shape.claims.element;
 const identityClaimSchema = z
   .object({
+    // Some readers echo the evidence rule on transient identity citations.
+    // Only the verified quote can establish an identity change.
+    rule: evidenceClaimSchema.shape.rule.optional(),
     field: z.enum([
       "course",
       "component",
@@ -1657,7 +1661,6 @@ const extractionSchema = z
   .strict();
 const sourceLocationTextSchema =
   modelEvidenceSchema.shape.documents.element.shape.locations.element.shape.text;
-const evidenceClaimSchema = modelEvidenceSchema.shape.claims.element;
 const sourceQuoteLimit = evidenceClaimSchema.shape.quote.maxLength!;
 const readingQuoteSchema = z.string().trim().min(1).max(MAX_EXTRACTED_TEXT);
 // Keep the requested format and persisted bounds. The reading boundary can
