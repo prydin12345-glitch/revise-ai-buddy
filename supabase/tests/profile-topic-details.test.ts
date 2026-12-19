@@ -60,6 +60,41 @@ describe("server-only detailed syllabus expansion", () => {
     expect(JSON.stringify(result.topicDetails)).not.toContain("half-life");
   });
 
+  it("expands only cited Geography options despite numbered contents rows and page footers", async () => {
+    const topics = ["Water and carbon cycles", "Hot desert systems and landscapes", "Coastal systems and landscapes",
+      "Glacial systems and landscapes", "Hazards", "Ecosystems under stress"];
+    const selection = { component: "Component 1", course: "7037", qualification: "A-level" };
+    const evidence = await business(topics);
+    evidence.identity = { ...evidence.identity, ...selection, subject: "Geography", organisation: "AQA" };
+    const overview = ["Component 1: Physical geography", "What's assessed", "Section A: Water and carbon cycles",
+      "Section B: either Hot desert systems and landscapes or Coastal systems and landscapes or",
+      "Glacial systems and landscapes", "Section C: either Hazards or Ecosystems under stress",
+      "How it's assessed", "Written exam: 2 hours 30 minutes", "120 marks"].join("\n");
+    const pages = [
+      "A-LEVEL\nGEOGRAPHY\n(7037)",
+      "Contents\n3.1 Physical geography   11\n3.2 Human geography   20",
+      overview + "\nComponent 2: Human geography\nWhat's assessed\nSection A: Global systems and global governance",
+      "3.1 Physical geography\n3.1.1 Water and carbon cycles\n3.1.1.1 The water cycle\nDrainage basins as open systems.\n" +
+        "Visit   aqa.org.uk/7037   for the most up-to-date specification, resources, support and administration   11",
+      "Runoff variation and the flood hydrograph.\n3.1.1.2 The carbon cycle\nCarbon sequestration in oceans and sediments.",
+      ...topics.slice(1).map((topic, i) => `3.1.${i + 2} ${topic}\n3.1.${i + 2}.1 Case studies\nCase study of a specified region.`),
+      "3.2 Human geography\n3.2.1 Global systems and global governance\n3.2.1.1 Globalisation\nInternational trade.",
+    ];
+    evidence.documents[0].locations = [{ id: "overview", page: 3, section: "Assessment", text: overview }];
+    evidence.claims = topics.map(quote => ({ field: "topics", documentId: "owner-doc", locationId: "overview", quote, rule: "mandatory" }));
+    const expanded = expandDetailedTopics(evidence, documents(pages), selection);
+    expect(expanded.facts.topics).toHaveLength(7);
+    expect([...new Set(expanded.topicDetails!.map(detail => detail.path[0]))]).toEqual(
+      topics.map((topic, i) => `3.1.${i + 1} ${topic}`));
+    expect(expanded.topicDetails![0].sources.map(source => source.text)).toEqual([
+      "3.1.1.1 The water cycle\nDrainage basins as open systems.", "Runoff variation and the flood hydrograph.",
+    ]);
+    const conflict = [...pages, "3.1.1.1 Different topic\nConflicting outcome."];
+    expect(expandDetailedTopics(evidence, documents(conflict), selection)).toBe(evidence);
+    const uncited = { ...evidence, claims: evidence.claims.slice(1) };
+    expect(expandDetailedTopics(uncited, documents(pages), selection)).toBe(uncited);
+  });
+
   it("uses verified paper headings and literal content rows to expand a shared numbered table", async () => {
     const selection = { component: "9MA0/02", componentAliases: ["Paper 2"], course: "9MA0", qualification: "A-level" };
     const assessment = ["A-level Mathematics (9MA0)", "Paper 2: Pure Mathematics 2 (9MA0/02)",

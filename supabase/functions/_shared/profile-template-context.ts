@@ -86,6 +86,7 @@ const frozenEvidenceSchema = z
     compulsorySections: z.array(z.object({
       section: z.string().regex(/^(?:Section|Part) (?:[A-Z]|\d{1,2})$/),
       marks: z.number().int().min(1).max(300),
+      allQuestions: z.literal(true).optional(),
     }).strict()).max(20).optional(),
     documents: z
       .array(

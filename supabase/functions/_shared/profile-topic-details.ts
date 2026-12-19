@@ -24,6 +24,7 @@ const codePattern = /^\s*(\d{1,3}(?:\.\d{1,3}){0,5})(?:[.)])?(?:\s+(.+?))?\s*$/;
 const namedPattern = /^\s*(?:Theme|Topic|Module|Chapter|Section|Part|Unit)\s+(\d{1,3})\b\s*[:.\u2013\u2014-]?\s*\S/i;
 const outcome = /^\s*(?:[a-z]\)|[ivx]+\)|[\u2022\u25cf\u25a0\u25aa\u2013-]\s|o\s|(?:students?|learners?|candidates?)\s+(?:will|should|must|can|need)|(?:understand|explain|describe|evaluate|calculate|demonstrate|identify|analyse|analyze|assess|compare|discuss)\b)/i;
 const furniture = (line: string) => !line.trim() || /^\s*(?:Subject content(?:\s+What students need to learn:?)?|What students need to learn:?)\s*$/i.test(line)
+  || /^\s*(?:\d{1,3}\s+)?Visit\s+\S+\s+for the most up-to-date specification\b/i.test(line)
   || /^\s*(?:Specification\s*[\u2010-\u2015-]|.*(?:\u00a9|Copyright)\s|Pearson Edexcel Level|AQA\s+(?:AS|A-level)|Contents\s*$|Table of contents\s*$)/i.test(line);
 const boundary = /^(?:Overview|Content|Assessment(?: objectives)?|Appendix(?:\s+\d+)?|Qualification at a glance|Specification overview|Subject content|What students need to learn)\s*[:.]?$/i;
 const scopeBoundary = /^\s*(?:(?:Paper|Component|Assessment)\s+\d|(?:AS(?:[- ]level)?|A[\s\u2010-\u2015-]*level)\b|Contents\s*$|Table of contents\s*$|Assessment objectives\s*$|Appendix\b)/i;
@@ -83,6 +84,7 @@ function parseSpans(documentId: string, spans: Array<{ page: number; text: strin
   let ambiguous = false, capacity = false;
   for (const span of spans) {
     const lines = linesOf(span.text);
+    const contentsStart = lines.findIndex(line => /^(?:table of )?contents$/i.test(line.text.trim()));
     let start: number | undefined;
     let pageFurniture = false;
     const flush = (end: number) => {
@@ -99,6 +101,9 @@ function parseSpans(documentId: string, spans: Array<{ page: number; text: strin
     };
     if (previousPage !== undefined && span.page > previousPage + 1) current = undefined;
     for (let at = 0; at < lines.length; at++) {
+      // A printed page column in a contents list would turn "3.1 Topic   11"
+      // into a conflicting title for the actual "3.1 Topic" in the chapter.
+      if (contentsStart >= 0 && at > contentsStart && /[ \t]{2,}\d{1,3}$/.test(lines[at].text.trim())) continue;
       let heading = readHeading(lines, at);
       // A bare table row such as "1 Mass" is not a new syllabus section.
       // Single-number roots require an exact, already-evidenced root label.

@@ -254,6 +254,67 @@ describe("source assessment discovery without AI", () => {
     expect(result.candidates[0].componentCode).toBeUndefined();
   });
 
+  it.each([
+    ["Geography", "A-LEVEL \nGEOGRAPHY \n(7037)", "7037", "Physical geography"],
+    ["Business Studies", "A-Level\r\n  Business   Studies \r\n( 9BS0 )", "9BS0", "Markets"],
+  ])("binds %s to the literal qualification, subject and code on a split cover", async (subject, heading, courseCode, title) => {
+    const source = doc([heading + " \nSpecification\nVersion 1.2 2 September 2019", "Component 1: " + title + "\n120 marks"]);
+    const result = await discoverSourceAssessments([source], {
+      qualification: "A-level", subject, course: "A-level " + subject,
+    });
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0]).toMatchObject({
+      canonicalComponent: "Component 1",
+      courseCode,
+      courseCodeReference: { documentId: source.id, checksum: source.checksum, page: 1, quote: heading },
+    });
+  });
+
+  it.each([
+    "A-LEVEL\nGEOLOGY\n(7037)",
+    "A-LEVEL\nGEOGRAPHY\n(2019)",
+    "A-LEVEL\nGEOGRAPHY\n(120)",
+    "A-LEVEL\nGEOGRAPHY\nVersion 1.2\n(7037)",
+    "A-LEVEL\nGEOGRAPHY\n(7037)\n(7036)",
+    "A-LEVEL\nGEOGRAPHY\n(7037)\nCourse code: 7036",
+    "A-LEVEL\nGEOGRAPHY\n(7037)\nA-level Geography (7036)",
+  ])("leaves an unrelated or ambiguous cover unbound — %s", async cover => {
+    const result = await discoverSourceAssessments([doc([cover, "A-level\nComponent 1: Physical geography\n120 marks"])],
+      { qualification: "A-level", subject: "Geography" });
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0].courseCode).toBeUndefined();
+  });
+
+  it("joins a repeated heading only to a unique course and flags competing covers", async () => {
+    const row = "Component 1: Physical geography\n120 marks";
+    const source = doc(["A-LEVEL\nGEOGRAPHY\n(7037)", row]);
+    const scope = { qualification: "A-level", subject: "Geography" };
+    const repeated = await discoverSourceAssessments([source, doc(["A-level Geography", row], "upload-2", "b")], scope);
+    expect(repeated.candidates).toHaveLength(1);
+    expect(resolveSourceAssessment(repeated.candidates, "Component 1")?.courseCode).toBe("7037");
+    const conflict = await discoverSourceAssessments([source, doc(["A-LEVEL\nGEOGRAPHY\n(7036)", row], "upload-2", "b")], scope);
+    expect(conflict.ambiguous).toBe(true);
+    expect(resolveSourceAssessment(conflict.candidates, "Component 1")).toBeNull();
+  });
+
+  it("does not propagate a cover to uncoded rows in a source with a conflicting component prefix", async () => {
+    const source = doc(["A-LEVEL\nGEOGRAPHY\n(7037)", "Component 1: Physical geography\n120 marks\nComponent 2: Human geography (7036/2)\n80 marks"]);
+    const result = await discoverSourceAssessments([source], { qualification: "A-level", subject: "Geography" });
+    expect(result.candidates).toHaveLength(2);
+    expect(result.candidates.every(candidate => !candidate.courseCode)).toBe(true);
+  });
+
+  it("does not use a split A-level cover to set a GCSE or overrule a conflicting course selection", async () => {
+    const source = doc(["A-LEVEL\nGEOGRAPHY\n(7037)", "Component 1: Physical geography\n120 marks"]);
+    const gcse = await discoverSourceAssessments([source], { qualification: "GCSE", subject: "Geography" });
+    expect(gcse.candidates.some(candidate => candidate.courseCode)).toBe(false);
+    const as = await discoverSourceAssessments([source], { qualification: "AS", subject: "Geography" });
+    expect(as.candidates.some(candidate => candidate.courseCode)).toBe(false);
+    const other = await discoverSourceAssessments([source], { qualification: "A-level", subject: "Geography", course: "7036" });
+    expect(other.candidates).toHaveLength(0);
+    expect(other.warnings.join(" ")).toContain("different course code");
+  });
+
   it("uses qualification/course heading spans for uncoded assessment rows", async () => {
     const result = await discoverSourceAssessments(
       [

@@ -1185,7 +1185,7 @@ async function prepareAssessmentReview(data: SourceJobData, documents: SourceDoc
 }
 
 /** Resolve presentation aliases from this owner's actual upload, not client claims. */
-async function bindSourceAssessment(data: SourceJobData, documents: SourceDocument[]) {
+async function bindSourceAssessment(data: SourceJobData, documents: SourceDocument[], suppliedCourseCode?: string) {
   const discovery = await discoverSourceAssessments(discoveryDocuments(documents), data.identity);
   const candidates = [...discovery.candidates, ...(data.assistedAssessments ?? [])];
   let selected = resolveSourceAssessment(candidates, data.selectedAssessmentId ?? data.identity.component);
@@ -1225,6 +1225,8 @@ async function bindSourceAssessment(data: SourceJobData, documents: SourceDocume
     data.identity.component = selected.canonicalComponent ?? selected.componentCode ?? selected.label;
     data.selectionIdentity = { ...data.identity };
   }
+  // Direct selections and the assessment picker share the same verified cover.
+  applyReviewedCourseCode(data, suppliedCourseCode);
   const manual = data.manualComponentCode;
   if (!manual) return;
   const detected = selected?.componentCode;
@@ -2788,8 +2790,8 @@ export async function answerSourceJob(
     delete data.missingItems;
     delete data.assessmentChoices;
     data.needs = [];
-    if (!data.sourceAssessment || item.field === "assessment") await bindSourceAssessment(data, documents);
-    if (reviewingAssessment) applyReviewedCourseCode(data, parsed.courseCode);
+    if (!data.sourceAssessment || item.field === "assessment")
+      await bindSourceAssessment(data, documents, reviewingAssessment ? parsed.courseCode : undefined);
     const pendingChunks: SourceChunk[] = [];
     let componentMissing = false,
       qualificationAmbiguous = false;
