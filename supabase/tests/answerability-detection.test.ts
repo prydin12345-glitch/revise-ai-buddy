@@ -63,6 +63,46 @@ describe("hasAssessedTask — real generated stems", () => {
   });
 });
 
+describe("commands after source references", () => {
+  // Reported Q1(d) opening with an original ending and synthetic answer.
+  const lead = "With reference to Booklet Extract B and Booklet Extract C";
+  const command = "evaluate the extent to which ecological succession can restore biodiversity.";
+  const task = `${lead}, and your own knowledge, ${command}`;
+  const part = { question_number: "1(d)", marks: 20, correct_answer: "Weigh recovery against limits on recolonisation." };
+
+  it("accepts the Geography essay in both draft formats and as a repair", () => {
+    for (const row of [{ ...part, question_text: task }, { ...part, task }]) {
+      expect(validateQuestionCandidates([row]).defects).toEqual([]);
+      expect(normalizeRepairPart(row)?.questionText).toBe(task);
+    }
+    expect(validateQuestionCandidates([{ ...part, task, correct_answer: "" }]).defects.map(d => d.code))
+      .toEqual(["missing_answer"]);
+  });
+
+  it.each([
+    `${lead} and your own knowledge, ${command}`,
+    "Based on the graph, and your knowledge of enzymes, briefly explain the change in rate.",
+    "Referring to Figure 1, Figure 2, and your own understanding, compare the two trends.",
+    "Referring to Booklet Extract B, Booklet Extract C and your own knowledge, assess the evidence.",
+    "With reference to Extracts A, B and C, assess the strength of the arguments.",
+    "Based on the results in Table 1,\u00a0and your own knowledge,\tcalculate the percentage yield.",
+    "From the table, together with your own knowledge, at which temperature is growth fastest?",
+  ])("recognises a task after the references in %s", text => {
+    expect(hasAssessedTask(text)).toBe(true);
+  });
+
+  it.each([
+    `${lead}, and your own knowledge, the report evaluates ecological recovery.`,
+    `${lead}, and your own knowledge,`,
+    "Based on the graph, the researchers recorded temperatures, which increased over time.",
+    "With reference to Figure 1, researchers observe, measure and record the flow.",
+    "The authors consider several explanations, and your own knowledge, evaluate the evidence.",
+  ])("does not skip narrative text or accept references alone in %s", text => {
+    expect(validateQuestionCandidates([{ ...part, task: text }]).defects.map(d => d.code)).toContain("missing_task");
+    expect(normalizeRepairPart({ ...part, task: text })).toBeNull();
+  });
+});
+
 describe("normalizeRepairPart", () => {
   it("accepts Gemini's expected_answer alias without losing the repaired task", () => {
     expect(normalizeRepairPart({

@@ -152,6 +152,16 @@ const clauses = (s: string): string[] =>
 /** Leading adverbs never stop a clause being an instruction ("Briefly outline…"). */
 const LEAD_ADVERB = /^(briefly|now|then|next|carefully|clearly|fully|concisely|also|finally|hence(?:,?\s+or\s+otherwise)?,?|in your answer,?|for this question,?)\s+/;
 
+const REFERENCE_LEAD = /^(?:with reference to|referring to|based on|drawing on|from) \S/;
+
+function isReferenceItem(piece: string): boolean {
+  const item = piece.replace(/^(?:and|as well as|along with|together with) /, "");
+  const sources = item.replace(/(?:^| and )(?:using )?your (?:own )?(?:knowledge|understanding)(?: (?:of|about|and|from) .+)?$/, "");
+  // Lists can repeat the label ("Figure 2") or just give its suffix ("B and C").
+  return !sources || sources.split(" and ").every(label =>
+    /^(?:(?:booklet )?(?:extracts?|figures?|sources?|tables?|graphs?|maps?) )?(?:[a-z]|\d+[a-z]?)$/.test(label));
+}
+
 const startsWithCommand = (raw: string): boolean => {
   let c = raw;
   // More than one modifier is common: "Now briefly outline ...".
@@ -173,7 +183,7 @@ const startsWithCommand = (raw: string): boolean => {
  */
 export function hasAssessedTask(raw: string | null | undefined): boolean {
   if (!raw) return false;
-  const text = String(raw).toLowerCase().replace(/[ \t]+/g, " ").trim();
+  const text = String(raw).toLowerCase().replace(/[^\S\r\n]+/g, " ").trim();
   if (!text) return false;
 
   for (const clause of clauses(text)) {
@@ -186,13 +196,24 @@ export function hasAssessedTask(raw: string | null | undefined): boolean {
       const s = seg.replace(/^[\s"'(\[|*\-–—]+/, "").trim();
       if (s !== c && startsWithCommand(s)) return true;
     }
-    // A short introductory phrase before the command is still an instruction:
-    // "From the table, state the optimum pH" / "Using Figure 2, calculate…".
+    // A short introduction can precede the command. A recognised source
+    // list can be longer and include ", and your own knowledge,". Stop at
+    // the first non-reference so "researchers observe, measure and record"
+    // cannot supply a stray command.
     const comma = c.indexOf(", ");
-    if (comma > 0 && comma < 80) {
+    if (comma > 0) {
       const lead = c.slice(0, comma).trim();
-      const rest = c.slice(comma + 1).replace(/^[\s"'(\[|*\-–—]+/, "").trim();
-      if (lead.split(" ").length <= 10 && startsWithCommand(rest)) return true;
+      const reference = REFERENCE_LEAD.test(lead);
+      if (reference || (comma < 80 && lead.split(" ").length <= 10)) {
+        let start = comma + 2;
+        while (reference) {
+          const next = c.indexOf(", ", start);
+          if (next < 0 || !isReferenceItem(c.slice(start, next))) break;
+          start = next + 2;
+        }
+        const rest = c.slice(start).replace(/^[\s"'(\[|*\-–—]+/, "").trim();
+        if (startsWithCommand(rest)) return true;
+      }
     }
     // Conditional calculation stems put the givens first: "If 20 units
     // measured 150 µm, and the cell was 8 units, calculate its diameter."

@@ -6,6 +6,8 @@ import { verifiedOptionalLayout, validateSourceChoiceLayout } from "../functions
 import { snapshotTemplate, templateSnapshotPlan } from "../functions/_shared/profile-template-context";
 import { ownerEvidence } from "./profile-builder-fixtures";
 import { memoryJobStore, ownerKey } from "./profile-builder-jobs-fixtures";
+import { boundaryHandler, extract } from "./aqa-alevel-runtime";
+import { planGuidedStimulus } from "../functions/_shared/guided-stimulus";
 
 const owner = "95100000-0000-4000-8000-000000000001";
 const identity = { country: "GB", educationSystem: "UK", stage: "Secondary", qualification: "A-level", subject: "Geography",
@@ -20,7 +22,7 @@ const layout = {
     { section: "Section C", groupCount: 2, answerCount: 1, marksPerGroup: 48 }],
 };
 
-it.each([true, false])("reads a split cover and recovers all three sections from a single choice citation (MCQ listed: %s)", async mcq => {
+async function savedGeographyProfile(mcq: boolean) {
   const version = mcq ? "Version 1.1 21 January 2019" : "Version 1.2 2 September 2019";
   const formats = mcq ? ["mcq_single", "short_answer", "long_form"] as const : ["short_answer", "long_form"] as const;
   const clause = `Question types: ${mcq ? "multiple-choice, " : ""}short answer, levels of response and extended prose`;
@@ -37,9 +39,9 @@ it.each([true, false])("reads a split cover and recovers all three sections from
       const topics = payload.evidence.facts.topics;
       const groups = headings.map((_, index) => ({
         id: `q${index + 1}`,
-        parts: (index < 4 ? [16, 20] : [8, 20, 20]).map((marks, part) => ({
+        parts: (index === 0 ? [4, 6, 6, 20] : index < 4 ? [16, 20] : [8, 20, 20]).map((marks, part) => ({
           id: `q${index + 1}-p${part + 1}`, topic: topics[index], marks,
-          response: part ? "long_form" : "short_answer", demand: "AO1", resource: "none",
+          response: marks === 20 ? "long_form" : "short_answer", demand: index === 0 ? "AO2" : "AO1", resource: "none",
         })),
       }));
       return { value: { schemaVersion: 1, identity: payload.identity, mode: "full_mock", marks: 120, durationMinutes: 150,
@@ -93,6 +95,11 @@ it.each([true, false])("reads a split cover and recovers all three sections from
   const saved = prepareProfileSave(review.proposal!, review.proposal!.template);
   const snapshot = snapshotTemplate({ ...saved.settings, profile_template: saved.context });
   const plan = templateSnapshotPlan(snapshot)!;
+  return { saved, review, snapshot, plan };
+}
+
+it.each([true, false])("reads a split cover and recovers all three sections from a single choice citation (MCQ listed: %s)", async mcq => {
+  const { saved, review, plan } = await savedGeographyProfile(mcq);
   expect(plan).toMatchObject({ totalMarks: 120, durationMinutes: 150, parentCount: 6,
     choiceSections: [{ parentIds: ["2", "3", "4"], answerCount: 1 }, { parentIds: ["5", "6"], answerCount: 1 }] });
   expect(plan.parts.reduce((sum, part) => sum + part.marks, 0)).toBe(240);
@@ -106,6 +113,58 @@ it.each([true, false])("reads a split cover and recovers all three sections from
     { ...compulsory.groups[0].parts[0], id: "extra-part", marks: 1 },
   ] }] });
   expect(() => prepareProfileSave(review.proposal!, edited)).toThrow(/compulsory/i);
+});
+
+it.each(["original", "repair"])("accepts a 20-mark Geography 1(d) with two introductory clauses through publication (%s)", async mode => {
+  const { saved, snapshot: profile, plan } = await savedGeographyProfile(true);
+  const snapshot = {
+    context_version: 2, resolved_by: "server", profile_id: "profile", subject_name: identity.subject,
+    exam_board: identity.organisation, educational_tier: identity.qualification, assessment_tier: "not_tiered",
+    course_id: plan.courseId, paper_id: plan.paperId, component_code: plan.componentCode, paper_contract: null, profile_template: profile,
+  };
+  const slots = planGuidedStimulus(plan, saved.context.template);
+  const materials = [
+    { title: "Catchment survey", paragraphs: ["The upper catchment has compacted grazing land beside woodland. After heavy rain, small channels of water form along the tracks used by livestock. Soil samples were taken at the same depth at six locations in both areas."] },
+    { title: "Floodplain restoration", paragraphs: ["A low embankment was removed in 2021 to reconnect the river with its floodplain. During winter storms water spreads across meadows upstream of the town. The weather station records rainfall near the centre of the catchment."] },
+    { title: "Winter storms", columns: ["Year", "Peak discharge (m³/s)"], rows: [[2020, 90], [2022, 75], [2024, 68]] },
+  ];
+  const stimuli = slots.map(({ slotId, type }, index) => ({ slotId, type, ...materials[index] }));
+  // The opening is from the reported failure. The rest of the paper is synthetic.
+  const essay = "With reference to Booklet Extract B and Booklet Extract C, and your own knowledge, evaluate the extent to which ecological restoration can reduce flood risk.";
+  const compulsory = [
+    ["Using Booklet Extract A, explain how infiltration affects surface runoff.", "Water entering the soil is less available for overland flow."],
+    ["Using Booklet Extract C, analyse the change in peak discharge.", "Peak discharge fell from 90 to 68 cubic metres per second."],
+    ["Using Booklet Extract B, explain how restoration changed water storage.", "Reconnecting the floodplain provides space to store storm water."],
+    [essay, "Weigh greater floodplain storage against the effects of rainfall intensity and antecedent saturation."],
+  ];
+  const rows = plan.parts.map((part, index) => {
+    const [task, answer] = compulsory[index] ?? [
+      `${["Explain the main processes in", "Assess how human activity affects", "Evaluate approaches to managing"][index % 3]} ${part.topic.toLowerCase()}.`,
+      `Use a named example of ${part.topic.toLowerCase()} and connect physical processes to their local impacts.`,
+    ];
+    return { id: part.partId, question_number: part.questionNumber, parent_question_number: part.parentId,
+      task, question_text: task, correct_answer: answer, marks: part.marks, topic_tag: part.topic, question_type: part.responseType };
+  });
+  const context = "Booklet Extract B and Booklet Extract C describe a river catchment.";
+  const result = await extract({
+    stimulusResponse: () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ stimuli }) } }] }),
+    mutate(questions) {
+      if (mode === "repair") Object.assign(questions[3], { task: context, question_text: context });
+    },
+    repair: () => ({ parts: [{ question_number: "1(d)", task: essay, correct_answer: rows[3].correct_answer }] }),
+  }, "full_mock", "paper_1", { subject: identity.subject, rows, snapshot });
+  expect(String(result.error ?? "")).toBe("");
+  expect(result.stimulusCalls).toHaveLength(1);
+  expect(result.repairCalls).toHaveLength(mode === "repair" ? 1 : 0);
+  const expected = { question_number: "1(d)", question_text: mode === "repair" ? context + "\n\n" + essay : essay, marks: 20 };
+  expect(result.drafts[3]).toMatchObject(expected);
+  const handler = await boundaryHandler("publish-exam", result.drafts, "full_mock", "paper_1", snapshot, [], false, {
+    status: "draft", subject_id: identity.subject, insert_figures: result.exam.insert_figures,
+  });
+  const response = await handler.run({ draftId: "exam" });
+  expect(response.status, await response.clone().text()).toBe(200);
+  expect(handler.writes[0].table).toBe("publish_exam_question_choices");
+  expect(handler.writes[0].value.p_rows[3].question).toMatchObject(expected);
 });
 
 it("scopes existing page-wide citations to one component and blocks incomplete choice totals", async () => {
