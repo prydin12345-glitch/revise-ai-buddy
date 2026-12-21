@@ -22,6 +22,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { SubtopicSelector } from "@/components/practice/SubtopicSelector";
 import { GenerationLoadingScreen } from "@/components/exam/GenerationLoadingScreen";
 import { StepWizard, useReviewEdit, type WizardStep } from "@/components/wizard/StepWizard";
+import { coverChoices } from "@/lib/exam-cover-choices";
 import { ExamPaperCover } from "@/components/wizard/ExamPaperCover";
 import { GenerationCompleteModal } from "@/components/exam/GenerationCompleteModal";
 import { NotesInput } from "@/components/ui/notes-input";
@@ -1457,6 +1458,7 @@ export default function CreateExam() {
                 subtitle: "Check the front cover, then generate.",
                 content: (
                   <ExamPaperCover
+                    choices={coverChoices(generationContext.profileTemplate)}
                     examName={examName}
                     subjectId={subjectId}
                     subjectColor={subjectColor}

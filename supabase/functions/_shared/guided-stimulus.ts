@@ -4,7 +4,7 @@ import { isGenericPlan, type ProfileTemplate } from "./profile-template.ts";
 import type { CandidatePart, QuestionDefect } from "./question-contract-validator.ts";
 import { assembledModelText, flattenAnswerKey } from "./model-question-normalization.ts";
 import { explicitPhysicsArithmeticIssues } from "./physics-calculation-integrity.ts";
-import { formatHeaderUnit, resolveQuestionResources } from "./question-resources.ts";
+import { coerceChart, type DataTable, formatHeaderUnit, resolveQuestionResources } from "./question-resources.ts";
 import { foldSourceText } from "./source-text-match.ts";
 
 const MAX_ASSETS = 12;
@@ -49,7 +49,7 @@ const modelAssetSchema = z.discriminatedUnion("type", [
   dataTable.extend({ slotId: id }),
 ]);
 const responseSchema = z.object({
-  stimuli: z.array(modelAssetSchema).min(1).max(MAX_ASSETS),
+  stimuli: z.array(z.unknown()),
 }).strict();
 export type GuidedStimulus = z.infer<typeof publicAssetSchema>;
 export interface GuidedStimulusSlot {
@@ -160,7 +160,7 @@ export function buildGuidedStimulusPrompt(plan: PaperPlan, slots: readonly Guide
   const families = new Set(requests.flatMap(slot => slot.parts.map(part => part.assessmentRule?.taskFamily)));
   return [
     `Write original student-visible booklet material for ${plan.label}. Return only JSON {"stimuli":[...]}, exactly one object per requested slotId. Use the requested type, and do not return scored questions, answer keys, analysis, or markdown.`,
-    'A text_extract object has slotId, type, title and paragraphs (one to four original paragraphs, 200–1600 total characters). Examly labels original extracts. Omit attributions, citations and publication claims from all fields. A data_table object has slotId, type, title, columns, rows (2–8 distinct named columns with units where applicable, 3–12 complete rows, raw numbers as JSON numbers), and an optional unitsNote.',
+    'A text_extract object has slotId, type, title and paragraphs (one to four original paragraphs, 200–1600 total characters). Examly labels original extracts. Omit attributions, citations and publication claims from all fields. A data_table object has slotId, type, title, columns, rows and an optional unitsNote. Use 2–8 distinct named columns with units where applicable. Return 3–12 rows as arrays of cells in the exact columns order, with raw numbers as JSON numbers.',
     'Within each scope, develop one consistent fictional case, source set or investigation using the linked assessment topics. For a case, aim for 100–180 words per extract, with different voices or document styles and evidence that adds to the other materials. Keep names, dates, units and measurements consistent. Where subjects call for genuine facts, make clear which data or testimony are simulated. Use balanced details suitable for interpretation, comparison and evaluation where appropriate. Never copy published passages or questions. Keep data tables neutral. Leave calculation results and final judgements to the student, and omit assessment instructions and marking guidance.',
     'For source comparison, write distinct perspectives with a reason to compare them. For an investigation, make the method and readings coherent and identify the relevant conditions, units and sample groups.',
     ...(requests.some(slot => slot.parts.some(p => p.assessmentRule?.period)) ? [
@@ -177,7 +177,8 @@ export function buildGuidedStimulusPrompt(plan: PaperPlan, slots: readonly Guide
   ].join("\n");
 }
 
-type AssetBody = z.infer<typeof textExtract> | z.infer<typeof dataTable>;
+type AssetBody = Pick<z.infer<typeof textExtract>, "type" | "paragraphs"> |
+  Pick<z.infer<typeof dataTable>, "type" | "columns" | "rows">;
 function bodyIsValid(asset: AssetBody): boolean {
   if (asset.type === "text_extract") {
     const length = asset.paragraphs.join(" ").length;
@@ -230,12 +231,34 @@ export function normalizeGeneratedStimulus(assets: readonly GuidedStimulus[]): G
   return assets.map(asset => asset.type === "text_extract" ? { ...asset, sourceLine: GENERATED_SOURCE_LINE } : asset);
 }
 
+// Only model replies may use keyed rows. Reuse the question table's exact
+// header match, then validate the complete asset with the usual strict schema.
+function parseModelAsset(raw: unknown, index: number) {
+  const table = raw && typeof raw === "object" && "type" in raw && raw.type === "data_table";
+  let candidate = raw;
+  if (table && "columns" in raw && "rows" in raw) {
+    const result = coerceChart({ type: "data_table", headers: raw.columns, rows: raw.rows });
+    if (result.changed) candidate = { ...raw, rows: (result.chart as DataTable).rows };
+  }
+  const parsed = modelAssetSchema.safeParse(candidate);
+  if (!parsed.success || !bodyIsValid(parsed.data)) {
+    const field = parsed.success ? undefined : parsed.error.issues[0]?.path[0];
+    if (field === "slotId") throw new Error(`Invalid booklet slot ID at position ${index + 1}.`);
+    if (table && (parsed.success || field === "columns" || field === "rows"))
+      throw new Error(`Invalid booklet table at position ${index + 1}. Use distinct columns and one cell per column in every row. Keyed rows must match the column names exactly.`);
+    throw new Error(`Invalid booklet asset at position ${index + 1}. Check its type and content.`);
+  }
+  return parsed.data;
+}
+
 /** The model writes content only. Display labels, scopes and item IDs come from the plan. */
 export function parseGuidedStimulus(raw: unknown, slots: readonly GuidedStimulusSlot[], startFigure = 1): GuidedStimulus[] {
   const parsed = responseSchema.safeParse(raw);
-  if (!parsed.success || parsed.data.stimuli.length !== slots.length)
+  if (!parsed.success) throw new Error("Invalid booklet response. Expected an array of stimuli.");
+  const { stimuli } = parsed.data;
+  if (!stimuli.length || stimuli.length > MAX_ASSETS || stimuli.length !== slots.length)
     throw new Error("Expected one booklet asset for every planned slot.");
-  const bySlot = new Map(parsed.data.stimuli.map((asset) => [asset.slotId, asset]));
+  const bySlot = new Map(stimuli.map(parseModelAsset).map((asset) => [asset.slotId, asset]));
   if (bySlot.size !== slots.length) throw new Error("Booklet slot identities were repeated.");
   const assets = slots.map((slot, index) => {
     const result = bySlot.get(slot.slotId);
@@ -369,7 +392,7 @@ export function guidedStimulusIssues(stimuli: readonly GuidedStimulus[], plan: P
   const normalizedText = foldSourceText(visible);
   const tables = [resolveQuestionResources(row), resolveQuestionResources({ table_data: visible })]
     .flatMap(({ table, issues }) => table && !issues.length ? [bodyKey({
-      type: "data_table", title: "",
+      type: "data_table",
       columns: table.headers.map((header, index) => formatHeaderUnit(header, table.units?.[index])),
       rows: table.rows,
     })] : []);

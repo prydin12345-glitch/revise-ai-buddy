@@ -5,6 +5,7 @@ import { hasAppHistory } from "@/lib/workspace-navigation";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
+import { coverChoices } from "@/lib/exam-cover-choices";
 import { ExamPaperCoverStatic } from "@/components/exam/ExamPaperCoverStatic";
 import { Button } from "@/components/ui/button";
 import {
@@ -49,7 +50,7 @@ import {
 } from "lucide-react";
 
 interface Exam {
-  generation_context?:unknown;
+  generation_context?: { profile_template?: unknown } | null;
   id: string;
   user_id?: string;
   title: string;
@@ -332,6 +333,7 @@ const ExamCover = () => {
     );
   }
 
+  const choices = coverChoices(exam.generation_context?.profile_template);
   const showContinue = exam.status === "published";
 
   return (
@@ -354,6 +356,7 @@ const ExamCover = () => {
             {/* Big paper cover */}
             <div className="max-w-xl w-full mx-auto lg:mx-0">
               <ExamPaperCoverStatic
+                choices={choices}
                 examName={exam.title}
                 subjectId={exam.subject_id}
                 subjectColor={subjectColor}
@@ -370,31 +373,45 @@ const ExamCover = () => {
             {/* Side panel */}
             <aside className="rounded-lg border border-border bg-card p-5 space-y-5">
               {/* Status + progress */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Progress
-                  </span>
-                  <span className="text-sm font-semibold tabular-nums">
-                    {Math.round(progress.percentComplete)}%
-                  </span>
+              {choices ? (
+                // The saved answers count parts, including work on alternatives.
+                // A percentage over all printed parts would misstate progress.
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Progress</p>
+                  <p className="text-sm font-semibold mt-1">
+                    {progress.examState === "completed" ? "Completed" : progress.examState === "in-progress" ? "In progress" : "Not started"}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {progress.questionsCompleted} {progress.questionsCompleted === 1 ? "response" : "responses"} saved
+                  </p>
                 </div>
-                <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{
-                      width: `${Math.max(0, Math.min(100, progress.percentComplete))}%`,
-                      backgroundColor:
-                        progress.examState === "completed"
-                          ? "hsl(var(--success))"
-                          : subjectColor,
-                    }}
-                  />
+              ) : (
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      Progress
+                    </span>
+                    <span className="text-sm font-semibold tabular-nums">
+                      {Math.round(progress.percentComplete)}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, progress.percentComplete))}%`,
+                        backgroundColor:
+                          progress.examState === "completed"
+                            ? "hsl(var(--success))"
+                            : subjectColor,
+                      }}
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-2">
+                    {progress.questionsCompleted} of {progress.totalQuestions || "—"} questions
+                  </p>
                 </div>
-                <p className="text-xs text-muted-foreground mt-2">
-                  {progress.questionsCompleted} of {progress.totalQuestions || "—"} questions
-                </p>
-              </div>
+              )}
 
               {/* Meta */}
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
