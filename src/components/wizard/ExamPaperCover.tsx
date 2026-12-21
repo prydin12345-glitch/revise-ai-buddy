@@ -13,6 +13,9 @@ import { motion } from "framer-motion";
 import { Pencil } from "lucide-react";
 import { useReviewEdit } from "./StepWizard";
 
+import type { CoverChoices } from "@/lib/exam-cover-choices";
+import { ExamPaperDetails } from "@/components/exam/ExamPaperDetails";
+
 interface ExamPaperCoverProps {
   examName: string;
   subjectId: string;
@@ -20,6 +23,7 @@ interface ExamPaperCoverProps {
   boardLabel: string;
   levelLabel: string;
   totalQuestions: number;
+  choices?: CoverChoices;
   timerEnabled: boolean;
   durationMinutes: number;
   topics: string[];
@@ -42,15 +46,11 @@ const EditButton = ({ onClick, label }: { onClick: () => void; label: string }) 
 
 export function ExamPaperCover({
   examName, subjectId, subjectColor, boardLabel, levelLabel,
-  totalQuestions, timerEnabled, durationMinutes, topics,
+  totalQuestions, choices, timerEnabled, durationMinutes, topics,
   useOriginalStructure, includeMCQ, notes,
 }: ExamPaperCoverProps) {
   const { editStep } = useReviewEdit();
   const hasBoard = boardLabel && boardLabel !== "Generic style";
-
-  const timeSentence = timerEnabled
-    ? `You should spend about ${durationMinutes} minute${durationMinutes === 1 ? "" : "s"} on this paper.`
-    : "There is no time limit on this paper — work at your own pace.";
 
   const structureSentence = useOriginalStructure
     ? "This paper follows the structure of the original it was modelled on."
@@ -99,36 +99,13 @@ export function ExamPaperCover({
             <EditButton onClick={() => editStep(0)} label="name, subject and board" />
           </div>
 
-          {/* Question/time bar — the strip a real paper has under the title */}
-          <div className="group relative mt-3 flex items-stretch rounded-md border border-border overflow-hidden text-sm">
-            <div className="flex-1 px-4 py-3">
-              <p className="text-muted-foreground text-xs">Questions</p>
-              <p className="font-semibold mt-0.5">{totalQuestions}</p>
-            </div>
-            <div className="w-px bg-border" />
-            <div className="flex-1 px-4 py-3">
-              <p className="text-muted-foreground text-xs">Time allowed</p>
-              <p className="font-semibold mt-0.5">{timerEnabled ? `${durationMinutes} min` : "None"}</p>
-            </div>
-            <EditButton onClick={() => editStep(1)} label="structure and timing" />
-          </div>
-
-          {/* Instructions — prose, like a real paper (not crammed tokens) */}
-          <div className="group relative mt-6">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-foreground mb-2">
-              Information for candidates
-            </p>
-            <ul className="space-y-1.5 text-sm text-foreground/90 leading-relaxed list-disc pl-5">
-              <li>
-                There {totalQuestions === 1 ? "is" : "are"} {totalQuestions} question{totalQuestions === 1 ? "" : "s"} in this paper{includeMCQ ? ", including a multiple-choice section" : ""}.
-              </li>
-              <li>{structureSentence}</li>
-              <li>Answer all questions in the spaces provided.</li>
-              <li>Show your working — answers without working may not gain full marks.</li>
-              <li>{timeSentence}</li>
-            </ul>
-            <EditButton onClick={() => editStep(1)} label="structure" />
-          </div>
+          <ExamPaperDetails
+            totalQuestions={totalQuestions} choices={choices} includeMCQ={includeMCQ}
+            timerEnabled={timerEnabled} durationMinutes={durationMinutes}
+            structureSentence={structureSentence}
+            editTiming={<EditButton onClick={() => editStep(1)} label="structure and timing" />}
+            editStructure={<EditButton onClick={() => editStep(1)} label="structure" />}
+          />
 
           {/* Topics — prose sentence, like "the topics covered are..." */}
           {topics.length > 0 && (

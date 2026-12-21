@@ -1,6 +1,9 @@
 // Static, read-only "front cover" of an Examly practice paper.
 // Used by the new ExamCover page (no editing affordances).
 
+import type { CoverChoices } from "@/lib/exam-cover-choices";
+import { ExamPaperDetails } from "@/components/exam/ExamPaperDetails";
+
 interface ExamPaperCoverStaticProps {
   examName: string;
   subjectId: string;
@@ -8,6 +11,7 @@ interface ExamPaperCoverStaticProps {
   boardLabel: string;
   levelLabel: string;
   totalQuestions: number;
+  choices?: CoverChoices;
   timerEnabled: boolean;
   durationMinutes: number;
   topics: string[];
@@ -21,7 +25,7 @@ export function ExamPaperCoverStatic({
   subjectColor,
   boardLabel,
   levelLabel,
-  totalQuestions,
+  totalQuestions, choices,
   timerEnabled,
   durationMinutes,
   topics,
@@ -29,10 +33,6 @@ export function ExamPaperCoverStatic({
   notes = "",
 }: ExamPaperCoverStaticProps) {
   const hasBoard = boardLabel && boardLabel !== "Generic style";
-
-  const timeSentence = timerEnabled
-    ? `You should spend about ${durationMinutes} minute${durationMinutes === 1 ? "" : "s"} on this paper.`
-    : "There is no time limit on this paper — work at your own pace.";
 
   return (
     <div
@@ -76,37 +76,10 @@ export function ExamPaperCoverStatic({
 
         </div>
 
-        {/* Question / time bar */}
-        <div className="mt-3 flex items-stretch rounded-md border border-border overflow-hidden text-sm">
-          <div className="flex-1 px-4 py-3">
-            <p className="text-muted-foreground text-xs">Questions</p>
-            <p className="font-semibold mt-0.5">{totalQuestions || "—"}</p>
-          </div>
-          <div className="w-px bg-border" />
-          <div className="flex-1 px-4 py-3">
-            <p className="text-muted-foreground text-xs">Time allowed</p>
-            <p className="font-semibold mt-0.5">
-              {timerEnabled ? `${durationMinutes} min` : "None"}
-            </p>
-          </div>
-        </div>
-
-        {/* Information for candidates */}
-        <div className="mt-5 sm:mt-6">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-foreground mb-2">
-            Information for candidates
-          </p>
-          <ul className="space-y-1.5 text-sm text-foreground/90 leading-relaxed list-disc pl-5">
-            <li>
-              There {totalQuestions === 1 ? "is" : "are"} {totalQuestions || "—"} question
-              {totalQuestions === 1 ? "" : "s"} in this paper
-              {includeMCQ ? ", including a multiple-choice section" : ""}.
-            </li>
-            <li>Answer all questions in the spaces provided.</li>
-            <li>Show your working — answers without working may not gain full marks.</li>
-            <li>{timeSentence}</li>
-          </ul>
-        </div>
+        <ExamPaperDetails
+          totalQuestions={totalQuestions} choices={choices} includeMCQ={includeMCQ}
+          timerEnabled={timerEnabled} durationMinutes={durationMinutes}
+        />
 
         {/* Topics — up to 5, stacked vertically */}
         {topics.length > 0 && (() => {

@@ -115,7 +115,10 @@ it.each([true, false])("reads a split cover and recovers all three sections from
   expect(() => prepareProfileSave(review.proposal!, edited)).toThrow(/compulsory/i);
 });
 
-it.each(["original", "repair"])("accepts a 20-mark Geography 1(d) with two introductory clauses through publication (%s)", async mode => {
+it.each([
+  { mode: "original", format: "keyed" },
+  { mode: "repair", format: "matrix" },
+])("publishes 20-mark Geography 1(d) with two introductory clauses and $format booklet rows ($mode)", async ({ mode, format }) => {
   const { saved, snapshot: profile, plan } = await savedGeographyProfile(true);
   const snapshot = {
     context_version: 2, resolved_by: "server", profile_id: "profile", subject_name: identity.subject,
@@ -123,10 +126,21 @@ it.each(["original", "repair"])("accepts a 20-mark Geography 1(d) with two intro
     course_id: plan.courseId, paper_id: plan.paperId, component_code: plan.componentCode, paper_contract: null, profile_template: profile,
   };
   const slots = planGuidedStimulus(plan, saved.context.template);
+  const columns = ["Year", "Monitoring Sub-catchment", "Land cover", "Peak discharge (m³/s)", "Carbon balance (t/ha)", "Rainfall (mm)"];
+  const measurements = [
+    [2020, "Site A", "Pasture", 90, 0.12, 57],
+    [2021, "Site A", "Pasture", 83, 0, 56],
+    [2022, "Site A", "Wet meadow", 75, -0.05, 53],
+    [2023, "Site A", "Wet meadow", 72, -0.11, 56],
+    [2024, "Site A", "Wet meadow", 68, -0.15, 55],
+  ];
+  const unitsNote = "Negative carbon balances indicate net uptake.";
+  // Simulate the reported model shape with the keys in reverse column order.
+  const keyedRows = measurements.map(row => Object.fromEntries(columns.map((name, i) => [name, row[i]]).reverse()));
   const materials = [
     { title: "Catchment survey", paragraphs: ["The upper catchment has compacted grazing land beside woodland. After heavy rain, small channels of water form along the tracks used by livestock. Soil samples were taken at the same depth at six locations in both areas."] },
     { title: "Floodplain restoration", paragraphs: ["A low embankment was removed in 2021 to reconnect the river with its floodplain. During winter storms water spreads across meadows upstream of the town. The weather station records rainfall near the centre of the catchment."] },
-    { title: "Winter storms", columns: ["Year", "Peak discharge (m³/s)"], rows: [[2020, 90], [2022, 75], [2024, 68]] },
+    { title: "Winter storms", columns, rows: format === "keyed" ? keyedRows : measurements, unitsNote },
   ];
   const stimuli = slots.map(({ slotId, type }, index) => ({ slotId, type, ...materials[index] }));
   // The opening is from the reported failure. The rest of the paper is synthetic.
@@ -155,7 +169,12 @@ it.each(["original", "repair"])("accepts a 20-mark Geography 1(d) with two intro
   }, "full_mock", "paper_1", { subject: identity.subject, rows, snapshot });
   expect(String(result.error ?? "")).toBe("");
   expect(result.stimulusCalls).toHaveLength(1);
+  expect(result.generationCalls).toHaveLength(2);
   expect(result.repairCalls).toHaveLength(mode === "repair" ? 1 : 0);
+  expect(result.exam.insert_figures).toHaveLength(3);
+  expect(result.exam.insert_figures[2]).toMatchObject({
+    type: "data_table", displayLabel: "Booklet Extract C", columns, rows: measurements, unitsNote,
+  });
   const expected = { question_number: "1(d)", question_text: mode === "repair" ? context + "\n\n" + essay : essay, marks: 20 };
   expect(result.drafts[3]).toMatchObject(expected);
   const handler = await boundaryHandler("publish-exam", result.drafts, "full_mock", "paper_1", snapshot, [], false, {
@@ -164,6 +183,8 @@ it.each(["original", "repair"])("accepts a 20-mark Geography 1(d) with two intro
   const response = await handler.run({ draftId: "exam" });
   expect(response.status, await response.clone().text()).toBe(200);
   expect(handler.writes[0].table).toBe("publish_exam_question_choices");
+  expect(handler.writes[0].value.p_insert_figures).toEqual(result.exam.insert_figures);
+  expect(handler.writes[0].value.p_context.profile_template.plan.totalMarks).toBe(120);
   expect(handler.writes[0].value.p_rows[3].question).toMatchObject(expected);
 });
 
