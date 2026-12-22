@@ -22,12 +22,13 @@ interface ChoiceAttempt {
 
 interface ChoiceState extends ChoiceSnapshot {
   attempt: ChoiceAttempt | null;
-  pending: string[] | null;
+  pending: string[][];
+  conflict: boolean;
   saving: boolean;
   message: string | null;
 }
 
-const EMPTY: ChoiceState = { attempt: null, selectedParentIds: [], revision: 0, pending: null, saving: false, message: null };
+const EMPTY: ChoiceState = { attempt: null, selectedParentIds: [], revision: 0, pending: [], conflict: false, saving: false, message: null };
 const draftKey = ({ examId, ownerId }: ChoiceAttempt) => `exam:${examId}:user:${ownerId}:question-choices`;
 const asRecord = (value: unknown) => value !== null && typeof value === 'object' && !Array.isArray(value)
   ? value as Record<string, unknown> : null;
@@ -73,14 +74,42 @@ function readSnapshot(ids: unknown, revision: unknown, sections: ExamChoiceSecti
     ? { selectedParentIds, revision } : null;
 }
 
-function storeDraft(attempt: ChoiceAttempt, pending: string[] | null, revision: number) {
+const SAVE_ERROR = 'Question choices could not be saved. Please retry.';
+const CONFLICT = 'Choices changed in another tab. Check your selected questions.';
+
+function sameSelection(a: string[], b: string[]) {
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
+// Record the in-flight selection as well as later switches, so a refresh between
+// the database commit and its acknowledgement can continue at the right revision.
+function storeDraft(attempt: ChoiceAttempt, pending: string[][], revision: number) {
   try {
-    if (pending) {
+    if (pending.length) {
       sessionStorage.setItem(draftKey(attempt), JSON.stringify({
-        version: 1, examId: attempt.examId, ownerId: attempt.ownerId, expectedRevision: revision, selectedParentIds: pending,
+        version: 2, examId: attempt.examId, ownerId: attempt.ownerId, expectedRevision: revision, pending,
       }));
     } else sessionStorage.removeItem(draftKey(attempt));
   } catch { /* Server acknowledgement remains authoritative without local storage. */ }
+}
+
+function readDraft(attempt: ChoiceAttempt, saved: ChoiceSnapshot): string[][] {
+  try {
+    const draft = asRecord(JSON.parse(sessionStorage.getItem(draftKey(attempt)) ?? 'null'));
+    if (!draft || draft.examId !== attempt.examId || draft.ownerId !== attempt.ownerId) return [];
+    const raw = draft.version === 1 ? [draft.selectedParentIds] : draft.version === 2 ? draft.pending : null;
+    if (!Array.isArray(raw) || !raw.length) return [];
+    const pending: string[][] = [];
+    for (const selection of raw) {
+      const ids = readSelection(selection, attempt.sections);
+      if (!ids) return [];
+      pending.push(ids);
+    }
+    const acknowledged = sameSelection(pending[0], saved.selectedParentIds);
+    if (draft.expectedRevision === saved.revision) return acknowledged ? pending.slice(1) : pending;
+    if (draft.expectedRevision === saved.revision - 1 && acknowledged) return pending.slice(1);
+  } catch { /* Use the saved selection if the local draft is unreadable. */ }
+  return [];
 }
 
 /** Saves one whole-choice snapshot at a time before answers can be submitted. */
@@ -109,36 +138,40 @@ export function useExamQuestionChoices() {
 
   const flush = useCallback((): Promise<void> => {
     const state = current.current;
-    const { attempt, pending, revision } = state;
-    if (!attempt?.editable || !pending) return Promise.resolve();
+    const { attempt } = state;
+    if (state.conflict) return Promise.reject(new Error(CONFLICT));
+    if (!attempt?.editable || !state.pending.length) return Promise.resolve();
     if (running.current?.attempt === attempt) return running.current.promise;
     publish({ ...state, saving: true, message: null });
 
     const promise = Promise.resolve().then(async () => {
       try {
-        const { data, error } = await supabase.functions.invoke('question-response', {
-          body: { action: 'save_exam_choices', source: 'exam', parentId: attempt.examId,
-            selectedParentIds: pending, expectedRevision: revision },
-        });
-        if (current.current.attempt !== attempt) return;
-        if (error) throw new Error('Question choices could not be saved. Please retry.');
-        const snapshot = readSnapshot(data?.selectedParentIds, data?.revision, attempt.sections);
-        if (!snapshot) {
-          throw new Error('Question choices could not be saved. Please retry.');
+        while (current.current.attempt === attempt && current.current.pending.length) {
+          const { pending: [requested], revision } = current.current;
+          const { data, error } = await supabase.functions.invoke('question-response', {
+            body: { action: 'save_exam_choices', source: 'exam', parentId: attempt.examId,
+              selectedParentIds: requested, expectedRevision: revision },
+          });
+          // A reload can supersede an older request even for the same exam and owner.
+          if (current.current.attempt !== attempt) throw new Error('Question choices were reloaded.');
+          if (error) throw new Error(SAVE_ERROR);
+          const snapshot = readSnapshot(data?.selectedParentIds, data?.revision, attempt.sections);
+          if (!snapshot || snapshot.revision <= revision) throw new Error(SAVE_ERROR);
+          if (!sameSelection(snapshot.selectedParentIds, requested)) {
+            if (!data.conflict) throw new Error(SAVE_ERROR);
+            storeDraft(attempt, [], snapshot.revision);
+            publish({ ...EMPTY, ...snapshot, attempt, conflict: true, message: CONFLICT });
+            throw new Error(CONFLICT);
+          }
+          // Later changes may have joined the queue during this request.
+          const pending = current.current.pending.slice(1);
+          storeDraft(attempt, pending, snapshot.revision);
+          publish({ ...current.current, ...snapshot, pending, saving: !!pending.length });
         }
-        const matches = JSON.stringify(snapshot.selectedParentIds) === JSON.stringify(pending);
-        if (data?.conflict && !matches) {
-          storeDraft(attempt, null, snapshot.revision);
-          const message = 'Choices changed in another tab. Check your selected questions.';
-          publish({ ...state, ...snapshot, pending: null, saving: false, message });
-          throw new Error(message);
-        }
-        if (!matches) throw new Error('Question choices could not be saved. Please retry.');
-        storeDraft(attempt, null, snapshot.revision);
-        publish({ ...state, ...snapshot, pending: null, saving: false, message: null });
       } catch (error) {
-        if (current.current.attempt === attempt && current.current.pending) {
-          publish({ ...state, saving: false, message: 'Question choices could not be saved. Please retry.' });
+        if (current.current.attempt === attempt && current.current.pending.length) {
+          publish({ ...current.current, saving: false, message: SAVE_ERROR });
+          throw new Error(SAVE_ERROR);
         }
         throw error;
       } finally {
@@ -149,6 +182,16 @@ export function useExamQuestionChoices() {
     return promise;
   }, [publish]);
 
+  // Joining a save at submission must never implicitly retry a failed switch
+  // or allow the previous acknowledged choice to be submitted in its place.
+  const waitForSave = useCallback(async () => {
+    const { attempt } = current.current;
+    if (running.current?.attempt === attempt) await running.current.promise;
+    if (current.current.attempt !== attempt || current.current.pending.length || current.current.conflict) {
+      throw new Error(current.current.message ?? SAVE_ERROR);
+    }
+  }, []);
+
   const initialise = useCallback((examId: string, ownerId: string, editable: boolean, snapshot: {
     choiceSections?: unknown; selectedParentIds?: unknown; choiceRevision?: unknown;
   }) => {
@@ -157,41 +200,46 @@ export function useExamQuestionChoices() {
     const saved = readSnapshot(snapshot.selectedParentIds, snapshot.choiceRevision, sections);
     if (!saved) throw new Error('Your saved question choices could not be loaded. Try opening the exam again.');
     const attempt = { examId, ownerId, editable, sections };
-    let pending: string[] | null = null;
-    try {
-      const draft = asRecord(JSON.parse(sessionStorage.getItem(draftKey(attempt)) ?? 'null'));
-      if (editable && draft?.version === 1 && draft.examId === examId && draft.ownerId === ownerId &&
-          draft.expectedRevision === saved.revision) {
-        pending = readSelection(draft.selectedParentIds, sections);
-      }
-    } catch { /* Use the saved selection if the local draft is unreadable. */ }
-    if (JSON.stringify(pending) === JSON.stringify(saved.selectedParentIds)) pending = null;
-    if (editable && !pending) storeDraft(attempt, null, saved.revision);
-    publish({ ...saved, attempt, pending, saving: false, message: null });
-    if (pending) void flush().catch(() => {});
+    const pending = editable ? readDraft(attempt, saved) : [];
+    if (editable) storeDraft(attempt, pending, saved.revision);
+    publish({ ...EMPTY, ...saved, attempt, pending });
+    if (pending.length) void flush().catch(() => {});
   }, [flush, publish, reset]);
 
-  const toggle = useCallback((parentId: string) => {
+  const change = useCallback((parentId: string, toggle: boolean, replaceParent?: string): boolean => {
     const state = current.current;
     const { attempt, pending, revision } = state;
-    if (!attempt?.editable || pending) return;
+    if (!attempt?.editable || state.message) return false;
     const section = attempt.sections.find(section => section.parentIds.includes(parentId));
-    if (!section) return;
-    const selected = new Set(state.selectedParentIds);
-    if (selected.has(parentId)) selected.delete(parentId);
-    else {
-      if (section.parentIds.filter(id => selected.has(id)).length >= section.answerCount) return;
+    if (!section) return false;
+    const selected = new Set(pending[pending.length - 1] ?? state.selectedParentIds);
+    if (selected.has(parentId)) {
+      if (!toggle) return false;
+      selected.delete(parentId);
+    } else {
+      const existing = section.parentIds.filter(id => selected.has(id));
+      const outgoing = replaceParent ?? (section.answerCount === 1 ? existing[0] : undefined);
+      if (outgoing !== undefined) {
+        if (!existing.includes(outgoing)) return false;
+        selected.delete(outgoing);
+      } else if (existing.length >= section.answerCount) return false;
       selected.add(parentId);
     }
     const next = attempt.sections.flatMap(section => section.parentIds.filter(id => selected.has(id)));
-    storeDraft(attempt, next, revision);
-    publish({ ...state, pending: next, message: null });
+    const queue = [...pending, next];
+    storeDraft(attempt, queue, revision);
+    publish({ ...state, pending: queue, saving: true });
     void flush().catch(() => {});
+    return true;
   }, [flush, publish]);
 
-  const selected = useMemo(() => new Set(state.selectedParentIds), [state.selectedParentIds]);
+  const select = useCallback((parentId: string, replaceParent?: string) =>
+    change(parentId, false, replaceParent), [change]);
+  const toggle = useCallback((parentId: string) => change(parentId, true), [change]);
+  const visible = state.saving ? state.pending[state.pending.length - 1] : state.selectedParentIds;
+  const selected = useMemo(() => new Set(visible), [visible]);
   return {
-    sections: state.attempt?.sections ?? [], selected, saving: state.saving, hasPending: state.pending !== null,
-    message: state.message, initialise, reset, toggle, flush, savedRevision, includesParent,
+    sections: state.attempt?.sections ?? [], selected, saving: state.saving, hasPending: !!state.pending.length,
+    conflict: state.conflict, message: state.message, initialise, reset, select, toggle, flush, waitForSave, savedRevision, includesParent,
   };
 }

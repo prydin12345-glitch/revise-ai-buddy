@@ -132,7 +132,6 @@ it('preserves the frozen answer when reclaiming an expired exam marking lease',a
 });
 
 async function setupOptionalExam(allOptional = false) {
- const exam = id();
  const sections = [{ id: 'B', title: 'Section B', answerCount: 2, parentIds: ['2', '3', '4'] }];
  const parts = [
   { parentId: '1', questionNumber: '1', marks: 30 },
@@ -141,11 +140,19 @@ async function setupOptionalExam(allOptional = false) {
   { parentId: '3', questionNumber: '3', marks: 25 },
   { parentId: '4', questionNumber: '4', marks: 25 },
  ].slice(allOptional ? 1 : 0);
- const context = { context_version: 2, resolved_by: 'server',
-  profile_template: { plan: { totalMarks: allOptional ? 50 : 80, choiceSections: sections, parts } } };
+ return setupChoicePlan({ totalMarks: allOptional ? 50 : 80, choiceSections: sections, parts });
+}
+
+async function setupChoicePlan(plan: {
+ totalMarks: number;
+ choiceSections: { id: string; title: string; answerCount: number; parentIds: string[] }[];
+ parts: { parentId: string; questionNumber: string; marks: number }[];
+}) {
+ const exam = id();
+ const context = { context_version: 2, resolved_by: 'server', profile_template: { plan } };
  await db.query('INSERT INTO exams(id,user_id,generation_context) VALUES($1,$2,$3)', [exam, user, JSON.stringify(context)]);
  const questions = [];
- for (const part of parts) {
+ for (const part of plan.parts) {
   const questionId = id();
   await db.query('INSERT INTO exam_questions(id,exam_id,marks,question_number,root_question_number) VALUES($1,$2,$3,$4,$5)',
    [questionId, exam, part.marks, part.questionNumber, part.parentId]);
@@ -158,6 +165,48 @@ async function setupOptionalExam(allOptional = false) {
  });
  return { exam, questions, save, claim, result };
 }
+
+it.each(['3', '4'])('freezes Geography Q1, Q%s and Q6 across retries, even when the first draft was Q3', async finalOption => {
+ const exam = await setupChoicePlan({
+  totalMarks: 120,
+  choiceSections: [
+   { id: 'B', title: 'Section B', answerCount: 1, parentIds: ['2', '3', '4'] },
+   { id: 'C', title: 'Section C', answerCount: 1, parentIds: ['5', '6'] },
+  ],
+  parts: ['1', '2', '3', '4', '5', '6'].flatMap(parentId =>
+   (['5', '6'].includes(parentId) ? [8, 20, 20] : [4, 6, 6, 20]).map((marks, i) => ({
+    parentId, questionNumber: `${parentId}(${'abcd'[i]})`, marks,
+   }))),
+ });
+ expect(await exam.save(['3'], 0)).toEqual({ selectedParentIds: ['3'], revision: 1 });
+ expect(await exam.save(['3', '6'], 1)).toEqual({ selectedParentIds: ['3', '6'], revision: 2 });
+ const draft = exam.questions.find(q => q.questionNumber === '3(a)')!;
+ await db.query('INSERT INTO student_answers(exam_id,question_id,student_id,answer_text) VALUES($1,$2,$3,$4)',
+  [exam.exam, draft.questionId, user, 'First draft']);
+ let revision = 2;
+ if (finalOption === '4') {
+  for (const option of ['4', '3', '4']) {
+   expect(await exam.save([option, '6'], revision)).toEqual({ selectedParentIds: [option, '6'], revision: revision + 1 });
+   revision++;
+  }
+  // A delayed save and a stale submit must both leave the new choice intact.
+  expect(await exam.save(['3', '6'], 3)).toEqual({ selectedParentIds: ['4', '6'], revision, conflict: true });
+  expect(await exam.claim(3)).toMatchObject({ state: 'choice_conflict', choiceRevision: revision });
+ }
+ const counted = exam.questions.filter(q => ['1', finalOption, '6'].includes(q.parentId));
+ const expected = { state: 'claimed', selectedQuestionIds: counted.map(q => q.questionId).sort(), totalMarks: 120 };
+ const first = await exam.claim(revision);
+ expect(first).toMatchObject(expected);
+ await rpc('fail_exam_marking', [exam.exam, user, first.token]);
+ await expect(exam.save(['2', '5'], revision)).rejects.toThrow(/locked/i);
+ const retry = await exam.claim(revision);
+ expect(retry).toMatchObject(expected);
+ const results = counted.map(q => exam.result(q, q.questionId === draft.questionId ? 4 : 0));
+ expect(await rpc('finish_exam_responses', [exam.exam, user, retry.token, results, false]))
+  .toEqual({ totalMarks: 120, totalScore: finalOption === '3' ? 4 : 0 });
+ expect((await db.query('SELECT answer_text, score FROM student_answers WHERE question_id=$1', [draft.questionId])).rows)
+  .toEqual([{ answer_text: 'First draft', score: finalOption === '3' ? '4' : null }]);
+});
 
 it('freezes only selected whole questions at a verified revision and excludes other responses from the 80-mark result', async () => {
  const exam = await setupOptionalExam();

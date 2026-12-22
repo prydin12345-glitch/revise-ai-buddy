@@ -2,6 +2,7 @@ import {releasedMcqKeyIndex} from '@/lib/mcq-review-key';
 import {OcrUnifiedPaperLabel} from '@/components/exams/OcrUnifiedPaperLabel';
 import { LoadError } from "@/components/shared/ListFeedback";
 import {ResponseReview} from '@/components/responses/ResponseReview';
+import {ResponseResources} from '@/components/responses/ResponseResources';
 import type {ResponseQuestionView} from '@/lib/response-view';
 import {formatBiologyEssayKey} from '@/lib/biology-essay';
 import { PaperSectionHeading } from "@/components/exams/PaperSectionHeading";
@@ -620,7 +621,8 @@ const ExamReview = () => {
               const showParentHeader = isSubPart && parentNum !== prevParent;
               const isMcq = question.question_type === 'mcq' || (question.options && Array.isArray(question.options) && question.options.length > 0);
 
-              const s = scoresHidden || notSelected ? null : questionStatus(answer, question.marks);
+              const showMarking = !scoresHidden && !notSelected;
+              const s = showMarking ? questionStatus(answer, question.marks) : null;
               const tone =
                 s === 'correct' ? 'text-success' :
                 s === 'lost'    ? 'text-danger'  :
@@ -678,7 +680,7 @@ const ExamReview = () => {
                           <span className="hidden sm:inline">Ask for Help</span>
                         </Button>
                       )}
-                      {!scoresHidden && !notSelected && answer && (
+                      {showMarking && answer && (
                         <span className={`font-serif font-bold text-base sm:text-lg ${tone}`}>
                           {Math.round(answer.score)}/{question.marks}
                         </span>
@@ -696,7 +698,11 @@ const ExamReview = () => {
 
 
                    <AssessmentPhysicsFigure generationContext={paperContext} question={question} isReview isSubmitted />
-                  {question.response_definition ? <ResponseReview question={question} answerText={answer?.answer_text} solutionsReleased={!scoresHidden} /> : <>
+                  {question.response_definition ? (
+                    notSelected && !answer?.answer_text && !question.response_snapshot?.response
+                      ? <ResponseResources resources={question.response_resources} />
+                      : <ResponseReview question={question} answerText={answer?.answer_text} solutionsReleased={showMarking} />
+                  ) : <>
                    {/* Chart rendering — diagram_config first, options fallback */}
                    {(() => {
                      const chartData = getChartData(question);
@@ -741,7 +747,7 @@ const ExamReview = () => {
                    })()}
 
                    {/* Biology diagram panel */}
-                   <AssessmentBiologyFigure question={question} solutionsReleased={!scoresHidden && !!question.correct_answer} />
+                   <AssessmentBiologyFigure question={question} solutionsReleased={showMarking && !!question.correct_answer} />
 
                      <MathsFigurePanel
                        questionText={question.question_text ?? ''}
@@ -771,7 +777,7 @@ const ExamReview = () => {
                         (question as any).subject ?? '',
                         question.question_type,
                       );
-                      if (!drawInfo.needsDrawingCanvas) return null;
+                      if (!drawInfo.needsDrawingCanvas || (notSelected && !answer?.answer_text)) return null;
                       const studentUrl = (question as any).user_answer?.workingOut
                         ?? (question as any).workingOut
                         ?? answer?.answer_text
@@ -807,7 +813,7 @@ const ExamReview = () => {
                         const isCorrectOpt = isOptionCorrect(question.correct_answer, idx, question.options);
 
                         let optClass = "p-3 rounded-lg border-2 text-sm flex items-start gap-2 transition-colors ";
-                        if (!scoresHidden) {
+                        if (showMarking) {
                           if (isCorrectOpt) {
                             optClass += "border-green-500 bg-green-500/10 ";
                           } else if (studentSelected) {
@@ -823,10 +829,10 @@ const ExamReview = () => {
                           <div key={idx} className={optClass}>
                             <span className="font-semibold shrink-0 w-6">{label})</span>
                             <span className="flex-1"><MathRenderer content={optText} hasMath={!!question.has_math} inline /></span>
-                            {!scoresHidden && studentSelected && !isCorrectOpt && (
+                            {showMarking && studentSelected && !isCorrectOpt && (
                               <XCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
                             )}
-                            {!scoresHidden && isCorrectOpt && (
+                            {showMarking && isCorrectOpt && (
                               <CheckCircle className="w-4 h-4 text-green-500 shrink-0 mt-0.5" />
                             )}
                           </div>
@@ -839,7 +845,7 @@ const ExamReview = () => {
                   {/* For non-MCQ, show answer section */}
                   {!isMcq && (!notSelected || answer?.answer_text) && (
                   <div>
-                    <div className="text-xs font-semibold uppercase tracking-[0.08em] mb-1.5 text-muted-foreground">Your response</div>
+                    <div className="text-xs font-semibold uppercase tracking-[0.08em] mb-1.5 text-muted-foreground">{notSelected ? "Saved draft" : "Your response"}</div>
                     <div className={`bg-[hsl(var(--surface-panel-2))] border-l-2 ${
                       s === 'correct' ? 'border-l-success' : s === 'lost' ? 'border-l-danger' : s === 'partial' ? 'border-l-warning' : 'border-l-border'
                     } rounded-r-md px-3 py-2 space-y-3`}>
@@ -850,7 +856,7 @@ const ExamReview = () => {
                           const tableData = parseMarkdownToTableGrid(question.question_text);
                           const studentAnswers = deserializeTableGridAnswers(answer.answer_text);
                           let correctAnswers: Record<string, number[]> | undefined;
-                          if (question.correct_answer && !scoresHidden) {
+                          if (question.correct_answer && showMarking) {
                             try {
                               const parsed = JSON.parse(question.correct_answer);
                               correctAnswers = parsed.correctAnswers || parsed;
@@ -866,7 +872,7 @@ const ExamReview = () => {
                                   answers={studentAnswers}
                                   onAnswerChange={() => {}}
                                   readOnly={true}
-                                  showCorrectAnswers={!scoresHidden && !!correctAnswers}
+                                  showCorrectAnswers={showMarking && !!correctAnswers}
                                   correctAnswers={correctAnswers}
                                 />
                               </div>
@@ -932,7 +938,7 @@ const ExamReview = () => {
                   {/* MCQ redundant text removed — options highlighting is sufficient */}
 
                   {/* Non-MCQ correct answer */}
-                  {!isMcq && !scoresHidden && s !== 'correct' && (
+                  {!isMcq && showMarking && s !== 'correct' && (
                     <div>
                       <div className="text-xs font-semibold uppercase tracking-[0.08em] text-success mb-1.5">Mark scheme</div>
                       <div className="px-3 py-2 rounded-md bg-success/10 border border-success/20">
@@ -970,7 +976,7 @@ const ExamReview = () => {
                    {(() => {
                      const isTransformation =
                        question.question_type === 'graph_transformation';
-                     if (!isTransformation) return null;
+                     if (!showMarking || !isTransformation) return null;
                      const graphData = parseGraphQuestionData(
                        question.correct_answer ?? null,
                        (question as any).diagram_config ?? null,
@@ -1033,7 +1039,7 @@ const ExamReview = () => {
                              })}
                            </>
                          )}
-                         {!scoresHidden && parts.length > 0 && (
+                         {showMarking && parts.length > 0 && (
                            <div className="space-y-2">
                              {parts.map((part: any) => {
                                if (part.questionType !== 'sketch') return null;
@@ -1073,7 +1079,7 @@ const ExamReview = () => {
                    })()}
 
                    {/* Correct chart for "draw a chart" questions — visible only after marking */}
-                   {!scoresHidden && (() => {
+                   {showMarking && (() => {
                      const correctChart = getCorrectChartData(question);
                      if (!correctChart) return null;
                      return (
@@ -1093,7 +1099,7 @@ const ExamReview = () => {
                      );
                    })()}
 
-                    {!scoresHidden && answer?.feedback && (
+                    {showMarking && answer?.feedback && (
                       <div>
                         <div className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground mb-1.5">Examiner's note</div>
                         <div className="border border-dashed border-border rounded-md px-3 py-2 text-sm text-foreground/85 leading-snug flex items-start gap-2">
@@ -1104,7 +1110,7 @@ const ExamReview = () => {
                     )}
 
                     {/* MCQ Rationale / Insight Box — review mode only */}
-                    {!scoresHidden && isMcq && question.rationale && (
+                    {showMarking && isMcq && question.rationale && (
                       <div className="border border-dashed border-border rounded-md px-3 py-2 flex items-start gap-2.5">
                         <Lightbulb className="w-4 h-4 text-primary shrink-0 mt-0.5" />
                         <div>
@@ -1115,7 +1121,7 @@ const ExamReview = () => {
                     )}
 
                     {/* AI Explain for non-tutor exams */}
-                    {!isTutorAssigned && !scoresHidden && (
+                    {!isTutorAssigned && showMarking && (
                       <AIExplainPanel question={question} answer={answer} />
                     )}
                   </div>

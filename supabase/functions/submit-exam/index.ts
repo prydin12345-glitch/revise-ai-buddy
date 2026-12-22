@@ -147,12 +147,17 @@ serve(async (req) => {
     }
     const responseContracts = await loadResponseContracts(supabase, 'exam', questions);
 
-    // Fetch student answers including table_answers and answer_latex for math input
-    const { data: studentAnswers, error: answersError } = await supabase
+    // Switched-out drafts remain saved for the student. Never load them into marking.
+    let answerQuery = supabase
       .from('student_answers')
       .select('question_id, answer_text, answer_latex, answer_format, table_answers')
       .eq('exam_id', examId)
       .eq('student_id', user.id);
+    if (profilePlan?.choiceSections?.length)
+      answerQuery = answerQuery.in('question_id', questions.map(question => question.id));
+    const { data: studentAnswers, error: answersError } = questions.length
+      ? await answerQuery
+      : { data: [], error: null };
 
     if (answersError) {
       throw new Error('Saved answers could not be loaded. Please retry.');

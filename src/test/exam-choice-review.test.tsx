@@ -1,0 +1,83 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import ExamReview from '@/pages/ExamReview';
+import StudentExamReview from '@/pages/tutor/StudentExamReview';
+
+const review = vi.hoisted(() => {
+  const questions = [36, 36, 36, 36, 48, 48].map((marks, index) => {
+    const number = String(index + 1);
+    return {
+      id: 'q' + number, question_number: number, marks, question_type: 'written',
+      question_text: 'Discuss the topic for question ' + number + '.',
+      countsTowardsResult: ['1', '4', '6'].includes(number),
+    };
+  });
+  return {
+    questions, selectedParentIds: ['4', '6'], scoresHidden: false,
+    submission: { status: 'graded', total_score: 84, total_marks: 120, time_taken_seconds: 225 },
+    existingAnswers: [
+      { question_id: 'q1', answer_text: 'Question one answer', score: 36, is_correct: true },
+      { question_id: 'q3', answer_text: 'Retained coastal draft', score: null, is_correct: null },
+      { question_id: 'q4', answer_text: 'Question four answer', score: 0, is_correct: false },
+      { question_id: 'q6', answer_text: 'Question six answer', score: 48, is_correct: true },
+    ],
+  };
+});
+
+vi.mock('@/integrations/supabase/client', () => ({ supabase: {
+  functions: { invoke: async () => ({ data: review, error: null }) },
+  from(table: string) {
+    return {
+      select() { return this; }, eq() { return this; },
+      async single() { return { data: table === 'exams' ? { title: 'Mock' } : { display_name: 'Student' } }; },
+    };
+  },
+} }));
+vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
+vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  review.scoresHidden = false;
+});
+
+it('labels the abandoned Q3 draft and excludes it from all marking indicators and mistakes', async () => {
+  render(<MemoryRouter initialEntries={['/exam/paper/review']}><Routes>
+    <Route path="/exam/:examId/review" element={<ExamReview />} />
+  </Routes></MemoryRouter>);
+  expect(await screen.findByText('84/120')).toBeInTheDocument();
+  expect(screen.getAllByText('Not selected')).toHaveLength(3);
+  expect(screen.getByRole('button', { name: /Question 3: not selected/i })).toBeInTheDocument();
+  expect(screen.getByText('Saved draft')).toBeInTheDocument();
+  expect(screen.getByText('Retained coastal draft')).toBeInTheDocument();
+  expect(screen.queryByText('No answer provided')).not.toBeInTheDocument();
+  expect(screen.getAllByText('Mark scheme')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: /lost 1/i }));
+  expect(screen.getByText('Question four answer')).toBeInTheDocument();
+  expect(screen.queryByText('Retained coastal draft')).not.toBeInTheDocument();
+});
+
+it('still labels unselected options when grades are hidden', async () => {
+  review.scoresHidden = true;
+  render(<MemoryRouter initialEntries={['/exam/paper/review']}><Routes>
+    <Route path="/exam/:examId/review" element={<ExamReview />} />
+  </Routes></MemoryRouter>);
+  expect(await screen.findByText('Scores Hidden')).toBeInTheDocument();
+  expect(screen.getAllByText('Not selected')).toHaveLength(3);
+  expect(screen.queryByText('84/120')).not.toBeInTheDocument();
+  expect(screen.queryByText('Mark scheme')).not.toBeInTheDocument();
+});
+
+it('uses the same result and neutral labels for tutor review without showing unsubmitted drafts', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  render(<MemoryRouter initialEntries={['/exam/paper/student/learner']}><Routes>
+    <Route path="/exam/:examId/student/:studentId" element={<StudentExamReview />} />
+  </Routes></MemoryRouter>);
+  expect(await screen.findByText('84/120')).toBeInTheDocument();
+  expect(screen.getAllByText('Not selected')).toHaveLength(3);
+  expect(screen.queryByText('Retained coastal draft')).not.toBeInTheDocument();
+  expect(screen.queryByText('No answer provided')).not.toBeInTheDocument();
+  expect(screen.getByText('Question four answer')).toBeInTheDocument();
+});
