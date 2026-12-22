@@ -1,4 +1,5 @@
 import {ResponseReview} from '@/components/responses/ResponseReview';
+import {ResponseResources} from '@/components/responses/ResponseResources';
 import type {ResponseQuestionView} from '@/lib/response-view';
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
@@ -84,14 +85,10 @@ const StudentExamReview = () => {
           .eq("id", studentId)
           .single();
 
-        // Load submission
-        const { data: submission } = await supabase
-          .from("exam_submissions")
-          .select("*")
-          .eq("exam_id", examId)
-          .eq("student_id", studentId)
-          .single();
-
+        // The service enforces manager/target access and projects private keys.
+        const {data: review, error: reviewError} = await supabase.functions.invoke('get-exam-questions', {body:{examId,studentId}});
+        if (reviewError || review?.error) throw reviewError ?? new Error(review.error);
+        const submission = review?.submission;
         if (profile && submission) {
           setStudent({
             name: profile.display_name || `${profile.first_name || ""} ${profile.last_name || ""}`.trim(),
@@ -104,9 +101,6 @@ const StudentExamReview = () => {
           });
         }
 
-        // The service enforces manager/target access and projects private keys.
-        const {data: review, error: reviewError} = await supabase.functions.invoke('get-exam-questions', {body:{examId,studentId}});
-        if (reviewError || review?.error) throw reviewError ?? new Error(review.error);
         const questionsData = review?.questions;
         if (questionsData) {
           setQuestions(questionsData.map(q => ({
@@ -265,7 +259,7 @@ const StudentExamReview = () => {
                           Flagged
                         </Badge>
                       )}
-                      {answer?.isCorrect != null && (
+                      {!notSelected && answer?.isCorrect != null && (
                         answer.isCorrect ? (
                           <CheckCircle className="h-5 w-5 text-green-600" />
                         ) : (
@@ -286,7 +280,11 @@ const StudentExamReview = () => {
                   </div>
 
                   <AssessmentPhysicsFigure generationContext={paperContext} question={question} isReview isSubmitted />
-                  {question.response_definition ? <ResponseReview question={question} answerText={answer?.answerText} solutionsReleased={!!question.response_key} /> : <>
+                  {question.response_definition ? (
+                    notSelected
+                      ? <ResponseResources resources={question.response_resources} />
+                      : <ResponseReview question={question} answerText={answer?.answerText} solutionsReleased={!!question.response_key} />
+                  ) : <>
                   {/* Circuit figure panel */}
                   {(() => {
                     const circuitConfig = getCircuitConfig(question, (question as any).subject ?? '', paperContext);
@@ -300,7 +298,7 @@ const StudentExamReview = () => {
                     solutionsReleased={!!question.correctAnswer} />
 
                   {/* Student's Answer */}
-                  {(!notSelected || answer?.answerText) && <div>
+                  {!notSelected && <div>
                     <p className="text-sm font-medium text-muted-foreground mb-1">Student's Answer</p>
                     <div className="p-3 rounded-md bg-muted/50 border">
                       <p className="text-sm whitespace-pre-wrap">
@@ -310,7 +308,7 @@ const StudentExamReview = () => {
                   </div>}
 
                   {/* Correct Answer (for MCQ/short answer) */}
-                  {question.correctAnswer && (
+                  {!notSelected && question.correctAnswer && (
                     <div>
                       <p className="text-sm font-medium text-muted-foreground mb-1">Correct Answer</p>
                       <div className="p-3 rounded-md bg-green-500/10 border border-green-500/20">
@@ -321,7 +319,7 @@ const StudentExamReview = () => {
 
                   </>}
                   {/* AI Feedback */}
-                  {answer?.feedback && (
+                  {!notSelected && answer?.feedback && (
                     <div>
                       <p className="text-sm font-medium text-muted-foreground mb-1">AI Feedback</p>
                       <div className="p-3 rounded-md bg-blue-500/10 border border-blue-500/20">

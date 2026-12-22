@@ -1,6 +1,6 @@
 import {projectResponseQuestions} from '../_shared/response-service.ts';
 import {paperPlanForAttempt} from '../_shared/course-selection.ts';
-import {choiceParentIds,choiceQuestionParents,validChoiceRevision} from '../_shared/exam-question-choices.ts';
+import { choiceParentIds, choiceQuestionParents, eligibleChoiceQuestions, validChoiceRevision } from '../_shared/exam-question-choices.ts';
 import { requireExamAccess, mayReadSolutions, studentQuestion, stripSolutionData, ExamRequestError } from '../_shared/exam-access.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -12,6 +12,7 @@ const corsHeaders = {
 
 interface ExamSubmissionRow {
   submitted_at: string | null;
+  is_late: boolean | null;
   total_score: number | null;
   total_marks: number | null;
   status: string | null;
@@ -22,6 +23,7 @@ interface ExamSubmissionRow {
   marking_error: string | null;
   exam_choice_selection?: unknown;
   exam_choice_revision?: unknown;
+  exam_choice_marking?: { markCaps?: Record<string, number>; totalMarks?: number } | null;
 }
 
 serve(async (req) => {
@@ -104,15 +106,49 @@ serve(async (req) => {
     // Check if student has already submitted
     const { data: submission, error: submissionError } = await supabase
       .from('exam_submissions')
-      .select('submitted_at, total_score, total_marks, status, time_taken_seconds, time_remaining_seconds, exam_started_at, marking_started_at, marking_error' +
-        (hasChoices ? ', exam_choice_selection, exam_choice_revision' : ''))
+      .select('submitted_at, total_score, total_marks, status, is_late, time_taken_seconds, time_remaining_seconds, exam_started_at, marking_started_at, marking_error' +
+        (hasChoices ? ', exam_choice_selection, exam_choice_revision, exam_choice_marking' : ''))
       .eq('exam_id', examId)
       .eq('student_id', answerUserId)
       .maybeSingle<ExamSubmissionRow>();
     if (hasChoices && submissionError) throw new ExamRequestError(503, 'Saved question choices could not be loaded. Please retry.');
-    const selectedParentIds = hasChoices ? submission?.exam_choice_selection ?? [] : [];
+    const choicesFrozen = hasChoices && !isPreview && ['marking', 'marking_failed', 'graded'].includes(submission?.status ?? '');
+    const snapshot = choicesFrozen ? submission?.exam_choice_marking : null;
+    let selectedParentIds = hasChoices ? submission?.exam_choice_selection ?? [] : [];
     const choiceRevision = submission?.exam_choice_revision ?? 0;
     const optionalParents = new Set(choiceSections.flatMap(section => section.parentIds));
+    // The marking claim freezes question IDs, including every subpart. Derive
+    // review and retry choices from that claim, never from the drafts.
+    let sortedQuestions = questions ?? [];
+    let countedIds: Set<string> | undefined;
+    if (plan && hasChoices) {
+      if (snapshot != null) {
+        const caps = snapshot.markCaps;
+        if (!caps || typeof caps !== 'object' || Array.isArray(caps))
+          throw new ExamRequestError(503, 'The submitted question choices could not be verified.');
+        countedIds = eligibleChoiceQuestions(plan, sortedQuestions, Object.keys(caps), snapshot.totalMarks);
+        const chosen = new Set<string>();
+        for (const question of sortedQuestions) {
+          if (!countedIds.has(question.id)) continue;
+          if (caps[question.id] !== question.marks)
+            throw new ExamRequestError(503, 'The submitted question marks could not be verified.');
+          chosen.add(String(question.root_question_number));
+        }
+        selectedParentIds = [...optionalParents].filter(parent => chosen.has(parent));
+      } else {
+        // In-progress and legacy attempts have only the saved parent list.
+        const parents = choiceQuestionParents(plan, sortedQuestions);
+        if (choicesFrozen && choiceParentIds(selectedParentIds)) {
+          const chosen = new Set(selectedParentIds);
+          countedIds = new Set([...parents].filter(([, parent]) => !optionalParents.has(parent) || chosen.has(parent)).map(([id]) => id));
+        }
+      }
+      const byNumber = new Map(sortedQuestions.map(q => [q.question_number, q]));
+      sortedQuestions = plan.parts.map(part => {
+        const question = byNumber.get(part.questionNumber);
+        return {...question, topic_tag: question.topic_tag?.trim() || part.topic};
+      });
+    }
     if (!choiceParentIds(selectedParentIds) || (hasChoices && (!validChoiceRevision(choiceRevision) ||
         selectedParentIds.some((id: string) => !optionalParents.has(id)) ||
         choiceSections.some(section => section.parentIds.filter(id => selectedParentIds.includes(id)).length > section.answerCount))))
@@ -184,36 +220,34 @@ serve(async (req) => {
       });
     };
 
-    const sortedQuestions = sortQuestions(questions || []);
-    const questionParents = plan && hasChoices
-      ? choiceQuestionParents(plan, sortedQuestions) : new Map<string, string>();
-    const selectedParents = new Set<string>(selectedParentIds);
-    const choicesFrozen = hasChoices && !isPreview && ['marking', 'marking_failed', 'graded'].includes(submission?.status ?? '');
-    const counts = (questionId: string) => {
-      const parent = questionParents.get(questionId);
-      return !choicesFrozen || !parent || !optionalParents.has(parent) || selectedParents.has(parent);
-    };
+    if (!hasChoices) sortQuestions(sortedQuestions);
+    const counts = (questionId: string) => countedIds?.has(questionId) ?? true;
 
     // Preview is a presentation mode, never a permission grant.
-    const canRead = mayReadSolutions(access, submission?.status);
+    const ownAttempt = answerUserId === user.id;
+    const optionalSitting = hasChoices && !isPreview && ownAttempt && submission?.status !== 'graded';
+    const canRead = !optionalSitting && mayReadSolutions(access, submission?.status);
     const decorated = await projectResponseQuestions(supabase, 'exam', sortedQuestions, answerUserId, q => canRead && counts(q.id));
     const responseQuestions = decorated.map(q => ({
-      ...(canRead ? q : studentQuestion(q)),
+      ...(canRead && counts(q.id) ? q : studentQuestion(q)),
       ...(choicesFrozen ? {countsTowardsResult:counts(q.id)} : {}),
       ...(q.response_definition ? {response_definition:q.response_definition,response_resources:q.response_resources,
-        ...(isPreview ? {} : {response_snapshot:q.response_snapshot}),
+        ...(isPreview || (!ownAttempt && !counts(q.id)) ? {} : {response_snapshot:q.response_snapshot}),
         ...(canRead && q.response_key ? {response_key:q.response_key,response_result:q.response_result} : {})} : {}),
     }));
-    const safeAnswers = (existingAnswers || []).map((answer: any) => canRead && counts(answer.question_id) ? answer : {
-      ...answer, score: null, feedback: null, is_correct: null,
-    });
+    const safeAnswers = (existingAnswers || [])
+      .filter(answer => ownAttempt || counts(answer.question_id))
+      .map(answer => canRead && counts(answer.question_id) ? answer : {
+        ...answer, score: null, feedback: null, is_correct: null,
+      });
     const safeSubmission = submission ? {...submission,
       total_score: canRead ? submission.total_score : null,
-      total_marks: canRead ? submission.total_marks : null,
+      total_marks: canRead ? snapshot?.totalMarks ?? submission.total_marks : null,
     } : null;
     if (safeSubmission && hasChoices) {
       delete safeSubmission.exam_choice_selection;
       delete safeSubmission.exam_choice_revision;
+      delete safeSubmission.exam_choice_marking;
     }
 
     return new Response(JSON.stringify({ 

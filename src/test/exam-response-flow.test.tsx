@@ -5,8 +5,8 @@ import ExamInProgress from '@/pages/ExamInProgress';
 import { sanitiseQuestionText } from '../../supabase/functions/_shared/plain-notation';
 const fixture = vi.hoisted(() => ({
     existing: [] as any[], writes: [] as any[], calls: [] as string[], fail: false, owner: false,
-    text: 'The sugar is [ BLANK ].', choicePaper: false, failChoice: false, failSubmit: false,
-    selectedParentIds: [] as string[], choiceRevision: 0,
+    text: 'The sugar is [ BLANK ].', choicePaper: false as false | 'History' | 'Geography', failChoice: false, failSubmit: false, freezeOnFailure: false, frozen: false,
+    selectedParentIds: [] as string[], choiceRevision: 0, choiceDelay: null as Promise<void> | null,
     choiceWrites: [] as { selectedParentIds: string[]; expectedRevision: number }[],
     submissions: [] as { examId: string; expectedChoiceRevision?: number }[],
     timer: null as { enabled: boolean; duration_minutes: number; time_remaining_seconds: number } | null,
@@ -21,19 +21,36 @@ const choiceQuestions = [
 ].map(question => ({ ...question, question_type: 'written' }));
 const choiceSections = [{ id: 'b', title: 'Section B', answerCount: 2, parentIds: ['2', '3', '4'] }];
 
+const geographyQuestions = [
+    { id: 'q1', question_number: '1', marks: 36, topic_tag: 'Water and carbon cycles', question_text: 'Describe the water cycle.' },
+    { id: 'q2', question_number: '2', marks: 36, topic_tag: 'Hot desert landscapes', question_text: 'Explain desert formation.' },
+    { id: 'q3a', question_number: '3(a)', marks: 4, topic_tag: 'Coastal landscapes', question_text: 'Describe coastal processes.', figure_urls: ['/fixtures/coast.png'] },
+    { id: 'q3b', question_number: '3(b)', marks: 32, topic_tag: 'Coastal landscapes', question_text: 'Assess coastal management.' },
+    { id: 'q4', question_number: '4', marks: 36, topic_tag: 'Glacial landscapes', question_text: 'Explain glacial erosion.' },
+    { id: 'q5', question_number: '5', marks: 48, topic_tag: 'Hazards', question_text: 'Assess volcanic hazards.\n| Site | Eruptions |\n|---|---|\n| Island A | 17 |' },
+    { id: 'q6', question_number: '6', marks: 48, topic_tag: 'Ecosystems under stress', question_text: 'Explain ecosystem change.' },
+].map(question => ({ ...question, root_question_number: question.question_number[0], question_type: 'written',
+    correct_answer: 'Private solution', mark_scheme: 'Private marking guide', hint: 'Private hint' }));
+const geographySections = [
+    { ...choiceSections[0], answerCount: 1 },
+    { id: 'c', title: 'Section C', answerCount: 1, parentIds: ['5', '6'] },
+];
+
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
         auth: { getUser: async () => ({ data: { user: { id: 'student' } }, error: null }), getSession: async () => ({ data: { session: null } }) },
         from(table: string) { const q: any = {}; for (const k of ['select', 'eq', 'ilike', 'single', 'maybeSingle', 'order'])
-            q[k] = () => q; q.then = (resolve: any) => Promise.resolve({ data: table === 'exams' ? { subject_id: fixture.choicePaper ? 'History' : 'Biology', title: 'Response test' } : null, error: null }).then(resolve); return q; },
+            q[k] = () => q; q.then = (resolve: any) => Promise.resolve({ data: table === 'exams' ? { subject_id: fixture.choicePaper || 'Biology', title: 'Response test' } : null, error: null }).then(resolve); return q; },
         functions: { invoke: async (name: string, args: any) => {
                 fixture.calls.push(name);
                 if (name === 'get-exam-questions') {
                     return { data: {
-                        questions: fixture.choicePaper ? [...choiceQuestions] : [{ id: 'q1', question_number: '1', question_type: 'written', question_text: fixture.text, marks: 1 }],
-                        existingAnswers: fixture.existing, submission: { status: 'in_progress' }, isTeacher: fixture.owner,
+                        questions: fixture.choicePaper === 'Geography' ? [...geographyQuestions] : fixture.choicePaper ? [...choiceQuestions] : [{ id: 'q1', question_number: '1', question_type: 'written', question_text: fixture.text, marks: 1 }],
+                        existingAnswers: fixture.existing, submission: { status: fixture.frozen ? 'marking_failed' : 'in_progress', exam_started_at: '2026-03-10T12:00:00Z' }, isTeacher: fixture.owner,
                         timer: fixture.timer,
                         ...(fixture.choicePaper ? {
-                            choiceSections, choiceTotalMarks: 80, selectedParentIds: fixture.selectedParentIds,
+                            choiceSections: fixture.choicePaper === 'Geography' ? geographySections : choiceSections,
+                            choiceTotalMarks: fixture.choicePaper === 'Geography' ? 120 : 80,
+                            selectedParentIds: fixture.selectedParentIds,
                             choiceRevision: fixture.choiceRevision,
                         } : {}),
                     }, error: null };
@@ -41,6 +58,7 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: {
                 if (name === 'question-response' && args.body.action === 'save_exam_choices') {
                     const { selectedParentIds, expectedRevision } = args.body;
                     fixture.choiceWrites.push({ selectedParentIds, expectedRevision });
+                    if (fixture.choiceDelay) await fixture.choiceDelay;
                     if (fixture.failChoice) return { data: null, error: new Error('network') };
                     const conflict = expectedRevision !== fixture.choiceRevision;
                     if (!conflict) {
@@ -58,9 +76,15 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: {
                     fixture.existing = fixture.existing.filter(answer => answer.question_id !== args.body.questionId);
                     fixture.existing.push({ question_id: args.body.questionId, answer_text: args.body.answerText });
                 }
+                if (name === 'save-exam-progress' && fixture.timer && typeof args.body.timeRemainingSeconds === 'number') {
+                    fixture.timer.time_remaining_seconds = args.body.timeRemainingSeconds;
+                }
                 if (name === 'submit-exam') {
                     fixture.submissions.push(args.body);
-                    if (fixture.failSubmit) return { data: null, error: new Error('network') };
+                    if (fixture.failSubmit) {
+                        fixture.frozen = fixture.freezeOnFailure;
+                        return { data: null, error: new Error('network') };
+                    }
                 }
                 return { data: { success: true }, error: null };
             } }
@@ -73,7 +97,7 @@ vi.stubGlobal('ResizeObserver', class {
 });
 Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
 Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
-const open = () => render(<MemoryRouter initialEntries={['/exam/exam1']}><Routes><Route path="/exam/:examId" element={<ExamInProgress />}/><Route path="/exam/:examId/review" element={<div>Exam review</div>}/><Route path="/my-exams" element={<div>My exams</div>}/></Routes></MemoryRouter>);
+const open = (path = '/exam/exam1') => render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/exam/:examId" element={<ExamInProgress />}/><Route path="/exam/:examId/review" element={<div>Exam review</div>}/><Route path="/my-exams" element={<div>My exams</div>}/></Routes></MemoryRouter>);
 afterEach(() => {
     cleanup();
     fixture.existing = [];
@@ -84,6 +108,9 @@ afterEach(() => {
     fixture.text = 'The sugar is [ BLANK ].';
     fixture.choicePaper = false;
     fixture.failChoice = false;
+    fixture.frozen = false;
+    fixture.freezeOnFailure = false;
+    fixture.choiceDelay = null;
     fixture.failSubmit = false;
     fixture.choiceWrites = [];
     fixture.selectedParentIds = [];
@@ -131,6 +158,8 @@ it('opens a paper straight into sitting mode for the person who made it', async 
     open();
     fireEvent.change(await screen.findByPlaceholderText('answer'), { target: { value: 'glucose' } });
     expect(screen.queryByText('Student Mode')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'View or change choices' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Current exam route' })).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: /Submit exam/i })[0]);
     fireEvent.click(await screen.findByRole('button', { name: /Yes, submit|Submit now|Submit exam/i }));
     await waitFor(() => expect(fixture.writes.some(x => x.answerText === '{"blank_0":"glucose"}')).toBe(true));
@@ -179,22 +208,46 @@ it('retains a text answer when a blur save fails without an unhandled rejection'
     expect(fixture.calls).not.toContain('submit-exam');
 });
 
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const click = (name: string | RegExp) => fireEvent.click(button(name));
+const routeNav = () => screen.getByRole('navigation', { name: 'Current exam route' });
+function expectRoute(...ids: number[]) {
+    expect(within(routeNav()).getAllByRole('button').map(b => b.textContent)).toEqual(ids.map(id => `Q${id}`));
+}
+function preview(id: number) {
+    const view = button(new RegExp(`^View Question ${id}\\b`));
+    fireEvent.click(view);
+    expect(view).toHaveAttribute('aria-current', 'true');
+    return within(screen.getByRole('region', { name: 'Read-only question preview' }));
+}
+async function choose(id: number) {
+    preview(id);
+    click(`Choose Question ${id}`);
+    await waitFor(() => expect(button(`Answer Q${id}`)).toBeEnabled());
+}
+async function showChoices() {
+    click('View or change choices');
+    await screen.findByRole('navigation', { name: 'Current exam route' });
+}
+
 it('counts whole question groups for a History-style paper and submits its saved selection revision', async () => {
-    fixture.choicePaper = true;
+    fixture.choicePaper = 'History';
     sessionStorage.setItem('exam:exam1:user:student:draft:q4', JSON.stringify({
         version: 1, examId: 'exam1', ownerId: 'student', draft: { version: 1, text: { finalAnswer: 'Old draft' } },
     }));
     open();
-    expect(await screen.findByText(/Choose 2 of 3 questions to answer/)).toBeInTheDocument();
-    expect(screen.getByText('3 required')).toBeInTheDocument();
+    expect(await screen.findByText(/Choose two · 0 of 2 selected/)).toBeInTheDocument();
+    await choose(2);
+    await choose(3);
+    preview(4);
+    expect(screen.queryByRole('button', { name: 'Choose Question 4' })).toBeNull();
+    expect(button('Replace Q2 with Q4')).toBeEnabled();
+    expect(button('Replace Q3 with Q4')).toBeEnabled();
+    expectRoute(1, 2, 3);
+    click('Answer Question 1');
+    expect(await screen.findByText('3 required')).toBeInTheDocument();
     expect(screen.getByText('0 answered')).toBeInTheDocument();
     expect(screen.getByText(/80 marks/)).toBeInTheDocument();
-    for (const number of [2, 3]) {
-        const choice = screen.getByRole('button', { name: `Choose question ${number}` });
-        fireEvent.click(choice);
-        await waitFor(() => expect(choice).toHaveAttribute('aria-pressed', 'true'));
-    }
-    expect(screen.getByRole('button', { name: 'Choose question 4' })).toBeDisabled();
     expect(fixture.choiceWrites).toEqual([
         { selectedParentIds: ['2'], expectedRevision: 0 },
         { selectedParentIds: ['2', '3'], expectedRevision: 1 },
@@ -202,14 +255,14 @@ it('counts whole question groups for a History-style paper and submits its saved
 
     fireEvent.change(screen.getByPlaceholderText('Type your answer here…'), { target: { value: 'Interpretations answer' } });
     expect(screen.getByText('1 answered')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Next section/ }));
+    click('Next question');
     await screen.findByText('Assess their long-term significance.');
     const [partA, partB] = screen.getAllByPlaceholderText('Type your answer here…');
     fireEvent.change(partA, { target: { value: 'Impact answer' } });
     expect(screen.getByText('1 answered')).toBeInTheDocument();
     fireEvent.change(partB, { target: { value: 'Significance answer' } });
     expect(screen.getByText('2 answered')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Next section/ }));
+    click('Next question');
     await screen.findByText('Assess the role of political opposition.');
     fireEvent.change(screen.getByPlaceholderText('Type your answer here…'), { target: { value: 'Opposition answer' } });
     expect(screen.getByText('3 answered')).toBeInTheDocument();
@@ -223,34 +276,33 @@ it('counts whole question groups for a History-style paper and submits its saved
 });
 
 it('restores a failed selection after reload and lets a student switch one saved alternative', async () => {
-    fixture.choicePaper = true;
+    fixture.choicePaper = 'History';
     fixture.failChoice = true;
     fixture.selectedParentIds = ['2'];
     fixture.choiceRevision = 3;
     const view = open();
-    fireEvent.click(await screen.findByRole('button', { name: 'Choose question 3' }));
+    await screen.findByRole('navigation', { name: 'Current exam route' });
+    preview(3);
+    click('Choose Question 3');
     expect(await screen.findByRole('button', { name: 'Retry saving choices' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Choose question 3' })).toHaveAttribute('aria-pressed', 'false');
+    expectRoute(1, 2);
     view.unmount();
     fixture.failChoice = false;
     open();
-    const question3 = await screen.findByRole('button', { name: 'Choose question 3' });
-    await waitFor(() => expect(question3).toHaveAttribute('aria-pressed', 'true'));
-    expect(screen.getByRole('button', { name: 'Choose question 4' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Choose question 2' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose question 4' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Choose question 4' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose question 4' })).toHaveAttribute('aria-pressed', 'true'));
+    await waitFor(() => expectRoute(1, 2, 3));
+    preview(4);
+    click('Replace Q2 with Q4');
+    await waitFor(() => expect(button('Answer Q4')).toBeEnabled());
+    expectRoute(1, 3, 4);
     expect(fixture.choiceWrites).toEqual([
         { selectedParentIds: ['2', '3'], expectedRevision: 3 },
         { selectedParentIds: ['2', '3'], expectedRevision: 3 },
-        { selectedParentIds: ['3'], expectedRevision: 4 },
-        { selectedParentIds: ['3', '4'], expectedRevision: 5 },
+        { selectedParentIds: ['3', '4'], expectedRevision: 4 },
     ]);
 });
 
 it('submits the current saved choice revision when the timer expires with a slot unused', async () => {
-    fixture.choicePaper = true;
+    fixture.choicePaper = 'History';
     fixture.selectedParentIds = ['2'];
     fixture.choiceRevision = 4;
     fixture.timer = { enabled: true, duration_minutes: 150, time_remaining_seconds: 1 };
@@ -261,24 +313,233 @@ it('submits the current saved choice revision when the timer expires with a slot
 });
 
 it('keeps an expired choice paper locked after a failed auto-submission and reload', async () => {
-    fixture.choicePaper = true;
+    fixture.choicePaper = 'History';
     fixture.failSubmit = true;
     fixture.selectedParentIds = ['2'];
     fixture.choiceRevision = 4;
     fixture.timer = { enabled: true, duration_minutes: 150, time_remaining_seconds: 1 };
     const view = open();
     await waitFor(() => expect(fixture.submissions).toHaveLength(1), { timeout: 3500 });
-    expect(await screen.findByRole('button', { name: 'Choose question 3' })).toBeDisabled();
+    expect(await screen.findByText(/Time is up/i)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Read-only question preview' })).toBeNull();
     expect(sessionStorage.getItem('exam:exam1:user:student:choice-time-expired')).toBe('true');
     view.unmount();
     fixture.failSubmit = false;
     fixture.timer.time_remaining_seconds = 30;
     open();
-    expect(await screen.findByRole('button', { name: 'Choose question 3' })).toBeDisabled();
+    expect(await screen.findByText(/Time is up/i)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Read-only question preview' })).toBeNull();
     expect(await screen.findByText('Exam review', {}, { timeout: 3500 })).toBeInTheDocument();
     expect(fixture.submissions).toMatchObject([
         { examId: 'exam1', expectedChoiceRevision: 4 },
         { examId: 'exam1', expectedChoiceRevision: 4 },
     ]);
     expect(sessionStorage.getItem('exam:exam1:user:student:choice-time-expired')).toBeNull();
+});
+
+it('previews every Geography alternative before choosing, while the clock runs, then submits the unchanged route', async () => {
+    fixture.choicePaper = 'Geography';
+    fixture.timer = { enabled: true, duration_minutes: 150, time_remaining_seconds: 8950 };
+    open();
+    expect(await screen.findByText('Read the options before you choose')).toBeInTheDocument();
+    expect(screen.getByText('2:29:10')).toBeInTheDocument();
+    for (const id of [2, 3, 4, 5, 6]) {
+        const panel = preview(id);
+        const parts = geographyQuestions.filter(question => question.root_question_number === String(id));
+        expect(panel.getByRole('heading')).toHaveTextContent(parts[0].topic_tag);
+        expect(panel.getByText(/Not selected/)).toHaveTextContent(id < 5 ? '36 marks' : '48 marks');
+        parts.forEach((question, index) => {
+            if (index > 0) click('Next part');
+            expect(panel.getByText(question.question_text.split('\n')[0])).toBeInTheDocument();
+            if (question.id === 'q3a') expect(panel.getByRole('img', { name: 'Figure 1' })).toHaveAttribute('src', '/fixtures/coast.png');
+            if (question.id === 'q5') expect(panel.getByRole('table')).toHaveTextContent(/Site.*Eruptions.*Island A.*17/);
+            expect(panel.queryByRole('textbox')).toBeNull();
+            expect(panel.queryByText(/Private/)).toBeNull();
+        });
+        expectRoute(1);
+    }
+    expect(fixture.choiceWrites).toEqual([]);
+    expect(fixture.writes).toEqual([]);
+    expect(await screen.findByText(/^2:29:0\d$/, {}, { timeout: 2500 })).toBeInTheDocument();
+
+    click('Go to Q1');
+    await screen.findByText('Describe the water cycle.');
+    expect(screen.queryByRole('button', { name: 'Next question' })).toBeNull();
+    await showChoices();
+    await choose(3);
+    await choose(6);
+    expectRoute(1, 3, 6);
+    click('Answer Question 1');
+    await screen.findByText('Describe the water cycle.');
+    click('Next question');
+    await screen.findByText('Describe coastal processes.');
+    fireEvent.change(screen.getAllByPlaceholderText('Type your answer here…')[0], { target: { value: 'Waves break on the shore.' } });
+    click('Next question');
+    await screen.findByText('Explain ecosystem change.');
+    click('Previous question');
+    expect(await screen.findByDisplayValue('Waves break on the shore.')).toBeInTheDocument();
+    click('End Exam Early');
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent(/Q1.*Q3.*Q6/);
+    expect(dialog).toHaveTextContent(/120 marks/);
+    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    await screen.findByText('Exam review');
+    expect(fixture.selectedParentIds).toEqual(['3', '6']);
+    expect(fixture.submissions).toMatchObject([{ examId: 'exam1', expectedChoiceRevision: 2 }]);
+    expect(fixture.writes.some(write => write.questionId === 'q3a' && write.answerText === 'Waves break on the shore.')).toBe(true);
+});
+
+it('switches optional Geography questions without dropping drafts, and waits for a final switch before submission', async () => {
+    fixture.choicePaper = 'Geography';
+    fixture.timer = { enabled: true, duration_minutes: 150, time_remaining_seconds: 4200 };
+    const view = open();
+    await screen.findByRole('navigation', { name: 'Current exam route' });
+    await choose(3);
+    await choose(6);
+    click('Answer Question 3');
+    await screen.findByText('Describe coastal processes.');
+    fireEvent.change(screen.getAllByPlaceholderText('Type your answer here…')[0], { target: { value: 'Coastal draft' } });
+    await showChoices();
+    const panel = preview(4);
+    expect(panel.getByText(/Not selected/)).toBeInTheDocument();
+    expect(button(/View Question 3/)).toHaveTextContent(/Selected.*Draft saved/);
+    expectRoute(1, 3, 6);
+    expect(fixture.choiceWrites).toHaveLength(2);
+    click('Switch to Question 4');
+    expect(await screen.findByText(/Q3 draft is saved/)).toHaveTextContent(/won’t be marked unless you switch back/);
+    expectRoute(1, 4, 6);
+    expect(fixture.existing).toContainEqual({ question_id: 'q3a', answer_text: 'Coastal draft' });
+
+    // The timer on the server may lag the just-saved choice when a tab refreshes.
+    const remaining = (await screen.findByText(/^1:09:\d\d$/, {}, { timeout: 2500 })).textContent!;
+    fireEvent(window, new Event('beforeunload'));
+    view.unmount();
+    fixture.timer.time_remaining_seconds = 4200;
+    open();
+    await screen.findByRole('navigation', { name: 'Current exam route' });
+    expect(screen.getByText(remaining)).toBeInTheDocument();
+    expectRoute(1, 4, 6);
+    preview(3);
+    expect(screen.queryByDisplayValue('Coastal draft')).toBeNull();
+    click('Switch to Question 3');
+    await waitFor(() => expect(button('Answer Q3')).toBeEnabled());
+    click('Answer Q3');
+    expect(await screen.findByDisplayValue('Coastal draft')).toBeInTheDocument();
+
+    await showChoices();
+    preview(4);
+    let resolve!: () => void;
+    fixture.choiceDelay = new Promise(done => { resolve = done; });
+    fixture.writes = [];
+    click('Switch to Question 4');
+    click('Submit exam');
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent(/Q1.*Q4.*Q6/);
+    expect(dialog).toHaveTextContent(/120 marks/);
+    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    await waitFor(() => expect(fixture.choiceWrites).toHaveLength(5));
+    expect(fixture.submissions).toEqual([]);
+    resolve();
+    await screen.findByText('Exam review');
+    expect(fixture.selectedParentIds).toEqual(['4', '6']);
+    expect(fixture.submissions).toMatchObject([{ examId: 'exam1', expectedChoiceRevision: 5 }]);
+    expect(fixture.writes.map(write => write.questionId)).not.toContain('q3a');
+});
+
+it('shows a failed switch instead of submitting the old Geography option, even with Submit already confirmed', async () => {
+    fixture.choicePaper = 'Geography';
+    fixture.selectedParentIds = ['3', '6'];
+    fixture.choiceRevision = 2;
+    fixture.failChoice = true;
+    let resolve!: () => void;
+    fixture.choiceDelay = new Promise(done => { resolve = done; });
+    open();
+    await screen.findByRole('navigation', { name: 'Current exam route' });
+    preview(4);
+    click('Switch to Question 4');
+    click('Submit exam');
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    resolve();
+    expect(await screen.findByRole('button', { name: 'Retry saving choices' })).toBeEnabled();
+    expectRoute(1, 3, 6);
+    expect(fixture.choiceWrites).toHaveLength(1);
+    expect(fixture.submissions).toEqual([]);
+    fixture.failChoice = false;
+    click('Retry saving choices');
+    await waitFor(() => expectRoute(1, 4, 6));
+    expect(fixture.submissions).toEqual([]);
+});
+
+it('flags missing Geography choices and allows incomplete submission without filling gaps', async () => {
+    fixture.choicePaper = 'Geography';
+    open();
+    await screen.findByRole('navigation', { name: 'Current exam route' });
+    await choose(6);
+    preview(2);
+    click('Submit exam');
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Q1 → Q6');
+    expect(dialog).toHaveTextContent('120 marks');
+    expect(dialog).toHaveTextContent(/Section B.*None selected.*1 required choice missing/);
+    expect(dialog).toHaveTextContent(/Section C.*Q6/);
+    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    await screen.findByText('Exam review');
+    expect(fixture.selectedParentIds).toEqual(['6']);
+    expect(fixture.choiceWrites).toHaveLength(1);
+    expect(fixture.submissions).toMatchObject([{ examId: 'exam1', expectedChoiceRevision: 1 }]);
+});
+
+it('keeps an explicit teacher preview read-only and lets the teacher read compulsory questions', async () => {
+    fixture.choicePaper = 'History';
+    fixture.owner = true;
+    open('/exam/exam1?mode=preview');
+    await screen.findByRole('navigation', { name: 'Current exam route' });
+    preview(4);
+    expect(screen.queryByRole('button', { name: 'Choose Question 4' })).toBeNull();
+    click('Go to Q1');
+    expect(await screen.findByText('Evaluate the three interpretations.')).toBeVisible();
+    expect(screen.getByPlaceholderText('Type your answer here…')).toBeDisabled();
+    await showChoices();
+    expect(fixture.choiceWrites).toEqual([]);
+    expect(fixture.writes).toEqual([]);
+});
+
+it('carries the provisional timer across the first refresh and rejects a different choice revision before saving responses', async () => {
+    fixture.choicePaper = 'History';
+    fixture.timer = { enabled: true, duration_minutes: 150, time_remaining_seconds: 9000 };
+    sessionStorage.setItem('exam:exam1:user:student:timer:start', '8400');
+    open();
+    expect(await screen.findByText('2:20:00')).toBeVisible();
+    expect(sessionStorage.getItem('exam:exam1:user:student:timer:start')).toBeNull();
+    await choose(2);
+    fixture.choiceRevision++;
+    fixture.selectedParentIds = ['3'];
+    click('Submit exam');
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reload choices' }));
+    await waitFor(() => expectRoute(1, 3));
+    expect(fixture.submissions).toEqual([]);
+    expect(fixture.writes).toEqual([]);
+});
+
+it('keeps the submitted route locked if the marking response fails after the server froze it', async () => {
+    fixture.choicePaper = 'Geography';
+    fixture.selectedParentIds = ['4', '6'];
+    fixture.choiceRevision = 5;
+    fixture.failSubmit = true;
+    fixture.freezeOnFailure = true;
+    open();
+    await screen.findByRole('navigation', { name: 'Current exam route' });
+    click('Submit exam');
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    expect(await screen.findByText('Marking interrupted')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Switch to/ })).toBeNull();
+    fixture.failSubmit = false;
+    click('Retry submission');
+    await screen.findByText('Exam review');
+    expect(fixture.submissions.map(s => s.expectedChoiceRevision)).toEqual([5, 5]);
+    expect(fixture.choiceWrites).toEqual([]);
 });

@@ -1,6 +1,9 @@
 import {unifiedPlottingData} from '@/lib/ocr-unified-plotting';
 import {useResponseDrafts} from '@/hooks/useResponseDrafts';
 import {useExamQuestionChoices} from '@/hooks/useExamQuestionChoices';
+import { ExamChoicesScreen } from "@/components/exam/ExamChoicesScreen";
+import { ResponseInput } from "@/components/responses/ResponseInput";
+import { ResponseResources } from "@/components/responses/ResponseResources";
 import {ResponseEditor} from '@/components/responses/ResponseEditor';
 import type {ResponseQuestionView} from '@/lib/response-view';
 import {useLegacyResponseState} from '@/hooks/useLegacyResponseState';
@@ -32,7 +35,7 @@ import {
 } from "@/components/nuclear/nuclear-equation-detector";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Clock, Check, Circle, AlertCircle, Menu, ChevronLeft, ChevronRight, Calculator, Send, Flag, BookOpen, ChevronDown, ChevronUp } from "lucide-react";
+import { Loader2, Clock, Check, Circle, AlertCircle, Menu, ChevronLeft, ChevronRight, Calculator, Save, Send, Flag, BookOpen, ChevronDown, ChevronUp } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { ResourcePack, ResourceItem } from "@/components/practice/ResourcePackUploader";
@@ -153,6 +156,7 @@ interface Question extends ResponseQuestionView {
   question_type: string;
   question_text: string;
   marks: number;
+  topic_tag?: string | null;
   root_question_number?: string | null;
   options?: string[];
   figure_urls?: string[];
@@ -162,7 +166,7 @@ interface Question extends ResponseQuestionView {
   question_latex?: string;
 }
 
-const questionParent = (question: Question) => question.root_question_number ?? question.question_number;
+const questionParent = (question: Question) => String(question.root_question_number ?? question.question_number);
 const choiceExpiryKey = (examId: string, ownerId: string) => `exam:${examId}:user:${ownerId}:choice-time-expired`;
 
 const ExamInProgress = () => {
@@ -218,7 +222,11 @@ const ExamInProgress = () => {
   const [isMobileLayout, setIsMobileLayout] = useState(
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false
   );
-  const [currentPage, setCurrentPage] = useState(0);
+  const [page, setPage] = useState(0);
+  const [showChoices, setShowChoices] = useState(true);
+  const [answering, setAnswering] = useState<string>();
+  const [openingChoices, setOpeningChoices] = useState(false);
+  const pageHeading = useRef<HTMLHeadingElement>(null);
   const [flaggedQuestions, setFlaggedQuestions] = useState<Set<string>>(new Set());
   const [hideNavigation, setHideNavigation] = useState(false);
   const [existingAnswers, setExistingAnswers] = useState<any[]>([]);
@@ -251,6 +259,7 @@ const ExamInProgress = () => {
   ),[examId]);
   const startTime = useRef<number>(Date.now());
   const remainingTime = useRef(0);
+  const choiceTimerKey = useRef<string>();
   const autoSubmitNow = useRef<() => void>(() => {});
   const timerInterval = useRef<NodeJS.Timeout | null>(null);
   const [showSelfMarkReview, setShowSelfMarkReview] = useState(false);
@@ -429,12 +438,15 @@ const ExamInProgress = () => {
 
   useEffect(() => {
     let active = true;
-    setCurrentPage(0);
+    setPage(0);
+    setShowChoices(true);
+    setAnswering(undefined);
     choices.reset();
     setChoiceTotalMarks(null);
     setChoiceReloadRequired(false);
     setTimerEnabled(false);
     setIsAutoSubmit(false);
+    choiceTimerKey.current = undefined;
     remainingTime.current = 0;
     void loadQuestions(() => active);
     return () => {
@@ -462,6 +474,10 @@ const ExamInProgress = () => {
         }
         remainingTime.current = Math.max(0, prev - 1);
         setTimeRemaining(remainingTime.current);
+        // The progress save may not reach the server before a refresh.
+        if (choiceTimerKey.current) {
+          try { sessionStorage.setItem(choiceTimerKey.current, String(remainingTime.current)); } catch { /* Server timer is still saved. */ }
+        }
         if (prev <= 1) {
           if (timerInterval.current) clearInterval(timerInterval.current);
           const lastSaved = Number(localStorage.getItem(`exam_${examId}_last_saved`) ?? 0);
@@ -618,7 +634,8 @@ const ExamInProgress = () => {
         return [main, subDot, letter, roman];
       };
 
-      const sortedQuestions = (data.questions || []).sort((a: Question, b: Question) => {
+      // Optional papers already arrive in saved plan order, including their subparts.
+      const sortedQuestions = data.choiceSections?.length ? data.questions : (data.questions || []).sort((a: Question, b: Question) => {
         const aParts = parseQuestionNumber(a.question_number);
         const bParts = parseQuestionNumber(b.question_number);
         
@@ -681,14 +698,25 @@ const ExamInProgress = () => {
         // Check if localStorage data is stale (> 1 hour old)
         const isStale = lastSaved > 0 && (Date.now() - lastSaved > 3600000);
         
-        // Priority: Backend > Fresh LocalStorage > Full Duration
-        let choiceTimerExpired = false;
+        let initialTime = data.timer.time_remaining_seconds ?? (!isStale && localStorageTime > 0 ? localStorageTime : null) ?? data.timer.duration_minutes * 60;
         if (choices.savedRevision() !== undefined && examId) {
-          try { choiceTimerExpired = sessionStorage.getItem(choiceExpiryKey(examId, responseUser.id)) === 'true'; } catch { /* Use the saved time. */ }
+          const timerPrefix = `exam:${examId}:user:${responseUser.id}:timer:`;
+          choiceTimerKey.current = timerPrefix + (data.submission?.exam_started_at ?? 'start');
+          try {
+            // On the first visit the submission is created after this read. Carry the
+            // provisional clock across the first refresh once its start ID is known.
+            const provisional = timerPrefix + 'start';
+            const local = sessionStorage.getItem(choiceTimerKey.current) ?? sessionStorage.getItem(provisional);
+            if (local && /^\d+$/.test(local)) initialTime = Math.min(initialTime, Number(local));
+            if (choiceTimerKey.current !== provisional) {
+              sessionStorage.setItem(choiceTimerKey.current, String(initialTime));
+              sessionStorage.removeItem(provisional);
+            }
+            if (sessionStorage.getItem(choiceExpiryKey(examId, responseUser.id)) === 'true') initialTime = 0;
+          } catch { /* Use the saved time. */ }
+          if (initialTime === 0) setIsAutoSubmit(true);
         }
-        const initialTime = choiceTimerExpired ? 0 : (data.timer.time_remaining_seconds ?? (!isStale && localStorageTime > 0 ? localStorageTime : null)) ?? (data.timer.duration_minutes * 60);
-        if (initialTime === 0 && choices.savedRevision() !== undefined) setIsAutoSubmit(true);
-        
+
         // Detect if this is a resume
         const isResume = data.timer.time_remaining_seconds && 
                          data.timer.time_remaining_seconds < (data.timer.duration_minutes * 60);
@@ -856,7 +884,7 @@ const ExamInProgress = () => {
             body: { 
               examId, 
               timeRemainingSeconds: data.timer?.enabled 
-                ? (data.timer.duration_minutes * 60) 
+                ? remainingTime.current
                 : null 
             }
           });
@@ -1023,6 +1051,18 @@ const ExamInProgress = () => {
       const context=(error as any).context;
       const body=context instanceof Response ? await context.clone().json().catch(()=>null) : null;
       if (body?.choiceConflict) setChoiceReloadRequired(true);
+      else if (expectedChoiceRevision !== undefined) {
+        // A failed marking call may already have frozen the paper. Keep that
+        // sitting locked for retry, even if the submit response was lost.
+        try {
+          const { data: saved } = await supabase.functions.invoke('get-exam-questions', { body: { examId } });
+          if (saved?.submission?.status === 'graded') return { success: true, alreadyGraded: true };
+          if (['marking', 'marking_failed'].includes(saved?.submission?.status)) {
+            setSubmission(saved.submission);
+            setTimerEnabled(false);
+          }
+        } catch { /* The next submission checks the saved status again. */ }
+      }
       throw new Error(body?.error ?? 'Marking could not finish. Please retry shortly.');
     }
     if(!data?.success)throw new Error(data?.error ?? 'Marking did not finish.');
@@ -1034,6 +1074,10 @@ const ExamInProgress = () => {
     submitting.current = true;
     setIsSubmitting(true);
     try {
+      if (choices.savedRevision() !== undefined && !choiceLocked) {
+        if (choiceReloadRequired) throw new Error('Reload your saved choices before submitting.');
+        await choices.waitForSave();
+      }
       // Resolve an earlier successful/timed-out attempt before writing any more answers.
       const {data: latest,error: latestError} = await supabase.functions.invoke('get-exam-questions',{body:{examId}});
       if(latestError)throw new Error('Could not verify submission status. Your current work remains on this page. Please retry.');
@@ -1047,10 +1091,14 @@ const ExamInProgress = () => {
         throw new Error('This paper is already being marked. Please wait, then check its status.');
       const hasChoiceLayout = choices.savedRevision() !== undefined;
       const frozenChoices = hasChoiceLayout && (retrySavedAttempt || latest.submission?.status === 'marking_failed');
-      if (!frozenChoices) await choices.flush();
       const expectedChoiceRevision = frozenChoices ? latest.choiceRevision : choices.savedRevision();
       if (hasChoiceLayout && (typeof expectedChoiceRevision !== 'number' || !Number.isSafeInteger(expectedChoiceRevision) || expectedChoiceRevision < 0))
         throw new Error('Could not verify the saved question choices. Please reopen the exam before submitting.');
+
+      if (hasChoiceLayout && !frozenChoices && latest.choiceRevision !== expectedChoiceRevision) {
+        setChoiceReloadRequired(true);
+        throw new Error('Your saved choices changed in another tab. Reload them before submitting.');
+      }
 
       // 1. Clear any pending debounced saves
       Object.keys(saveTimeouts.current).forEach(questionId => {
@@ -1075,14 +1123,20 @@ const ExamInProgress = () => {
       if(saved.some(result => result === false))throw new Error('Some answers could not be saved. Retry before submitting.');
 
       // 3. Submit once, passing self-mark scores for drawing questions
-      const scoresPayload = selfMarkScoresOverride ?? selfMarkScores;
+      const scores = selfMarkScoresOverride ?? selfMarkScores;
+      const scoresPayload = hasChoiceLayout
+        ? Object.fromEntries(includedQuestions.filter(q => q.id in scores).map(q => [q.id, scores[q.id]]))
+        : scores;
       const data = await submitExamWithRetry(scoresPayload, expectedChoiceRevision);
 
       // 4. Clear localStorage timer state
       localStorage.removeItem(`exam_${examId}_time_remaining`);
       localStorage.removeItem(`exam_${examId}_last_saved`);
       if (hasChoiceLayout && examId && responseOwner.current) {
-        try { sessionStorage.removeItem(choiceExpiryKey(examId, responseOwner.current)); } catch { /* Submission has succeeded. */ }
+        try {
+          sessionStorage.removeItem(choiceExpiryKey(examId, responseOwner.current));
+          if (choiceTimerKey.current) sessionStorage.removeItem(choiceTimerKey.current);
+        } catch { /* Submission has succeeded. */ }
       }
 
       // 5. Handle score visibility based on tutor settings
@@ -1191,7 +1245,9 @@ const ExamInProgress = () => {
   const choiceParents = new Set(choices.sections.flatMap(section => section.parentIds));
   const countsForAttempt = (question: Question) => !choiceParents.has(questionParent(question)) || choices.selected.has(questionParent(question));
   const choiceLocked = hasChoiceLayout && ['marking', 'marking_failed'].includes(submission?.status);
-  const choiceEditsLocked = choiceLocked || (hasChoiceLayout && isAutoSubmit) || choiceReloadRequired;
+  const reloadChoices = choiceReloadRequired || choices.conflict;
+  const choiceSaveFailed = reloadChoices || (choices.hasPending && !choices.saving);
+  const choiceEditsLocked = choiceLocked || (hasChoiceLayout && isAutoSubmit) || choiceSaveFailed || openingChoices;
   const isCompleteForAttempt = (question: Question) => countsForAttempt(question) && (
     hasChoiceLayout && question.response_definition
       ? structuredDrafts.get(question.id)?.completeness() === 'complete'
@@ -1266,7 +1322,7 @@ const ExamInProgress = () => {
     return acc;
   }, {} as Record<string, Question[]>);
 
-  const questionGroups = Object.entries(groupedQuestions).map(([key, qs], idx) => {
+  const allGroups = Object.entries(groupedQuestions).map(([key, qs], idx) => {
     const firstQ = qs[0];
     const lastQ = qs[qs.length - 1];
     
@@ -1285,9 +1341,40 @@ const ExamInProgress = () => {
     }
     
     return {
+      id: questionParent(firstQ),
       parent: label,
       questions: qs
     };
+  });
+
+  const questionGroups = hasChoiceLayout
+    ? allGroups.filter(group => countsForAttempt(group.questions[0]))
+    : allGroups;
+  const route = questionGroups.map(group => group.id);
+  const currentPage = hasChoiceLayout ? Math.max(0, route.indexOf(answering ?? '')) : page;
+  const browsing = hasChoiceLayout && !choiceLocked && !isAutoSubmit && (showChoices || route.length === 0);
+  const setCurrentPage = (index: number) => {
+    if (!hasChoiceLayout) return setPage(index);
+    setAnswering(route[index]);
+    setShowChoices(false);
+    setExamView('questions');
+    requestAnimationFrame(() => {
+      pageHeading.current?.focus({ preventScroll: true });
+      pageHeading.current?.scrollIntoView({ block: 'start' });
+    });
+  };
+  const openChoices = () => guardNavigation(async () => {
+    if (openingChoices || browsing || submitting.current) return;
+    setOpeningChoices(true);
+    try {
+      // Save the outgoing answers while their parent is still on the route.
+      if ((!isReadOnly && !await flushCurrentPageSaves()) || submitting.current) return;
+      if (isMobileLayout) setSidebarOpen(false);
+      setShowChoices(true);
+      requestAnimationFrame(() => document.getElementById('exam-choices-heading')?.focus());
+    } finally {
+      setOpeningChoices(false);
+    }
   });
 
   // Toggle flag for a question and persist to backend
@@ -1327,8 +1414,6 @@ const ExamInProgress = () => {
   };
 
   const currentGroup = questionGroups[currentPage] || { parent: '1', questions: [] };
-  const activeChoice = choices.sections.find(section => currentGroup.questions.some(question => section.parentIds.includes(questionParent(question))));
-  const visibleChoiceSections = activeChoice ? [activeChoice] : currentPage === 0 ? choices.sections : [];
   const refreshChoices = async () => {
     try {
       const { data, error } = await supabase.functions.invoke('get-exam-questions', { body: { examId } });
@@ -1339,6 +1424,7 @@ const ExamInProgress = () => {
         navigate(`/exam/${examId}/review`);
         return;
       }
+      setShowChoices(true);
       choices.initialise(examId!, responseOwner.current, !['marking', 'marking_failed'].includes(status), data);
       setSubmission(data.submission ?? null);
       setChoiceReloadRequired(false);
@@ -1395,18 +1481,25 @@ const ExamInProgress = () => {
     <div className="examly-assessment min-h-screen flex flex-col bg-background">
       {/* Top Bar */}
       <div className="sticky top-0 z-50 border-b bg-card">
-        <div className="flex items-center justify-between px-3 sm:px-4 lg:px-6 h-14 lg:h-16 gap-2 lg:grid lg:grid-cols-3 max-w-none">
+        <div className={browsing
+          ? "flex flex-wrap items-center justify-between gap-1 px-4 py-2 sm:flex-nowrap sm:gap-4 lg:px-7 lg:py-3"
+          : "flex items-center justify-between px-3 sm:px-4 lg:px-6 h-14 lg:h-16 gap-2 lg:grid lg:grid-cols-3 max-w-none"}>
           {/* Left: Menu and Title */}
-          <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-none">
-            <Button
+          <div className={`flex items-center gap-2 min-w-0 flex-1 ${browsing ? 'basis-full sm:basis-0 sm:gap-4' : 'lg:flex-none'}`}>
+            {browsing ? (
+              <span className="hidden shrink-0 items-center gap-2 border-r pr-4 text-lg font-bold md:flex">
+                <span className="rounded-lg bg-primary px-2.5 py-1 text-primary-foreground">E</span> Examly
+              </span>
+            ) : <Button
               variant="ghost"
               size="icon"
+              aria-label="Toggle question navigation"
               onClick={() => setSidebarOpen(!sidebarOpen)}
               className="lg:hidden flex-shrink-0"
             >
               <Menu className="h-5 w-5" />
-            </Button>
-            <h1 className="text-sm sm:text-base lg:text-xl font-bold truncate">{examName || 'Exam in Progress'}</h1>
+            </Button>}
+            <h1 className={`text-sm sm:text-base font-bold truncate ${browsing ? "" : "lg:text-xl"}`}>{examName || 'Exam in Progress'}</h1>
             {biologyPaperDisplay(paperContext) && <p className="text-xs text-muted-foreground">{biologyPaperDisplay(paperContext)?.label}</p>}
           </div>
           
@@ -1414,7 +1507,7 @@ const ExamInProgress = () => {
           <div className="flex justify-center flex-shrink-0">
             {timerEnabled && (
               <div 
-                className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-all ${
+                className={`flex items-center gap-2 rounded-lg transition-all ${browsing ? "px-3 py-1.5" : "px-4 py-2"} ${
                   timeRemaining <= 60 
                     ? 'bg-red-600 text-white animate-pulse shadow-lg shadow-red-500/50' 
                     : timeRemaining < 300 
@@ -1427,9 +1520,10 @@ const ExamInProgress = () => {
                 } : undefined}
               >
                 <Clock className={`w-5 h-5 ${timeRemaining <= 60 ? 'animate-bounce' : ''}`} />
-                <span className="font-mono text-lg font-semibold">{formatTime(timeRemaining)}</span>
+                {browsing && <span className="hidden text-sm font-medium sm:inline">Time left</span>}
+                <span className={`font-mono font-semibold ${browsing ? 'text-sm' : 'text-lg'}`}>{formatTime(timeRemaining)}</span>
                 {timeRemaining <= 60 && (
-                  <span className="ml-2 text-xs font-bold uppercase">Final Minute!</span>
+                  <span className="ml-2 hidden text-xs font-bold uppercase sm:inline">Final Minute!</span>
                 )}
               </div>
             )}
@@ -1468,7 +1562,10 @@ const ExamInProgress = () => {
               </div>
             )}
             
-            {isReadOnly ? null : (
+            {isReadOnly ? null : browsing ? <>
+              <Button variant="ghost" size="icon" aria-label="Save and quit" title="Save and quit" onClick={() => setShowQuitDialog(true)}><Save /></Button>
+              <Button variant="outline" size="sm" onClick={() => setShowSubmitDialog(true)}>Submit exam</Button>
+            </> : (
               <QuestionOptionsMenu
                 mode="exam"
                 showMathKeypad={showMathKeypad}
@@ -1486,8 +1583,51 @@ const ExamInProgress = () => {
             )}
           </div>
         </div>
+        {hasChoiceLayout && !browsing && !choiceLocked && !isAutoSubmit && (
+          <div className="flex flex-wrap items-center justify-between gap-1 border-t px-3 py-1.5 sm:px-6">
+            <Button variant="outline" size="sm" className="font-semibold text-primary" disabled={openingChoices} onClick={openChoices}>
+              {openingChoices ? "Saving answers…" : "View or change choices"}
+            </Button>
+            <span className="text-xs text-muted-foreground">{route.map(id => 'Q' + id).join(' → ')}</span>
+          </div>
+        )}
+        {hasChoiceLayout && (reloadChoices || choices.message) && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-t bg-destructive/5 px-4 py-2 text-sm">
+            <span>{reloadChoices ? 'Your saved choices changed in another tab. Reload them before submitting.' : choices.message}</span>
+            {reloadChoices ? <Button variant="outline" size="sm" onClick={() => void refreshChoices()}>Reload choices</Button>
+              : choices.hasPending && <Button variant="outline" size="sm" disabled={choices.saving} onClick={() => void choices.flush().catch(() => {})}>Retry saving choices</Button>}
+          </div>
+        )}
       </div>
 
+      {browsing ? (
+        <ExamChoicesScreen
+          groups={allGroups} sections={choices.sections} selected={choices.selected}
+          route={route} current={answering} returning={!!answering || !!choices.selected.size}
+          readOnly={isReadOnly} locked={choiceEditsLocked} saving={choices.saving} hasDraft={hasQuestionResponse}
+          select={(id, outgoing) => {
+            if (!choices.select(id, outgoing)) return false;
+            if (outgoing && answering === outgoing) setAnswering(id);
+            return true;
+          }}
+          remove={choices.toggle} goTo={id => setCurrentPage(route.indexOf(id))}
+          renderPart={q => renderQuestionBody(q, true, true)}
+          insert={(insertFigures.length > 0 || !!resourcePack?.items.length) && <>
+            {insertFigures.length > 0 && <InsertPanel figures={insertFigures} />}
+            {resourcePack?.items.map(item => (
+              <Button key={item.id} variant="link" onClick={() => setSelectedResource(item)}>
+                {item.source_label}
+              </Button>
+            ))}
+          </>}
+        />
+      ) : hasChoiceLayout && (isAutoSubmit || choiceLocked) ? (
+        <main className="mx-auto max-w-xl space-y-4 p-6">
+          <h2 className="text-xl font-bold">{isAutoSubmit ? "Time is up" : "Marking interrupted"}</h2>
+          <p>Your exam is locked. Retry submission using your saved answers and choices.</p>
+          <Button disabled={choiceSaveFailed} onClick={() => submitExam()}>Retry submission</Button>
+        </main>
+      ) : <>
       {/* Mobile progress bar */}
       {isMobileLayout && (
         <div className="h-1 bg-muted lg:hidden sticky top-14 z-40">
@@ -1529,15 +1669,15 @@ const ExamInProgress = () => {
                 {(() => {
                   // Build tree: { rootNum: Question[] }
                   const tree: Record<string, Question[]> = {};
-                  questions.forEach(q => {
+                  (hasChoiceLayout ? questionGroups.flatMap(group => group.questions) : questions).forEach(q => {
                     const root = hasChoiceLayout ? questionParent(q) : q.question_number.match(/^(\d+)/)?.[1] || q.question_number;
                     if (!tree[root]) tree[root] = [];
                     tree[root].push(q);
                   });
                   
-                  return Object.entries(tree).map(([rootNum, subQuestions]) => {
+                  const entries = hasChoiceLayout ? route.map(id => [id, tree[id]] as const) : Object.entries(tree);
+                  return entries.map(([rootNum, subQuestions]) => {
                     const isMultiPart = subQuestions.length > 1 || subQuestions[0].question_number !== rootNum;
-                    const unselected = choiceParents.has(rootNum) && !choices.selected.has(rootNum);
                     const allAnswered = subQuestions.every(isCompleteForAttempt);
                     const someAnswered = subQuestions.some(isCompleteForAttempt);
                     
@@ -1553,7 +1693,6 @@ const ExamInProgress = () => {
                                 }}>
                                   {rootNum}
                                 </span>
-                                {unselected && <span className="text-[10px] text-muted-foreground">Unselected</span>}
                               </div>
                               <ChevronDown className="h-3 w-3 text-muted-foreground transition-transform" />
                             </CollapsibleTrigger>
@@ -1618,7 +1757,6 @@ const ExamInProgress = () => {
                                 }}>
                                   {rootNum}
                                 </span>
-                                {unselected && <span className="text-[10px] text-muted-foreground">Unselected</span>}
                                 {/* marks label removed for cleaner sidebar */}
                                 {isFlagged && <Flag className="w-2.5 h-2.5 text-yellow-500 ml-auto" fill="currentColor" />}
                               </button>
@@ -1723,7 +1861,7 @@ const ExamInProgress = () => {
             >
               <Menu className="h-4 w-4" />
             </Button>
-            <h2 className="text-base sm:text-lg font-semibold flex-1 text-center lg:text-left">
+            <h2 ref={pageHeading} tabIndex={-1} className="scroll-mt-32 text-base sm:text-lg font-semibold flex-1 text-center lg:text-left outline-none">
               {currentGroup.parent}
             </h2>
             <div className="flex items-center rounded-token-sm border border-border p-0.5 shrink-0 mr-2" role="tablist" aria-label="Exam view">
@@ -1764,45 +1902,12 @@ const ExamInProgress = () => {
           {/* Questions Container */}
           <div className={`flex-1 overflow-y-auto scrollbar-hide ${examView === 'insert' ? 'hidden' : ''}`}>
             <div className="container max-w-5xl py-4 sm:py-6 lg:py-8 px-3 sm:px-4 lg:px-8 space-y-4 sm:space-y-6 lg:space-y-8 min-h-[calc(100vh-12rem)] flex flex-col justify-start">
-              {hasChoiceLayout && (choiceReloadRequired || choices.message) && (
-                <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-3 text-sm">
-                  <span>{choiceReloadRequired ? 'Your saved choices changed in another tab. Reload them before submitting.' : choices.message}</span>
-                  {choiceReloadRequired ? <Button variant="outline" size="sm" onClick={() => void refreshChoices()}>Reload choices</Button>
-                    : choices.hasPending && <Button variant="outline" size="sm" disabled={choices.saving} onClick={() => void choices.flush().catch(() => {})}>Retry saving choices</Button>}
-                </div>
-              )}
-              {visibleChoiceSections.map(section => {
-                const selectedCount = section.parentIds.filter(parent => choices.selected.has(parent)).length;
-                return (
-                  <section key={section.id} aria-label={`${section.title} question choices`} className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 sm:p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                      <h3 className="text-sm font-semibold">{section.title} <span className="text-muted-foreground">· Choose {section.answerCount} of {section.parentIds.length} questions to answer</span></h3>
-                      <span role="status" className="text-xs text-muted-foreground">{choices.saving ? 'Saving choices…' : `${selectedCount} of ${section.answerCount} selected`}</span>
-                    </div>
-                    <div className="flex gap-2 flex-wrap">
-                      {section.parentIds.map(parent => {
-                        const selected = choices.selected.has(parent);
-                        return (
-                          <Button key={parent} type="button" size="sm" variant={selected ? 'secondary' : 'outline'}
-                            aria-label={`Choose question ${parent}`} aria-pressed={selected}
-                            className="min-h-11" disabled={isReadOnly || choiceEditsLocked || choices.hasPending || (!selected && selectedCount >= section.answerCount)}
-                            onClick={() => guardNavigation(() => choices.toggle(parent))}>
-                            {selected && <Check className="mr-1 h-4 w-4" aria-hidden="true" />} Question {parent}
-                          </Button>
-                        );
-                      })}
-                    </div>
-                    {selectedCount >= section.answerCount && !choiceLocked && !isReadOnly && <p className="text-xs text-muted-foreground">Deselect a question to switch to another.</p>}
-                  </section>
-                );
-              })}
               {currentGroup.questions.map((question, qIdx) => {
                 // Determine if this is a sub-part (e.g., "1a", "2b") vs standalone ("1", "2")
                 // In a multi-part group, EVERY question gets a clean letter label (a, b, c)
                 // derived from its question_number suffix, or its position as fallback —
                 // this normalises messy extracted numbers like "1", "1(b)", "(b)".
-                const questionUnselected = !countsForAttempt(question);
-                const questionReadOnly = isReadOnly || choiceEditsLocked || questionUnselected;
+                const questionReadOnly = isReadOnly || choiceEditsLocked;
                 const groupIsMultiPart = currentGroup.questions.length > 1 && (hasChoiceLayout || question.question_type !== 'mcq');
                 const numberStr = String(question.question_number ?? '');
                 const letterMatch = numberStr.match(/([a-z])\)?\s*$/i);
@@ -1842,9 +1947,276 @@ const ExamInProgress = () => {
                     >
 
 
-                  <QuizQuestionErrorBoundary questionId={question.id}>
-                  {questionUnselected && <p className="mb-3 text-sm text-muted-foreground">Select Question {questionParent(question)} to answer.</p>}
-                  {question.response_definition ? <ResponseEditor question={question} drafts={structuredDrafts} disabled={questionReadOnly} setupFigure={<AssessmentPhysicsFigure generationContext={paperContext} question={question} subject={examSubject ?? undefined} isExam />}/> : <>
+                      {renderQuestionBody(question, questionReadOnly)}
+                </QuestionCardShell>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Bottom Navigation — section-level, aligned with practice workspace radius/typography */}
+          <div className="border-t border-border bg-card px-3 sm:px-4 lg:px-6 py-3 sm:py-4 flex items-center justify-between">
+            <Button
+              variant="ghost"
+              className="rounded-token-sm px-3 sm:px-5 min-h-[44px] text-foreground hover:bg-muted"
+              onClick={() => guardNavigation(async () => {
+                if (!await flushCurrentPageSaves()) return;
+                setCurrentPage(currentPage - 1);
+              })}
+              aria-label={hasChoiceLayout ? 'Previous question' : undefined}
+              disabled={!hasPrevPage}
+            >
+              <ChevronLeft className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline ml-1.5 font-medium">{hasChoiceLayout ? 'Previous question' : 'Previous section'}</span>
+            </Button>
+
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground tabular-nums hidden sm:inline">
+              {hasChoiceLayout ? 'Question' : 'Section'} {currentPage + 1} of {questionGroups.length}
+            </span>
+
+            {hasNextPage ? (
+              <Button
+                aria-label={hasChoiceLayout ? 'Next question' : undefined}
+                className="rounded-token-sm px-4 sm:px-5 min-h-[44px] font-semibold bg-foreground text-background hover:bg-foreground/90"
+                onClick={() => guardNavigation(async () => {
+                  if (!await flushCurrentPageSaves()) return;
+                  setCurrentPage(currentPage + 1);
+                })}
+              >
+                <span className="hidden sm:inline mr-1.5">{hasChoiceLayout ? 'Next question' : 'Next section'}</span>
+                <ChevronRight className="h-4 w-4 shrink-0" />
+              </Button>
+            ) : !isReadOnly && (
+              <Button
+                className="rounded-token-sm px-4 sm:px-6 min-h-[44px] font-semibold"
+                style={{ backgroundColor: subjectColor, color: '#fff' }}
+                onClick={() => guardNavigation(() => setShowSubmitDialog(true))}
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Submit exam
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      </>}
+
+      {/* Submit Confirmation Dialog */}
+      <AlertDialog open={showSubmitDialog} onOpenChange={setShowSubmitDialog}>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Are you sure you want to submit?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3">
+              {hasChoiceLayout && <div className="space-y-2 rounded-lg border p-3 text-left">
+                <p className="font-semibold text-foreground">Questions that count{choiceTotalMarks !== null && ` · ${choiceTotalMarks} marks`}</p>
+                <p>{route.map(id => 'Q' + id).join(' → ') || 'No questions selected'}</p>
+                {choices.sections.map(section => {
+                  const picked = section.parentIds.filter(id => choices.selected.has(id));
+                  const missing = section.answerCount - picked.length;
+                  return <p key={section.id} className={missing ? "font-semibold text-destructive" : ""}>
+                    {section.title} · {picked.map(id => 'Q' + id).join(', ') || 'None selected'}
+                    {missing > 0 && ` · ${missing} required choice${missing > 1 ? 's' : ''} missing`}
+                  </p>;
+                })}
+                {choices.saving && <p role="status">Saving choices…</p>}
+                {choiceSaveFailed && <p role="alert" className="text-destructive">Resolve the choice save error before submitting.</p>}
+                <Button variant="outline" size="sm" onClick={() => { setShowSubmitDialog(false); openChoices(); }}>
+                  View or change choices
+                </Button>
+              </div>}
+              {unansweredCount > 0 ? (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-destructive/10 text-destructive">
+                  <AlertCircle className="w-5 h-5 mt-0.5 shrink-0" />
+                  <span className="text-sm">
+                    You have <strong>{unansweredCount}</strong> required question{unansweredCount > 1 ? 's' : ''} still unanswered{!hasChoiceLayout && requiredAnswerCount < questions.length ? ` (this paper requires ${requiredAnswerCount} of its ${questions.length} questions)` : ''}.
+                    These will be marked as incorrect.
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-primary/10 text-primary">
+                  <Check className="w-5 h-5 mt-0.5 shrink-0" />
+                  <span className="text-sm">
+                    {hasChoiceLayout ? "You've answered the required questions." : "You've answered all questions. Great job!"}
+                  </span>
+                </div>
+              )}
+              <p className="text-sm text-muted-foreground">
+                Once submitted, you cannot change your answers. Your exam will be automatically graded.
+              </p>
+              {timerEnabled && timeRemaining > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  Time remaining: <strong>{formatTime(timeRemaining)}</strong>
+                </p>
+              )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isSubmitting}>Review Answers</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const drawQs = drawingQuestionsForReview();
+                if (drawQs.length > 0) {
+                  setShowSubmitDialog(false);
+                  setShowSelfMarkReview(true);
+                } else {
+                  submitExam();
+                }
+              }}
+              disabled={isSubmitting || choiceSaveFailed}
+              className="bg-destructive hover:bg-destructive/90"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Submitting...
+                </>
+              ) : (
+                'Submit Exam'
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Quit Exam Confirmation Dialog */}
+      <AlertDialog open={showQuitDialog} onOpenChange={setShowQuitDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Quit Exam?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to quit this exam? Your progress will be saved, and you can continue later from My Exams.
+              {timerEnabled && timeRemaining > 0 && (
+                <span className="block mt-2 font-semibold text-foreground">
+                  ⏱️ Time remaining: {formatTime(timeRemaining)}
+                </span>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleQuitExam} className="bg-primary">
+              Save & Quit
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Unsaved diagram warning */}
+      {showUnsavedWarning && (
+        <div style={{
+          position: 'fixed', inset: 0, zIndex: 10000,
+          background: 'rgba(0,0,0,0.5)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          padding: 24,
+        }}>
+          <div style={{
+            background: 'hsl(var(--card))', borderRadius: 14, padding: 24,
+            maxWidth: 400, width: '100%',
+            boxShadow: '0 16px 48px rgba(0,0,0,0.3)',
+          }}>
+            <div style={{
+              width: 44, height: 44, borderRadius: 12,
+              background: 'hsl(25 95% 53% / 0.1)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              marginBottom: 14,
+            }}>
+              <AlertCircle className="h-5 w-5" style={{ color: 'hsl(25 95% 53%)' }} />
+            </div>
+            <div style={{ fontSize: 16, fontWeight: 700, color: 'hsl(var(--foreground))', marginBottom: 8 }}>
+              You have an unsaved diagram
+            </div>
+            <div style={{ fontSize: 13, color: 'hsl(var(--muted-foreground))', lineHeight: 1.6, marginBottom: 20 }}>
+              You have drawn a diagram for this question but have not saved it yet. Your diagram will not be included in your submission if you leave without saving. This cannot be undone.
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                onClick={() => {
+                  setShowUnsavedWarning(false);
+                  setPendingNavigation(null);
+                }}
+                style={{
+                  width: '100%', padding: '11px',
+                  background: 'hsl(var(--primary))', border: 'none', borderRadius: 8,
+                  color: 'hsl(var(--primary-foreground))',
+                  fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
+                }}
+              >
+                Go back and save my diagram
+              </button>
+              <button
+                onClick={() => {
+                  // Drop unsaved flags so this navigation can complete
+                  unsavedDrawingQuestionsRef.current.clear();
+                  setUnsavedDrawingQuestions(new Set());
+                  setShowUnsavedWarning(false);
+                  if (pendingNavigation) pendingNavigation();
+                  setPendingNavigation(null);
+                }}
+                style={{
+                  width: '100%', padding: '11px',
+                  background: 'transparent',
+                  border: '1px solid hsl(var(--border))', borderRadius: 8,
+                  color: 'hsl(var(--muted-foreground))',
+                  fontSize: 12, cursor: 'pointer', fontFamily: 'inherit',
+                }}
+              >
+                Leave without saving — my diagram will be lost
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Self-mark review for diagram questions before submission */}
+      {showSelfMarkReview && (
+        <SelfMarkReviewModal
+          questions={drawingQuestionsForReview()}
+          onComplete={async (scores) => {
+            setSelfMarkScores(scores);
+            setShowSelfMarkReview(false);
+            // Pass scores directly — state update is async and submitExam needs them now
+            await submitExam(scores);
+          }}
+          onDismiss={() => setShowSelfMarkReview(false)}
+        />
+      )}
+
+      {/* Resource Viewer Modal */}
+      <ResourceViewerModal
+        open={selectedResource !== null}
+        onClose={() => setSelectedResource(null)}
+        item={selectedResource}
+        subjectColor={subjectColor}
+      />
+
+      {/* Content Disclaimer Footer */}
+      <div className="border-t border-border bg-muted/30 py-2 sm:py-3 px-3 sm:px-6 text-center">
+        <p className="text-[10px] sm:text-xs text-muted-foreground">
+          Original AI-generated content for educational practice. Not affiliated with or endorsed by any official examination board.
+        </p>
+      </div>
+    </div>
+  );
+
+  // Both views use the same question material and figure renderers. A preview
+  // has no draft values or answer fields, including when revisiting a selection.
+  function renderQuestionBody(question: Question, questionReadOnly: boolean, preview = false) {
+    return (
+      <QuizQuestionErrorBoundary questionId={question.id}>
+                  {question.response_definition ? (preview ? (
+                    <div className="space-y-4">
+                      <MathRenderer content={question.question_text} />
+                      <AssessmentPhysicsFigure generationContext={paperContext} question={question} subject={examSubject ?? undefined} isExam />
+                      <ResponseResources resources={question.response_resources} />
+                      <ResponseInput questionId={question.id} definition={question.response_definition} value={null} disabled />
+                    </div>
+                  ) : <ResponseEditor question={question} drafts={structuredDrafts} disabled={questionReadOnly} setupFigure={<AssessmentPhysicsFigure generationContext={paperContext} question={question} subject={examSubject ?? undefined} isExam />}/>) : <>
                   {/* Render question text - handle tick/X tables, tables, fill-in-blanks, or standard */}
                   {isTickXTable(ensureString(question.question_text)) ? (
                     <>
@@ -1862,7 +2234,7 @@ const ExamInProgress = () => {
                           <TableGridQuestion
                             tableData={tableData}
                             questionId={question.id}
-                            answers={tableGridAnswers[question.id] || {}}
+                            answers={preview ? {} : tableGridAnswers[question.id] || {}}
                             onAnswerChange={(answers) => {
                               updateTableGridAnswer(question.id, answers);
                               // Trigger save after grid change
@@ -1891,7 +2263,7 @@ const ExamInProgress = () => {
                       <InteractiveExamTable
                         tableHtml={extractTableHtml(question.question_text) || ''}
                         questionId={question.id}
-                        tableAnswers={tableAnswers[question.id] || {}}
+                        tableAnswers={preview ? {} : tableAnswers[question.id] || {}}
                         onTableChange={(answers) => {
                           updateTableAnswer(question.id, answers);
                           // Trigger save after table change
@@ -1910,7 +2282,7 @@ const ExamInProgress = () => {
                     <FillInBlankRenderer
                       content={stripInlineMCQOptions(question.question_text, question.question_type)}
                       questionId={question.id}
-                      answers={blankAnswers[question.id] || {}}
+                      answers={preview ? {} : blankAnswers[question.id] || {}}
                       onAnswerChange={(blankId, value) => {
                         updateBlankAnswer(question.id, blankId, value);
                         // Trigger save after blank change
@@ -2084,7 +2456,7 @@ const ExamInProgress = () => {
                     const isGraphPlotting = !physicsOverride && (question.question_type === 'graph_plotting' || graphData?.graphType === 'plotting');
                     const isBearings = !physicsOverride && (question.question_type === 'bearings' || graphData?.graphType === 'bearings');
                     const isGraphTransformation = question.question_type === 'graph_transformation' || graphData?.graphType === 'transformation';
-                    const currentGraphAnswer = graphAnswers[question.id] || {};
+                    const currentGraphAnswer = preview ? {} : graphAnswers[question.id] || {};
                     
                     if (isGraphTransformation && graphData?.transformationConfig) {
                       return (
@@ -2289,8 +2661,13 @@ const ExamInProgress = () => {
                     return null;
                   })()}
 
+                  {preview && question.question_type === 'mcq' && question.options && (
+                    <ol className="ml-6 list-[upper-alpha] space-y-2">
+                      {question.options.map((option, i) => <li key={i}><MathRenderer content={option} inline /></li>)}
+                    </ol>
+                  )}
                   {/* Standard answer inputs for non-graph questions */}
-                  {!(() => {
+                  {!preview && !(() => {
                     const physicsOverride = isPhysicsDrawOverride(
                       question.question_text,
                       (question as any).subject,
@@ -2514,240 +2891,8 @@ const ExamInProgress = () => {
                   )}
                   </>}
                   </QuizQuestionErrorBoundary>
-                </QuestionCardShell>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Bottom Navigation — section-level, aligned with practice workspace radius/typography */}
-          <div className="border-t border-border bg-card px-3 sm:px-4 lg:px-6 py-3 sm:py-4 flex items-center justify-between">
-            <Button
-              variant="ghost"
-              className="rounded-token-sm px-3 sm:px-5 min-h-[44px] text-foreground hover:bg-muted"
-              onClick={() => guardNavigation(async () => {
-                if (!await flushCurrentPageSaves()) return;
-                setCurrentPage(prev => prev - 1);
-              })}
-              disabled={!hasPrevPage}
-            >
-              <ChevronLeft className="h-4 w-4 shrink-0" />
-              <span className="hidden sm:inline ml-1.5 font-medium">Previous section</span>
-            </Button>
-
-            <span className="text-[11px] uppercase tracking-wider text-muted-foreground tabular-nums hidden sm:inline">
-              Section {currentPage + 1} of {questionGroups.length}
-            </span>
-
-            {hasNextPage ? (
-              <Button
-                className="rounded-token-sm px-4 sm:px-5 min-h-[44px] font-semibold bg-foreground text-background hover:bg-foreground/90"
-                onClick={() => guardNavigation(async () => {
-                  if (!await flushCurrentPageSaves()) return;
-                  setCurrentPage(prev => prev + 1);
-                })}
-              >
-                <span className="hidden sm:inline mr-1.5">Next section</span>
-                <ChevronRight className="h-4 w-4 shrink-0" />
-              </Button>
-            ) : !isReadOnly && (
-              <Button
-                className="rounded-token-sm px-4 sm:px-6 min-h-[44px] font-semibold"
-                style={{ backgroundColor: subjectColor, color: '#fff' }}
-                onClick={() => guardNavigation(() => setShowSubmitDialog(true))}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                Submit exam
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Submit Confirmation Dialog */}
-      <AlertDialog open={showSubmitDialog} onOpenChange={setShowSubmitDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Are you sure you want to submit?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-3">
-              {unansweredCount > 0 ? (
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-destructive/10 text-destructive">
-                  <AlertCircle className="w-5 h-5 mt-0.5 shrink-0" />
-                  <span className="text-sm">
-                    You have <strong>{unansweredCount}</strong> required question{unansweredCount > 1 ? 's' : ''} still unanswered{requiredAnswerCount < questions.length ? ` (this paper requires ${requiredAnswerCount} of its ${questions.length} questions)` : ''}. 
-                    These will be marked as incorrect.
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-primary/10 text-primary">
-                  <Check className="w-5 h-5 mt-0.5 shrink-0" />
-                  <span className="text-sm">
-                    {hasChoiceLayout ? "You've answered the required questions." : "You've answered all questions. Great job!"}
-                  </span>
-                </div>
-              )}
-              <p className="text-sm text-muted-foreground">
-                Once submitted, you cannot change your answers. Your exam will be automatically graded.
-              </p>
-              {timerEnabled && timeRemaining > 0 && (
-                <p className="text-sm text-muted-foreground">
-                  Time remaining: <strong>{formatTime(timeRemaining)}</strong>
-                </p>
-              )}
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isSubmitting}>Review Answers</AlertDialogCancel>
-            <AlertDialogAction 
-              onClick={() => {
-                const drawQs = drawingQuestionsForReview();
-                if (drawQs.length > 0) {
-                  setShowSubmitDialog(false);
-                  setShowSelfMarkReview(true);
-                } else {
-                  submitExam();
-                }
-              }}
-              disabled={isSubmitting}
-              className="bg-destructive hover:bg-destructive/90"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Submitting...
-                </>
-              ) : (
-                'Submit Exam'
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Quit Exam Confirmation Dialog */}
-      <AlertDialog open={showQuitDialog} onOpenChange={setShowQuitDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Quit Exam?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to quit this exam? Your progress will be saved, and you can continue later from My Exams.
-              {timerEnabled && timeRemaining > 0 && (
-                <span className="block mt-2 font-semibold text-foreground">
-                  ⏱️ Time remaining: {formatTime(timeRemaining)}
-                </span>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleQuitExam} className="bg-primary">
-              Save & Quit
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Unsaved diagram warning */}
-      {showUnsavedWarning && (
-        <div style={{
-          position: 'fixed', inset: 0, zIndex: 10000,
-          background: 'rgba(0,0,0,0.5)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          padding: 24,
-        }}>
-          <div style={{
-            background: 'hsl(var(--card))', borderRadius: 14, padding: 24,
-            maxWidth: 400, width: '100%',
-            boxShadow: '0 16px 48px rgba(0,0,0,0.3)',
-          }}>
-            <div style={{
-              width: 44, height: 44, borderRadius: 12,
-              background: 'hsl(25 95% 53% / 0.1)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              marginBottom: 14,
-            }}>
-              <AlertCircle className="h-5 w-5" style={{ color: 'hsl(25 95% 53%)' }} />
-            </div>
-            <div style={{ fontSize: 16, fontWeight: 700, color: 'hsl(var(--foreground))', marginBottom: 8 }}>
-              You have an unsaved diagram
-            </div>
-            <div style={{ fontSize: 13, color: 'hsl(var(--muted-foreground))', lineHeight: 1.6, marginBottom: 20 }}>
-              You have drawn a diagram for this question but have not saved it yet. Your diagram will not be included in your submission if you leave without saving. This cannot be undone.
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <button
-                onClick={() => {
-                  setShowUnsavedWarning(false);
-                  setPendingNavigation(null);
-                }}
-                style={{
-                  width: '100%', padding: '11px',
-                  background: 'hsl(var(--primary))', border: 'none', borderRadius: 8,
-                  color: 'hsl(var(--primary-foreground))',
-                  fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
-                }}
-              >
-                Go back and save my diagram
-              </button>
-              <button
-                onClick={() => {
-                  // Drop unsaved flags so this navigation can complete
-                  unsavedDrawingQuestionsRef.current.clear();
-                  setUnsavedDrawingQuestions(new Set());
-                  setShowUnsavedWarning(false);
-                  if (pendingNavigation) pendingNavigation();
-                  setPendingNavigation(null);
-                }}
-                style={{
-                  width: '100%', padding: '11px',
-                  background: 'transparent',
-                  border: '1px solid hsl(var(--border))', borderRadius: 8,
-                  color: 'hsl(var(--muted-foreground))',
-                  fontSize: 12, cursor: 'pointer', fontFamily: 'inherit',
-                }}
-              >
-                Leave without saving — my diagram will be lost
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Self-mark review for diagram questions before submission */}
-      {showSelfMarkReview && (
-        <SelfMarkReviewModal
-          questions={drawingQuestionsForReview()}
-          onComplete={async (scores) => {
-            setSelfMarkScores(scores);
-            setShowSelfMarkReview(false);
-            // Pass scores directly — state update is async and submitExam needs them now
-            await submitExam(scores);
-          }}
-          onDismiss={() => setShowSelfMarkReview(false)}
-        />
-      )}
-
-      {/* Resource Viewer Modal */}
-      <ResourceViewerModal
-        open={selectedResource !== null}
-        onClose={() => setSelectedResource(null)}
-        item={selectedResource}
-        subjectColor={subjectColor}
-      />
-
-      {/* Content Disclaimer Footer */}
-      <div className="border-t border-border bg-muted/30 py-2 sm:py-3 px-3 sm:px-6 text-center">
-        <p className="text-[10px] sm:text-xs text-muted-foreground">
-          Original AI-generated content for educational practice. Not affiliated with or endorsed by any official examination board.
-        </p>
-      </div>
-    </div>
-  );
+    );
+  }
 };
 
 export default ExamInProgress;

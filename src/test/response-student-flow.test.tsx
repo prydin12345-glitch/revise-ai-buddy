@@ -4,13 +4,20 @@ import {MemoryRouter,Routes,Route} from 'react-router-dom';
 import ExamInProgress from '@/pages/ExamInProgress';
 import TakePracticeQuiz from '@/pages/TakePracticeQuiz';
 import {responseFixture,responseQuestion as qid,responseParent as parent,responseUser as user} from '../../supabase/tests/response-foundation-fixtures';
-const state=vi.hoisted(()=>({question:null as any,snapshot:null as any,revision:0,calls:[] as any[],failSave:false,failMark:false,grade:false,answers:[] as any[]}));
+const state=vi.hoisted(()=>({optional:false,question:null as any,snapshot:null as any,revision:0,calls:[] as any[],failSave:false,failMark:false,grade:false,answers:[] as any[]}));
 vi.mock('@/integrations/supabase/client',()=>({supabase:{
  auth:{getUser:async()=>({data:{user:{id:'33333333-3333-4333-8333-333333333333'}}}),getSession:async()=>({data:{session:{user:{id:'33333333-3333-4333-8333-333333333333'},access_token:'synthetic'}}})},
  from(table:string){const q:any={};for(const k of ['select','eq','ilike','single','maybeSingle','order','in','update','upsert','insert','delete','limit'])q[k]=()=>q;
- q.then=(resolve:any)=>Promise.resolve({data:table==='exams'?{title:'Response exam',subject_id:'Biology'}:table==='practice_question_sets'?{set_name:'Response quiz',subject_id:'Biology',question_count:1}:table==='practice_question_answers'?state.answers:null,error:null}).then(resolve);return q;},
+ q.then=(resolve:any)=>Promise.resolve({data:table==='exams'?{title:'Response exam',subject_id:'Biology',insert_figures:state.optional?[{type:'passage',title:'Field notes',lines:['Samples were kept on ice.']}]:[]}:table==='practice_question_sets'?{set_name:'Response quiz',subject_id:'Biology',question_count:1}:table==='practice_question_answers'?state.answers:null,error:null}).then(resolve);return q;},
  functions:{invoke:async(name:string,{body}:any={})=>{
   state.calls.push({name,body});const question=()=>({...state.question,response_snapshot:{response:state.snapshot,revision:state.revision},...(state.grade?{response_key:state.question.testKey}:{})});
+  if(name==='get-exam-questions' && state.optional)return{data:{
+    questions:[{...question(),root_question_number:'1',topic_tag:'Polymers'},
+      {id:'q2',question_number:'2',root_question_number:'2',question_type:'written',question_text:'Describe respiration.',marks:2}],
+    choiceSections:[{id:'one',title:'Section A',answerCount:1,parentIds:['1','2']}],
+    selectedParentIds:['1'],choiceTotalMarks:2,choiceRevision:1,
+    existingAnswers:[],submission:{status:'in_progress'},isTeacher:false,timer:null,
+  },error:null};
   if(name==='get-exam-questions')return{data:{questions:[question()],existingAnswers:[],submission:{status:'in_progress'},isTeacher:false,timer:null},error:null};
   if(name==='question-response'){
    if(body.action==='questions')return{data:{questions:[question()]},error:null};
@@ -34,7 +41,7 @@ const open=(practice=false)=>render(<MemoryRouter initialEntries={[`/test/${pare
 function setup(kind:Parameters<typeof responseFixture>[0]='choice'){
  const f=responseFixture(kind);f.definition.resourceIds=[];state.question={id:qid,question_number:'1',question_number_int:1,question_type:'written',question_text:'Complete the response.',marks:2,response_definition:f.definition,testKey:f.key};return f;
 }
-afterEach(()=>{cleanup();Object.assign(state,{question:null,snapshot:null,revision:0,calls:[],failSave:false,failMark:false,grade:false,answers:[]});sessionStorage.clear();vi.clearAllMocks();});
+afterEach(()=>{cleanup();Object.assign(state,{optional:false,question:null,snapshot:null,revision:0,calls:[],failSave:false,failMark:false,grade:false,answers:[]});sessionStorage.clear();vi.clearAllMocks();});
 it('the real exam page saves a multi-tick envelope before submitting, with no legacy write',async()=>{
  setup();open();fireEvent.click(await screen.findByLabelText('Glucose'));fireEvent.click(screen.getByLabelText('Starch'));
  fireEvent.click(screen.getAllByRole('button',{name:/Submit exam/i})[0]);fireEvent.click(await screen.findByRole('button',{name:/Yes, submit|Submit now|Submit exam/i}));
@@ -66,4 +73,35 @@ it('practice does not attempt marking until an edited response has saved',async(
  fireEvent.click(screen.getByRole('button',{name:/Submit answer/i}));
  await waitFor(()=>expect(state.calls.some(c=>c.name==='question-response'&&c.body.action==='save')).toBe(true));expect(state.calls.some(c=>c.name==='grade-practice-question')).toBe(false);
  expect(sessionStorage.getItem(`response:v1:practice:${parent}:user:${user}:${qid}`)).toContain('glucose');
+});
+
+it('keeps structured drafts and solutions out of previews but includes the insert and all public resources', async () => {
+  const { envelope, key } = setup('grid');
+  state.optional = true;
+  state.snapshot = envelope;
+  state.question.response_key = key;
+  state.question.correct_answer = 'PRIVATE solution';
+  state.question.response_resources = [
+    { id: 'data', kind: 'table', title: 'Sample data', columns: ['Time', 'Temperature'], rows: [['10 min', '4 °C']] },
+  ];
+  open();
+  const view = await screen.findByRole('button', { name: /View Question 1, Polymers/ });
+  fireEvent.click(screen.getByRole('button', { name: 'View Question 2' }));
+  fireEvent.click(view);
+  const title = screen.getByRole('heading', { name: 'Q1 Polymers' });
+  await waitFor(() => expect(title).toHaveFocus());
+  const gridCell = screen.getByRole('checkbox', { name: 'Is a polymer — DNA' });
+  expect(gridCell).toBeDisabled();
+  expect(gridCell).not.toBeChecked();
+  expect(screen.getByText('4 °C')).toBeVisible();
+  fireEvent.click(screen.getByText('View insert and figures'));
+  expect(screen.getByText('Samples were kept on ice.')).toBeVisible();
+  expect(screen.queryByText(/PRIVATE|Mark scheme|Hint/)).toBeNull();
+  fireEvent.keyDown(title, { key: 'Escape' });
+  expect(view).toHaveFocus();
+  expect(state.calls.map(c => c.name)).toEqual(['get-exam-questions']);
+  fireEvent.click(screen.getByRole('button', { name: 'Answer Q1' }));
+  const saved = await screen.findByRole('checkbox', { name: 'Is a polymer — DNA' });
+  expect(saved).toBeChecked();
+  expect(saved).toBeEnabled();
 });
