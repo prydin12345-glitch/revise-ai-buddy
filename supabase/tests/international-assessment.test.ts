@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ownerEvidence, templateFixture } from "./profile-builder-fixtures";
-import { durationValues, retainExerciseRules, verifiedExercises } from "../functions/_shared/profile-assessment-facts";
+import { checkQuantityContexts, durationValues, retainExerciseRules, verifiedExercises } from "../functions/_shared/profile-assessment-facts";
 import { validateEvidence, validateEvidenceTemplate, verifiedOptionalLayout } from "../functions/_shared/profile-evidence";
 import { compileTemplate } from "../functions/_shared/profile-template";
 import { sourceResponseFormats } from "../functions/_shared/profile-response-format-evidence";
@@ -57,6 +57,21 @@ describe("source-language quantities and whole-question rules", () => {
     expect(()=>validateEvidence(e)).toThrow(/Marks contradict/);
     e.claims.find(c=>c.field==="marks")!.quote = "2 puntos";
     expect(()=>validateEvidence(e)).toThrow(/Marks contradict/);
+  });
+
+  it("checks omitted context against the supplied page even for matching short locations",async () => {
+    const {e,location} = await uncoded();
+    const source = [{documentId:e.documents[0].id,pages:[{page:1,text:madrid.tariff+" 1 hora y 30 minutos."}]}];
+    location.page = 1;
+    location.text = "2 puntos";
+    e.facts.marks = 2;
+    e.claims = e.claims.filter(c=>c.field==="marks" || c.field==="durationMinutes");
+    e.claims.find(c=>c.field==="marks")!.quote = "2 puntos";
+    expect(()=>checkQuantityContexts(e,source)).toThrow(/Marks contradict/);
+    location.text = "30 minutos";
+    e.claims = e.claims.filter(c=>c.field==="durationMinutes");
+    e.claims.find(c=>c.field==="durationMinutes")!.quote = "30 minutos";
+    expect(()=>checkQuantityContexts(e,source)).toThrow(/Duration contradicts/);
   });
 
   it("uses explicit counts and tariffs for named groups in the existing choice layout", async () => {

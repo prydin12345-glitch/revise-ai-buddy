@@ -35,7 +35,7 @@ import {
 import { resolveRegisteredSource } from "./profile-source-registry.ts";
 import { completeOwnedAssessmentEvidence } from "./profile-evidence-ingestion.ts";
 import { expandDetailedTopics } from "./profile-topic-details.ts";
-import { discardModelExerciseClaims, retainExerciseRules } from "./profile-assessment-facts.ts";
+import { checkQuantityContexts, discardModelExerciseClaims, retainExerciseRules } from "./profile-assessment-facts.ts";
 import { hasSubpartChoice } from "./profile-source-choice.ts";
 import { discloseWrittenResponseDefaults, writtenDraftConstraints } from "./profile-written-assessment.ts";
 const id = z.string().uuid();
@@ -376,7 +376,9 @@ export async function proposeProfile(
       if (parsed.pages.some(p => hasSubpartChoice(p.text)))
         throw Error("Choices between subparts cannot be represented as whole-question choices.");
       evidence = completeOwnedAssessmentEvidence(evidence);
-      evidence = retainExerciseRules(evidence, [{documentId:evidence.documents[0].id, pages:parsed.pages}]);
+      const supplied = [{documentId:evidence.documents[0].id, pages:parsed.pages}];
+      checkQuantityContexts(evidence, supplied);
+      evidence = retainExerciseRules(evidence, supplied);
       evidence = validateEvidence(expandDetailedTopics(evidence, [{
         id: evidence.documents[0].id, pages: parsed.pages,
       }], input.identity));

@@ -30,6 +30,35 @@ export function markTotals(quote: string, context: string): number[] {
     .map(m => Number(m[1] ?? m[2]));
 }
 
+type AssessmentPageSource = {documentId: string; pages: {page: number; text: string}[]};
+
+// Model locations can be as short as the quote itself. Check for an omitted
+// tariff qualifier or preceding hours in the supplied, scoped passage too.
+export function checkQuantityContexts(e: ProfileEvidence, sources: AssessmentPageSource[]) {
+  if (!e.identity.sourceLanguage && !e.identity.outputLanguage && !e.identity.tierApplicability) return;
+  for (const c of e.claims) {
+    if (c.rule === "unknown" || (c.field !== "marks" && c.field !== "durationMinutes")) continue;
+    const doc = e.documents.find(d => d.id === c.documentId);
+    const location = doc?.locations.find(l => l.id === c.locationId);
+    if (!location || doc?.role || doc?.state !== "active") continue;
+    for (const source of sources) {
+      if (source.documentId !== c.documentId) continue;
+      for (const page of source.pages) {
+        if (page.page !== location.page) continue;
+        const text = foldSourceText(page.text);
+        const quote = foldSourceText(c.quote);
+        if (!text.includes(foldSourceText(location.text)) || !text.includes(quote)) continue;
+        if (c.field === "marks" && e.facts.marks !== null &&
+            !markTotals(quote, text).includes(e.facts.marks))
+          throw Error("Marks contradict their evidence.");
+        if (c.field === "durationMinutes" && /^\d+\s*(?:min|m\b)/u.test(quote) &&
+            text.split(quote).slice(0,-1).some(prefix => /\d+\s*(?:hours?|hrs?|heures?|horas?|stunden?|h)\s*(?:(?:and|et|y|und)\s*)?$/u.test(prefix)))
+          throw Error("Duration contradicts its evidence.");
+      }
+    }
+  }
+}
+
 const numberWords = [
   ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"],
   ["zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix"],
@@ -50,12 +79,12 @@ const choice = /(?:répond(?:re|ez) à [\p{L}\d]+ (?:des|sur) |responda a [\p{L}
 const references = { independent_exercises: exercises, exercise_weight: range, language_quality: quality, written_paper: written };
 
 export function discardModelExerciseClaims(evidence: ProfileEvidence) {
-  evidence.claims = evidence.claims.filter(c => !Object.hasOwn(references, c.field));
+  evidence.claims = evidence.claims.filter(c => !Object.prototype.hasOwnProperty.call(references, c.field));
 }
 
 /** Recover only literal clauses on a selected assessment page already
  * anchored by the reader's verified marks and time. No curriculum evidence. */
-export function retainExerciseRules(evidence: ProfileEvidence, sources: {documentId: string; pages: {page: number; text: string}[]}[]) {
+export function retainExerciseRules(evidence: ProfileEvidence, sources: AssessmentPageSource[]) {
   if (evidence.facts.marks == null || evidence.facts.durationMinutes == null) return evidence;
   const e = structuredClone(evidence);
   for (const {documentId, pages} of sources) {

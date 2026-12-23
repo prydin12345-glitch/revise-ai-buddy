@@ -1,4 +1,4 @@
-import { retainExerciseRules, discardModelExerciseClaims } from "./profile-assessment-facts.ts";
+import { checkQuantityContexts, retainExerciseRules, discardModelExerciseClaims } from "./profile-assessment-facts.ts";
 import { tierNotApplicable } from "./profile-template.ts";
 /** Resumable, owner-scoped source analysis. Provider work is never replayed implicitly. */
 import { z } from "zod";
@@ -1955,6 +1955,7 @@ function checkExtracted(
   boundExtractedLocations(uploaded, repairedLocationKeys);
   modelEvidenceSchema.parse(uploaded);
   retainReviewOptions(uploaded.identity, data.identity);
+  checkQuantityContexts(uploaded, chunk.sources);
   // A null source fact cannot establish a guessed tier. Preserve the selected
   // identity when the model omits it, or keep an unknown selection unknown.
   // Concrete contradictory selections and cited tier claims still validate.

@@ -1,3 +1,4 @@
+import { PaperLanguageResult, type LanguageResult } from "@/components/exams/PaperLanguageResult";
 import {releasedMcqKeyIndex} from '@/lib/mcq-review-key';
 import {OcrUnifiedPaperLabel} from '@/components/exams/OcrUnifiedPaperLabel';
 import { LoadError } from "@/components/shared/ListFeedback";
@@ -76,14 +77,7 @@ interface Answer {
 }
 
 interface Submission {
-  language_result?: {
-    raw_score: number;
-    weighted_score: number;
-    language_score: number;
-    language_marks: number;
-    language?: string;
-    feedback: string;
-  };
+  language_result?: LanguageResult;
   submitted_at: string;
   total_score: number;
   total_marks: number;
@@ -442,15 +436,7 @@ const ExamReview = () => {
               {criterion ? submission.total_score : Math.round(submission?.total_score || 0)}/{submission?.total_marks}
             </span>
           </div>
-          {criterion && (
-            <div className="mt-3 space-y-1 text-sm" lang={criterion.language}>
-              <p>{criterion.language?.startsWith("fr")
-                ? "Pondération Examly · Exercices"
-                : criterion.language?.startsWith("es") ? "Ponderación de Examly · Ejercicios" : "Examly practice weighting · Exercises"} {criterion.raw_score}/{submission.total_marks} → {criterion.weighted_score}/{submission.total_marks - criterion.language_marks}</p>
-              <p>{criterion.language?.startsWith("fr") ? "Maîtrise de la langue" : criterion.language?.startsWith("es") ? "Calidad lingüística" : "Language quality"} {criterion.language_score}/{criterion.language_marks}</p>
-              <p className="text-muted-foreground">{criterion.feedback}</p>
-            </div>
-          )}
+          {criterion && <PaperLanguageResult result={criterion} total={submission.total_marks} />}
         </div>
       )}
 
