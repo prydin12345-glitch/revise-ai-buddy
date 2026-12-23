@@ -1,3 +1,4 @@
+import { countValue } from "./profile-assessment-facts.ts";
 import { foldSourceText } from "./source-text-match.ts";
 import { scopeDocumentQualification } from "./profile-document-index.ts";
 import type { AssessmentRule } from "./paper-contract-types.ts";
@@ -18,7 +19,7 @@ const listedPool = new RegExp(
 const eachMarks = new RegExp(
   `\\beach\\s+${question}(?: in this section)?\\s+(?:is worth|carries|has|is allocated)\\s+(\\d{1,2})\\s+marks?\\b|\\b(\\d{1,2})\\s+marks?\\s+(?:per|for each)\\s+${question}\\b`, "g",
 );
-const namedSection = /(?:^|\n)[ \t]*(?:[•●][ \t]*)?(?:(?:in|there (?:is|will be) a compulsory question in)[ \t]+)?(section|part)[ \t]+([a-z]|\d{1,2})\b/gi;
+const namedSection = /(?:^|\n)[ \t]*(?:[•●][ \t]*)?(?:(?:in|there (?:is|will be) a compulsory question in)[ \t]+)?(section|sección|part|partie|parte)[ \t]+([a-z]|\d{1,2})\b/gi;
 const nextAssessment = /\n[ \t]*(?:paper|unit|component)[ \t]+\d{1,2}[a-z]?\b/i;
 const explicitExtracts = new RegExp(
   `\\b(${number})\\s+(?:(?:short |written |historical |primary |secondary |source )?extracts?|(?:written |primary |secondary )?sources?)\\s+(?:(?:will|shall|must) be (?:provided|given|supplied|set for evaluation)|are (?:provided|given|supplied))\\b`, "g",
@@ -87,7 +88,7 @@ export function isVerifiedWrittenStimulusNote(
 function sectionPassages(text: string, limit = 650) {
   const anchors = [...text.matchAll(namedSection)];
   return anchors.map((anchor, i) => ({
-    section: `${anchor[1].toLowerCase() === "part" ? "Part" : "Section"} ${anchor[2].toUpperCase()}`,
+    section: `${anchor[1].toLowerCase().startsWith("part") ? "Part" : "Section"} ${anchor[2].toUpperCase()}`,
     text: text.slice(anchor.index, Math.min(anchors[i + 1]?.index ?? text.length, anchor.index + limit)).split(nextAssessment)[0].trim(),
   }));
 }
@@ -140,12 +141,20 @@ export function sourceAssessmentRulePassages(source: string, identity: TemplateI
 
 /** Template headings may add a descriptive suffix to the literal section ID. */
 export function sourceSectionName(title: string): string | null {
-  const m = foldSourceText(title).match(/^(section|part)\s+([a-z]|\d{1,2})\b/);
-  return m ? `${m[1] === "part" ? "Part" : "Section"} ${m[2].toUpperCase()}` : null;
+  const m = foldSourceText(title).match(/^(section|sección|part|partie|parte)\s+([a-z]|\d{1,2})\b/);
+  return m ? `${m[1].startsWith("part") ? "Part" : "Section"} ${m[2].toUpperCase()}` : null;
+}
+
+// Bind the entire imperative to an explicit pool of questions. Do not
+// treat choices of subparts, negative instructions or MCQs as whole groups.
+const translatedPool = /(?:^|[.:;]\s*)(?:(?:répondre|répondez) à ([\p{L}\d]+) (?:des|sur (?:les )?)(?:\s*)([\p{L}\d]+) questions(?: suivantes)?|(?:responda|conteste|responder|contestar) (?:a )?([\p{L}\d]+) de las ([\p{L}\d]+) preguntas(?: siguientes)?)(?=\s*(?:[.:;]|\(|$))/gu;
+export function hasSubpartChoice(text: string) {
+  return /(?:responda|conteste|elija|escoja) (?:solo )?(?:a )?[\p{L}\d]+ de (?:los|las) [\p{L}\d]+ (?:apartados?|subpreguntas?)|(?:répondez|répondre) à [\p{L}\d]+ des [\p{L}\d]+ sous-questions?/u.test(foldSourceText(text));
 }
 
 function questionCounts(text: string) {
   const pairs = [
+    ...[...text.matchAll(translatedPool)].map(([, a, b, c, d]) => [countValue(a ?? c), countValue(b ?? d)]),
     ...[...text.matchAll(fromPool)].flatMap(([, take, first, pool, last]) => first || last ? [[count(take), count(pool)]] : []),
     ...[...text.matchAll(poolThenAnswer)].map(([, pool, take]) => [count(take), count(pool)]),
     ...[...text.matchAll(listedPool)].flatMap(([, take, list]) => {
@@ -165,7 +174,7 @@ function positiveChoiceText(text: string) {
 // never mistaken for a fixed pool. A following question-types row is separate.
 function sectionInstruction(text: string) {
   return foldSourceText(text)
-    .replace(/^(?:[•●]\s*)?(?:in )?(?:section|part) (?:[a-z]|\d{1,2})\b\s*[:.-]?\s*/, "")
+    .replace(/^(?:[•●]\s*)?(?:in )?(?:section|sección|part|partie|parte) (?:[a-z]|\d{1,2})\b\s*[:.-]?\s*/, "")
     .split(/ (?:[•●]\s*)?question types?\s*:/)[0].replace(/[.;]$/, "");
 }
 
@@ -198,6 +207,7 @@ export function sourceChoicePassages(source: string): ChoicePassage[] {
     const [answerCount, groupCount] = counts.values().next().value!;
     const marks = (() => {
       const marks = new Set([
+        ...[...notes.matchAll(/(?:chaque question (?:vaut|est notée sur)|cada pregunta (?:vale|se calificará sobre)) (\d{1,2}) (?:points?|puntos?)\b/g)].map(([, value]) => Number(value)),
         ...[...notes.matchAll(eachMarks)].map(([, before, after]) => Number(before ?? after)),
         ...[...notes.matchAll(/\b(\d{1,2})\s*[x×]\s*(\d{1,2})\s+marks?\b/g)]
           .filter(([, taken]) => Number(taken) === answerCount).map(([, , per]) => Number(per)),
@@ -205,7 +215,7 @@ export function sourceChoicePassages(source: string): ChoicePassage[] {
       if (answerCount === 1 && !marks.size) {
         // On a choose-one rule the parenthesised marks are what the single
         // chosen question is worth. A heading's other marks mean nothing here.
-        const row = notes.match(/^(?:in )?(?:section|part)\s+[a-z0-9]+[^.;]{0,125}\(\s*(\d{1,2})\s+marks?\s*\)/);
+        const row = notes.match(/^(?:in )?(?:section|sección|part|partie|parte)\s+[a-z0-9]+[^.;]{0,125}\(\s*(?:calificación máxima:\s*)?(\d{1,2})\s+(?:marks?|puntos?|points?)\s*\)/);
         if (row) marks.add(Number(row[1]));
       }
       return marks;
@@ -228,7 +238,7 @@ export function sourceWrittenExtractPassages(source: string) {
 
 export function sourceCompulsoryPassages(source: string) {
   return sectionPassages(source).flatMap<CompulsorySourceSection & { text: string }>(passage => {
-    const all = sectionInstruction(passage.text).match(/^answer all questions\s*\(\s*(\d{1,3}) marks?\s*\)$/);
+    const all = sectionInstruction(passage.text).match(/^(?:answer all questions|répondez à toutes les questions|responda a todas las preguntas)\s*\(\s*(\d{1,3}) (?:marks?|points?|puntos?)\s*\)$/);
     if (all && Number(all[1]) > 0 && Number(all[1]) <= 300) {
       return [{ ...passage, marks: Number(all[1]), allQuestions: true }];
     }

@@ -1,3 +1,5 @@
+import { curriculumId } from "./curriculum-options";
+
 /**
  * Universal educational level definitions with regional aliases.
  */
@@ -96,13 +98,8 @@ export const ALL_LEVELS = EDUCATIONAL_LEVELS.flatMap(g => g.levels);
 
 /** Detect user region key from curriculum_region string */
 export function detectRegionKey(curriculumRegion: string | null | undefined): string | null {
-  if (!curriculumRegion) return null;
-  const r = curriculumRegion.toLowerCase();
-  if (r.includes('uk') || r.includes('gb') || r.includes('united kingdom')) return 'UK';
-  if (r.includes('us') || r.includes('usa') || r.includes('united states')) return 'USA';
-  if (r.includes('ib') || r.includes('international')) return 'IB';
-  if (r.includes('au') || r.includes('australia')) return 'AU';
-  return null;
+  const aliases: Record<string, string> = { GB: 'UK', US: 'USA', IB: 'IB', AU: 'AU' };
+  return aliases[curriculumId(curriculumRegion) ?? ''] ?? null;
 }
 
 /** Check if a tier ID is a known universal level */

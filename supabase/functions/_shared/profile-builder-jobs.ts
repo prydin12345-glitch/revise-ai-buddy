@@ -1,3 +1,5 @@
+import { checkQuantityContexts, retainExerciseRules, discardModelExerciseClaims } from "./profile-assessment-facts.ts";
+import { tierNotApplicable } from "./profile-template.ts";
 /** Resumable, owner-scoped source analysis. Provider work is never replayed implicitly. */
 import { z } from "zod";
 import { balanceEssayTopics } from "./profile-topic-balance.ts";
@@ -28,6 +30,7 @@ import {
   isVerifiedWrittenStimulusNote,
   assessmentBlocks,
   sourceAssessmentRulePassages,
+  hasSubpartChoice,
   sourceChoicePassages,
   sourceCompulsoryPassages,
   sourceWrittenExtractPassages,
@@ -38,6 +41,8 @@ import {
   indexDocumentPages,
   type DocumentSelection,
 } from "./profile-document-index.ts";
+import { curriculumHeadings, curriculumSourceRole } from "./profile-curriculum-source.ts";
+import { literalAssessmentHeading } from "./profile-source-headings.ts";
 import { assessmentMetadataCourses } from "./profile-assessment-options.ts";
 import { getCourseOptions } from "./assessment-tier.ts";
 import { biologyPaperOptions } from "./biology-course-packs.ts";
@@ -91,7 +96,7 @@ import { recoverSelectedOptionTopics } from "./profile-option-topics.ts";
 import {
   discloseWrittenResponseDefaults,
   writtenPaperQuote,
-  writtenResponseDefaults,
+  writtenResponseDefaults, writtenDraftConstraints,
   WRITTEN_PAPER_FIELD,
 } from "./profile-written-assessment.ts";
 import {
@@ -287,6 +292,8 @@ export interface SourceJobData {
   identity: TemplateIdentity;
   /** Private bounded parsed text retained for deterministic same-job re-indexing. */
   retainedDocuments?: SourceDocument[];
+  /** Computed from verified upload text, never provided by the model or the client. */
+  curriculumDocumentIds?: string[];
   missingItems?: SourceMissingItem[];
   answeredPages?: string[];
   pageReview?: SourceJobView["pageReview"];
@@ -643,6 +650,15 @@ function retainReadDocuments(data: SourceJobData, documents: SourceDocument[]) {
   )
     data.retainedDocuments = structuredClone(documents);
 }
+// These settings belong to the student. Model omissions cannot erase them
+// and model additions cannot establish a language or declare a tier absent.
+function retainReviewOptions(target: TemplateIdentity, selected: TemplateIdentity) {
+  for (const key of ["sourceLanguage", "outputLanguage", "tierApplicability"] as const) {
+    if (target[key] !== undefined && target[key] !== selected[key])
+      throw new SourceIdentityValidationError(key);
+    if (selected[key]) Object.assign(target, { [key]: selected[key] });
+  }
+}
 function cachedSelectionMatches(
   requested: TemplateIdentity,
   cached: TemplateIdentity,
@@ -669,6 +685,8 @@ function cachedSelectionMatches(
     key(trustedDocumentSelection(cached).component)
   )
     return false;
+  if (requested.outputLanguage !== cached.outputLanguage || requested.sourceLanguage !== cached.sourceLanguage ||
+      requested.tierApplicability !== cached.tierApplicability) return false;
   if (requested.tier !== null && requested.tier !== cached.tier) return false;
   if (
     !isSpecificationVersionHint(requested.specificationVersion) &&
@@ -740,8 +758,9 @@ function pageQuestion(
   const topicNeed = /topics|syllabus page|section.*topic/i.test(question ?? data.needs[0] ?? "");
   const choices = documents.flatMap((document, i) => {
     const topicPages = topicNeed ? new Set(indexDocumentPages(
-      document.pages.map(page => page.text), ownedDocumentSelection(data),
+      document.pages.map(page => page.text), ownedDocumentSelection(data, document),
     ).chunks.flatMap(chunk => chunk.pages.filter(page =>
+      data.curriculumDocumentIds?.includes(document.id) ||
       /^\s*(?:(?:Theme|Topic|Module)\s+\d|\d{1,2}(?:\.\d{1,2}){1,3}\s)/mi.test(page.text),
     ).map(page => page.page))) : undefined;
     return (
@@ -828,7 +847,7 @@ async function sourceQuestions(
 function evidenceSourceQuestions(data: SourceJobData): SourceMissingItem[] {
   // A full-paper profile keeps its intended scope. Missing tier evidence asks
   // for a source; it must not force the user into a shorter assessment layout.
-  if (data.mode === "full_mock" && data.evidence?.facts.tier === null)
+  if (data.mode === "full_mock" && data.evidence?.facts.tier === null && !tierNotApplicable(data.identity))
     return [sourceQuestion(data,
       "We could not verify the assessment tier for this full-paper profile. Check the course code and qualification, or add an assessment source that identifies the tier or confirms the course is untiered.")];
   // Silence about tiers is missing evidence, not a reason to keep asking for
@@ -862,7 +881,7 @@ function evidenceSourceQuestions(data: SourceJobData): SourceMissingItem[] {
 }
 function unknownTierPracticeAvailable(data: SourceJobData): boolean {
   const e = data.evidence;
-  return Boolean(e && e.facts.tier === null && !e.conflicts.length &&
+  return Boolean(e && !tierNotApplicable(data.identity) && e.facts.tier === null && !e.conflicts.length &&
     !e.claims.some(claim => claim.field === "tier") &&
     !e.catalogueFacts?.length &&
     data.partials.every(part => part.facts.tier === null && !part.claims.some(claim => claim.field === "tier")) &&
@@ -1227,6 +1246,22 @@ async function bindSourceAssessment(data: SourceJobData, documents: SourceDocume
   }
   // Direct selections and the assessment picker share the same verified cover.
   applyReviewedCourseCode(data, suppliedCourseCode);
+  delete data.curriculumDocumentIds;
+  if (documents.length > 1) {
+    const anchors = documents.filter(doc => selected
+      ? selected.references.some(ref => ref.documentId === doc.id && ref.checksum === doc.checksum)
+      : literalAssessmentHeading(doc.pages.map(p => p.text), data.identity.component));
+    const assessmentText = anchors.flatMap(doc => indexDocumentPages(
+      doc.pages.map(page => page.text), ownedDocumentSelection(data, doc),
+    ).chunks.flatMap(chunk => chunk.pages.map(page => page.text))).join("\n");
+    for (const doc of documents) {
+      if (anchors.includes(doc) || candidates.some(c => c.references.some(ref => ref.documentId === doc.id))) continue;
+      const role = curriculumSourceRole(doc.pages.map(page => page.text), assessmentText, data.identity);
+      if (role === "conflict")
+        throw new SourceAssessmentSelectionError("The curriculum source does not establish matching subject and course scope for the selected assessment.");
+      if (role === "curriculum") (data.curriculumDocumentIds ??= []).push(doc.id);
+    }
+  }
   const manual = data.manualComponentCode;
   if (!manual) return;
   const detected = selected?.componentCode;
@@ -1253,6 +1288,7 @@ function applyReviewedCourseCode(data: SourceJobData, supplied?: string) {
 
 function ownedDocumentSelection(data: SourceJobData, document?: SourceDocument): DocumentSelection {
   const selection = trustedDocumentSelection(data.identity);
+  if (document && data.curriculumDocumentIds?.includes(document.id)) selection.curriculumOnly = true;
   const source = data.sourceAssessment;
   if (source) selection.componentAliases = [...new Set([
     ...(selection.componentAliases ?? []), source.canonicalComponent ?? source.label, ...source.aliases,
@@ -1894,7 +1930,16 @@ function checkExtracted(
 ): ProfileEvidence {
   const parsed = readingExtractionSchema.parse(raw),
     uploaded = parsed.evidence;
-  uploaded.claims = uploaded.claims.filter(claim => claim.field !== WRITTEN_PAPER_FIELD);
+  if (uploaded.documents.some(doc => doc.role !== undefined))
+    throw Error("Source document roles are assigned only by the reader.");
+  for (const doc of uploaded.documents) {
+    if (!data.curriculumDocumentIds?.includes(doc.id)) continue;
+    if (parsed.identityClaims.some(c => c.documentId === doc.id) ||
+        uploaded.claims.some(c => c.documentId === doc.id && c.field !== "topics"))
+      throw Error("A curriculum-only source cannot establish assessment facts or identity.");
+    doc.role = "curriculum";
+  }
+  discardModelExerciseClaims(uploaded);
   uploaded.identity = canonicaliseOwnedSourceIdentity(uploaded.identity, data.identity, data.sourceAssessment);
   const selected = data.selectionIdentity ?? data.requestedIdentity;
   const repairedLocationKeys = new Set(repairedLocations.map(sourceLocationKey));
@@ -1909,6 +1954,8 @@ function checkExtracted(
   boundExtractedClaims(uploaded);
   boundExtractedLocations(uploaded, repairedLocationKeys);
   modelEvidenceSchema.parse(uploaded);
+  retainReviewOptions(uploaded.identity, data.identity);
+  checkQuantityContexts(uploaded, chunk.sources);
   // A null source fact cannot establish a guessed tier. Preserve the selected
   // identity when the model omits it, or keep an unknown selection unknown.
   // Concrete contradictory selections and cited tier claims still validate.
@@ -2299,6 +2346,11 @@ function nameSectionTopics(
     e = validateEvidence(
       expandSectionTopics(e, documents, topicSourcePageSelection(data)),
     );
+  const sources = data.chunks.flatMap(chunk => chunk.sources);
+  if (sources.some(source => e.documents.some(doc => doc.id === source.documentId &&
+      doc.state === "active" && !doc.role && source.pages.some(p => hasSubpartChoice(p.text)))))
+    throw Error("Choices between subparts cannot be represented as whole-question choices.");
+  e = validateEvidence(retainExerciseRules(e, sources));
   e = fillFormatsFromCitedBlock(e);
   e = recoverWrittenQuestionLayout(e, data);
   e = recoverChoiceEvidence(e, data);
@@ -2385,7 +2437,7 @@ function recoverWrittenQuestionLayout(evidence: ProfileEvidence, data: SourceJob
       facts.selection === "unknown" || evidence.conflicts.length || writtenResponseDefaults(evidence).length) return evidence;
   const next = structuredClone(evidence);
   for (const document of next.documents) {
-    if (document.authority !== "owner_supplied" || document.state !== "active" ||
+    if (document.role === "curriculum" || document.authority !== "owner_supplied" || document.state !== "active" ||
         !data.documents.some(source => source.id === document.id && source.checksum === document.checksum)) continue;
     const anchors = next.claims.filter(claim => claim.documentId === document.id && claim.rule !== "unknown" &&
       ["marks", "durationMinutes", "selection"].includes(claim.field));
@@ -2428,7 +2480,7 @@ export function recoverChoiceEvidence(
   if (pass === "layout" && evidence.facts.selection !== "optional") return evidence;
   const next = structuredClone(evidence);
   for (const document of next.documents) {
-    if (document.authority !== "owner_supplied" || document.state !== "active" ||
+    if (document.role === "curriculum" || document.authority !== "owner_supplied" || document.state !== "active" ||
         !data.documents.some(source => source.id === document.id && source.checksum === document.checksum)) continue;
     if (pass === "task" && document.kind !== "specification" && document.kind !== "institution_brief") continue;
     for (const chunk of data.chunks) {
@@ -2529,7 +2581,7 @@ function missingRequirements(data: SourceJobData): string[] {
       "Add the assessment instructions showing the section, the number of questions offered and required, and the marks for each alternative.",
     );
   if (data.mode === "full_mock") {
-    if (e.facts.tier === null)
+    if (e.facts.tier === null && !tierNotApplicable(e.identity))
       needs.push(
         "Add a source confirming the assessment tier, or that it is untiered.",
       );
@@ -2701,25 +2753,9 @@ export async function answerSourceJob(
     }
     if (chosen?.nonExamAssessment)
       throw new SourceAssessmentSelectionError("This component is coursework. Choose a written assessment to build an exam profile.");
-    const component = chosen?.canonicalComponent ?? chosen?.componentCode ?? chosen?.label ?? answer;
-    if (
-      !chosen &&
-      !documents.some((doc) =>
-        doc.pages.some((page) => {
-          const lines = page.text.split("\n");
-          return lines.some(
-            (line, index) =>
-              norm(line).toLowerCase() === norm(component).toLowerCase() &&
-              !/^(?:marks?|duration|time|calculator|answer|instructions?|topics?|\d+\s*(?:marks?|minutes?|hours?))\b/i.test(
-                component,
-              ) &&
-              /\b(?:assessment|examination|exam|test|paper|unit|component|marks?|minutes?|hours?)\b/i.test(
-                lines.slice(Math.max(0, index - 2), index + 3).join("\n"),
-              ),
-          );
-        }),
-      )
-    )
+    const component = chosen?.canonicalComponent ?? chosen?.componentCode ?? chosen?.label ??
+      literalAssessmentHeading(documents.flatMap(doc => doc.pages.map(page => page.text)), answer);
+    if (!component)
       throw Error(
         "This assessment heading was not found in your attached source. Add its assessment overview.",
       );
@@ -3143,7 +3179,7 @@ export async function advanceSourceJob(
               )
             : await runModel(
                 EXTRACTION_SYSTEM +
-                  " Return {evidence,identityClaims}. Cite short literal spans for assessment facts and topic scope. Each location.text must copy one contiguous span of its supplied page, including any intervening lines. Use separate locations for separate excerpts and point each claim at the location containing its quote. Do not splice lines or transcribe whole pages or learning outcomes. Keep the named topics needed to establish the scope. Preserve known subject, board, level and country. Discover course/component/version only with literal identityClaims referencing supplied locations; never invent a code. UserContext contains unverified student notes, not source evidence: never cite these notes or use them to restore missing source dates. Teaching dates do not establish a specification issue. ReviewedContext contains server-resolved course facts and paper-cover instructions that the server adds separately; do not invent PDF quotes for those facts, do not nominate catalogueFacts or official documents. Keep a source-unknown tier null and source-unknown calculator/selection unknown. Facts stated directly by an active specification are normative even if recorded as observed. Never interpret a maths-skills calculator example as permission for this exam. If a requirement is incomplete in the supplied text, leave it null rather than completing its sentence. Unknown identity details retain the requested value. Prefix every location ID with the chunk ID so later batches can merge. Extract partial facts only; unsupported facts remain null/unknown. Upload document IDs/checksums are fixed below.",
+                  " Return {evidence,identityClaims}. Preserve sourceLanguage, outputLanguage and tierApplicability exactly as supplied. Read instructions in the original language and quote them without translation. For independent written exercises without specified response types use formats: [] and selection: unknown, and cite the total and duration separately. A conditional calculator instruction means unknown. Keep curriculum-only uploads for topics. Cite short literal spans for assessment facts and topic scope. Each location.text must copy one contiguous span of its supplied page, including any intervening lines. Use separate locations for separate excerpts and point each claim at the location containing its quote. Do not splice lines or transcribe whole pages or learning outcomes. Keep the named topics needed to establish the scope. Preserve known subject, board, level and country. Discover course/component/version only with literal identityClaims referencing supplied locations; never invent a code. UserContext contains unverified student notes, not source evidence: never cite these notes or use them to restore missing source dates. Teaching dates do not establish a specification issue. ReviewedContext contains server-resolved course facts and paper-cover instructions that the server adds separately; do not invent PDF quotes for those facts, do not nominate catalogueFacts or official documents. Keep a source-unknown tier null and source-unknown calculator/selection unknown. Facts stated directly by an active specification are normative even if recorded as observed. Never interpret a maths-skills calculator example as permission for this exam. If a requirement is incomplete in the supplied text, leave it null rather than completing its sentence. Unknown identity details retain the requested value. Prefix every location ID with the chunk ID so later batches can merge. Extract partial facts only; unsupported facts remain null/unknown. Upload document IDs/checksums are fixed below.",
                 {
                   schema: z.toJSONSchema(extractionSchema, { io: "input" }),
                   identity: data.identity,
@@ -3155,6 +3191,10 @@ export async function advanceSourceJob(
                   } : undefined,
                   ...(data.guidedAssessment ? {
                     confirmedAssessmentInstruction: "The assessment choice was confirmed before this read. Use the supplied component exactly; do not infer a different assessment or replace it with a display label or code.",
+                  } : {}),
+                  ...(data.curriculumDocumentIds?.length ? {
+                    curriculumOnlyDocumentIds: data.curriculumDocumentIds,
+                    sourceScopeInstruction: "Use curriculum-only sources for topics alone. Copy their literal subject chapter headings with page references. Never take assessment rules, identity, codes or version from them. Do not output document roles.",
                   } : {}),
                   ...(data.sourceAssessment?.assessmentOption ? {
                     optionTopicInstruction: "Populate evidence.facts.topics from the confirmed option's supplied subject-content passages. For each named division or subtopic, use the literal heading and cite it on its physical page. Include chronological parts and named enquiry themes even when they have no numeric prefix. Exclude sibling options, shared exam rules and prose objectives from the topic list.",
@@ -3263,7 +3303,6 @@ export async function advanceSourceJob(
       throw Error("The source is not ready for drafting.");
     const assessmentRules = verifiedAssessmentRules(data.evidence);
     const optionalLayout = verifiedOptionalLayout(data.evidence);
-    const writtenDefaults = writtenResponseDefaults(data.evidence);
     const draftValue = await runModel(
       PROPOSAL_SYSTEM,
       {
@@ -3273,9 +3312,9 @@ export async function advanceSourceJob(
         // The draft needs canonical topic labels, not another copy of every
         // private learning-point excerpt. The owned proposal retains details.
         evidence: { ...data.evidence, topicDetails: undefined },
+        ...writtenDraftConstraints(data.evidence),
         ...(optionalLayout ? { verifiedOptionalLayout: optionalLayout } : {}),
         ...(assessmentRules.length ? { verifiedAssessmentRules: assessmentRules } : {}),
-        ...(writtenDefaults.length ? { writtenResponseDefaults: writtenDefaults } : {}),
         limits: {
           maxParts: 50,
           supportedResources: optionalLayout ? ["none", "data_table", "graph", "passage"] : ["none", "data_table", "graph"],
@@ -3295,13 +3334,14 @@ export async function advanceSourceJob(
     try {
       template = parseModelTemplate(draftValue);
       template.identity = canonicaliseOwnedSourceIdentity(template.identity, data.identity, data.sourceAssessment);
+      retainReviewOptions(template.identity, data.identity);
       // A draft has no authority to discover a tier. Unknown source evidence
       // remains unknown; omission of an already confirmed tier is not a change.
       if (data.identity.tier === null && data.evidence.facts.tier === null)
         template.identity.tier = null;
       else if (template.identity.tier === null)
         template.identity.tier = data.identity.tier;
-      if (data.identity.tier === null && data.evidence.facts.tier === null)
+      if (data.identity.tier === null && data.evidence.facts.tier === null && !tierNotApplicable(data.identity))
         template.warnings = [...new Set([...template.warnings,
           "Assessment tier remains unverified; this profile is practice, not a verified full mock."] )];
       // A model may not impersonate a user's explicit code confirmation.

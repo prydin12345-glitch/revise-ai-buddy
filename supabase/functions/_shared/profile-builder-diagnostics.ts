@@ -12,8 +12,9 @@ export interface SourceValidationRecord extends SourceValidationIssue {
 
 export type SourceIdentityField = "country" | "educationSystem" | "stage" | "qualification" |
   "subject" | "organisation" | "course" | "component" | "specificationVersion" | "tier" |
-  "institution" | "module" | "mode";
+  "institution" | "module" | "mode" | "sourceLanguage" | "outputLanguage" | "tierApplicability";
 const identityNames: Record<SourceIdentityField, string> = {
+  sourceLanguage: "source language", outputLanguage: "exam language", tierApplicability: "tier applicability",
   country: "country", educationSystem: "education system", stage: "education stage",
   qualification: "qualification", subject: "subject", organisation: "exam board or institution",
   course: "course code", component: "paper or assessment", specificationVersion: "specification edition",

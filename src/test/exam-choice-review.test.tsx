@@ -81,3 +81,33 @@ it('uses the same result and neutral labels for tutor review without showing uns
   expect(screen.queryByText('No answer provided')).not.toBeInTheDocument();
   expect(screen.getByText('Question four answer')).toBeInTheDocument();
 });
+
+it.each(["student", "tutor", "hidden"])("shows the awarded total and language weighting only after release for %s", async viewer => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const original = review.submission;
+  const submission = {
+    ...original, total_score: 16.4, total_marks: 20,
+    language_result: { language: "fr", raw_score: 16, weighted_score: 14.4, language_score: 2,
+      language_marks: 2, feedback: "Rédaction précise." },
+  };
+  review.submission = submission;
+  review.scoresHidden = viewer === "hidden";
+  try {
+    const tutor = viewer === "tutor";
+    render(<MemoryRouter initialEntries={["/exam/paper/learner"]}><Routes>
+      <Route path="/exam/:examId/:studentId" element={tutor ? <StudentExamReview /> : <ExamReview />} />
+    </Routes></MemoryRouter>);
+    if (review.scoresHidden) {
+      expect(await screen.findByText("Scores Hidden")).toBeInTheDocument();
+      expect(screen.queryByText("Rédaction précise.")).not.toBeInTheDocument();
+      expect(screen.queryByText("16.4/20")).not.toBeInTheDocument();
+    } else {
+      expect(await screen.findByText("16.4/20")).toBeInTheDocument();
+      expect(screen.getByText(/16\/20 → 14.4\/18/)).toBeInTheDocument();
+      expect(screen.getByText("Maîtrise de la langue 2/2")).toBeInTheDocument();
+      expect(screen.getByText("Rédaction précise.")).toBeInTheDocument();
+    }
+  } finally {
+    review.submission = original;
+  }
+});

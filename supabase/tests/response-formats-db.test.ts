@@ -40,6 +40,7 @@ beforeAll(async()=>{
  await db.exec(readFileSync('docs/pending-migrations/20261001090000_response_foundation.sql','utf8'));
  await db.exec(readFileSync('docs/pending-migrations/20261001150000_response_formats.sql','utf8'));
  await db.exec(readFileSync('drizzle/migrations/0010_exam_question_choices.sql','utf8'));
+ await db.exec(readFileSync('drizzle/migrations/0014_paper_language_result.sql','utf8'));
 });
 afterAll(async()=>db?.close());
 async function roleQuery(role:string,sql:string,args:any[]=[]){await db.exec(`SET ROLE ${role}`);try{return await db.query(sql,args);}finally{await db.exec('RESET ROLE');}}
@@ -55,7 +56,7 @@ async function setup(source:'exam'|'practice'='practice',kind:Parameters<typeof 
 }
 it.each(['anon','authenticated'])('keeps private results and all marking RPCs inaccessible to %s',async role=>{
  await expect(roleQuery(role,'SELECT * FROM question_response_results')).rejects.toThrow(/permission denied/);
- for(const sql of ['SELECT claim_exam_responses(NULL,NULL,0)','SELECT claim_exam_responses(NULL,NULL,0,0)','SELECT save_exam_question_choices(NULL,NULL,NULL,0)','SELECT exam_choice_snapshot(NULL,NULL)','SELECT finish_exam_responses(NULL,NULL,NULL,NULL,false)','SELECT claim_practice_response(NULL,NULL,0)','SELECT finish_practice_response(NULL,NULL,NULL,NULL)','SELECT fail_practice_response(NULL,NULL,NULL)'])await expect(roleQuery(role,sql)).rejects.toThrow(/permission denied/);
+ for(const sql of ['SELECT * FROM exam_language_results','SELECT finish_language_assessment(NULL,NULL,NULL,NULL,false,NULL,NULL)','SELECT claim_exam_responses(NULL,NULL,0)','SELECT claim_exam_responses(NULL,NULL,0,0)','SELECT save_exam_question_choices(NULL,NULL,NULL,0)','SELECT exam_choice_snapshot(NULL,NULL)','SELECT finish_exam_responses(NULL,NULL,NULL,NULL,false)','SELECT claim_practice_response(NULL,NULL,0)','SELECT finish_practice_response(NULL,NULL,NULL,NULL)','SELECT fail_practice_response(NULL,NULL,NULL)'])await expect(roleQuery(role,sql)).rejects.toThrow(/permission denied/);
 });
 it('blocks forged practice scores, clearing and rebinding while preserving the legacy write path',async()=>{
  const s=await setup();
@@ -145,7 +146,8 @@ async function setupOptionalExam(allOptional = false) {
 
 async function setupChoicePlan(plan: {
  totalMarks: number;
- choiceSections: { id: string; title: string; answerCount: number; parentIds: string[] }[];
+ mode?: string; exercises?: { languageMarks: number };
+ choiceSections?: { id: string; title: string; answerCount: number; parentIds: string[] }[];
  parts: { parentId: string; questionNumber: string; marks: number }[];
 }) {
  const exam = id();
@@ -308,4 +310,22 @@ it('refuses to claim an optional paper whose printed question root no longer mat
  const exam = await setupOptionalExam();
  await db.query("UPDATE exam_questions SET root_question_number='3' WHERE id=$1", [exam.questions[1].questionId]);
  await expect(exam.claim(0)).rejects.toThrow(/saved exam questions no longer match their choice plan/i);
+});
+
+it.each([[4,16.4],[5,20]])('includes language inside the total in one atomic marking transaction (raw %i per exercise)', async (score, expected) => {
+ const exam = await setupChoicePlan({
+  totalMarks:20, mode:'full_mock', exercises:{languageMarks:2},
+  parts:['1','2','3','4'].map(n=>({parentId:n,questionNumber:n,marks:5})),
+ });
+ const claim=await rpc('claim_exam_responses',[exam.exam,user,60]);
+ const args=[exam.exam,user,claim.token,exam.questions.map(q=>exam.result(q,score)),false];
+ await expect(rpc('finish_language_assessment',[...args,3,'Invalid'])).rejects.toThrow(/Invalid paper/);
+ expect((await db.query('SELECT total_score FROM exam_submissions WHERE exam_id=$1',[exam.exam])).rows[0].total_score).toBeNull();
+ expect(await rpc('finish_language_assessment',[...args,2,'Rédaction précise.'])).toEqual({totalMarks:20,totalScore:expected});
+ const {rows}=await db.query('SELECT total_score,raw_score,weighted_score,language_score,feedback FROM exam_submissions JOIN exam_language_results ON submission_id=id WHERE exam_id=$1',[exam.exam]);
+ expect(rows[0]).toMatchObject({language_score:2, feedback:'Rédaction précise.'});
+ expect(Number(rows[0].total_score)).toBe(expected);
+ expect(Number(rows[0].weighted_score)).toBeCloseTo(expected-2);
+ expect(Number(rows[0].raw_score)).toBe(score*4);
+ await expect(rpc('finish_language_assessment',[...args,1,'Late'])).rejects.toThrow();
 });

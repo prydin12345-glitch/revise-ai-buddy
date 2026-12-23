@@ -78,14 +78,14 @@ export async function readPracticeResponses(client: any, userId: string, body: a
 }
 
 /** Grade only the persisted, claimed practice snapshot. Browser scores/keys ignored. */
-export async function gradePracticeResponse(client: any, userId: string, contract: StoredResponseContract, question: any, expectedRevision: unknown, marker: RubricMarker) {
+export async function gradePracticeResponse(client: any, userId: string, contract: StoredResponseContract, question: any, expectedRevision: unknown, marker: RubricMarker, language?: string) {
   if (!Number.isInteger(expectedRevision) || Number(expectedRevision) < 0) throw new ExamRequestError(400, 'Save the answer before marking');
   const { data: claim, error } = await client.rpc('claim_practice_response', { p_contract_id: contract.id, p_user_id: userId, p_expected_revision: expectedRevision });
   if (error) throw new ExamRequestError(409, 'The saved answer changed or could not be locked. Reload before marking.');
   if (claim?.state === 'graded') return parseResponseResult(claim.result, contract.definition, contract.key);
   if (claim?.state !== 'claimed') throw new ExamRequestError(409, 'This answer is already being marked. Check its status before retrying.');
   try {
-    const result = await markResponse({ questionId: question.id, marks: question.marks, definition: contract.definition, key: contract.key, response: claim.response }, marker);
+    const result = await markResponse({ questionId: question.id, marks: question.marks, definition: contract.definition, key: contract.key, response: claim.response, language }, marker);
     const { data: committed, error: saveError } = await client.rpc('finish_practice_response', { p_contract_id: contract.id, p_user_id: userId, p_token: claim.token, p_result: result });
     if (saveError || !committed) throw new Error('Marking result could not be saved');
     return parseResponseResult(committed, contract.definition, contract.key);

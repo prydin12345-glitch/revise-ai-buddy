@@ -38,7 +38,7 @@ const system = [
   "The student must choose the assessment. Never extract assessment rules, recommend a choice or draft a profile.",
 ].join(" ");
 
-const overview = /\b(?:contents|at a glance|assessment (?:overview|structure|summary|information)|exam(?:ination)? (?:structure|overview)|achievement standard|prüfungsübersicht|épreuves|evaluación)\b/iu;
+const overview = /(?<![\p{L}\p{N}])(?:contents|at a glance|assessment (?:overview|structure|summary|information)|exam(?:ination)? (?:structure|overview)|achievement standard|prüfungsübersicht|épreuves|evaluación)(?![\p{L}\p{N}])/iu;
 const genericHeading = /^(?:(?:table of )?contents|qualification at a glance|(?:assessment|exam(?:ination)?) (?:overview|structure|summary|information|objectives|criteria)|subject content|learning outcomes?|mark scheme|instructions?)\s*[:.]?$/i;
 const directive = /\b(?:ignore\s+(?:all|the|previous)|system prompt|act as|return (?:json|only)|assistant\s*:|follow these instructions)\b/i;
 const fieldLine = /^(?:marks?|duration|time allowed|calculator|assessment objectives|(?:course|specification|subject|paper|unit|component|assessment) code|(?:first|last) assessment|teaching year|version|issue|contents|topics?|\d+\s+(?:marks?|minutes?|hours?))\b/i;

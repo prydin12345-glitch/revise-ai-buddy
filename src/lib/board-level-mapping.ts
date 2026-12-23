@@ -1,3 +1,5 @@
+import { curriculumId } from "./curriculum-options";
+
 /**
  * Board-to-Level mapping and region-aware board filtering.
  * Centralised configuration for exam board / educational level linking.
@@ -62,23 +64,18 @@ export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
  * ──────────────────────────────────────────── */
 
 export function getRegionBoards(region: string | null | undefined) {
-  const r = (region ?? '').toLowerCase();
-
-  if (r.includes('gb') || r.includes('uk'))
-    return EXAM_BOARD_OPTIONS.filter(b => ['aqa', 'edexcel', 'ocr', 'wjec', 'cie', 'ib', 'other'].includes(b.id));
-  if (r.includes('us') || r.includes('united states'))
-    return EXAM_BOARD_OPTIONS.filter(b => ['college_board', 'ib', 'other'].includes(b.id));
-  if (r.includes('in') || r.includes('india'))
-    return EXAM_BOARD_OPTIONS.filter(b => ['cbse', 'icse', 'ib', 'other'].includes(b.id));
-  if (r.includes('au') || r.includes('australia'))
-    return EXAM_BOARD_OPTIONS.filter(b => ['vce', 'hsc', 'ib', 'other'].includes(b.id));
-  if (r.includes('ie') || r.includes('ireland'))
-    return EXAM_BOARD_OPTIONS.filter(b => ['leaving_cert', 'ib', 'other'].includes(b.id));
-  if (r.includes('nz') || r.includes('new zealand'))
-    return EXAM_BOARD_OPTIONS.filter(b => ['ncea', 'ib', 'other'].includes(b.id));
-
-  // International / unknown — show all
-  return EXAM_BOARD_OPTIONS;
+  const available: Record<string, string[]> = {
+    GB: ['aqa', 'edexcel', 'ocr', 'wjec', 'cie', 'ib'],
+    US: ['college_board', 'ib'],
+    IN: ['cbse', 'icse', 'ib'],
+    AU: ['vce', 'hsc', 'ib'],
+    IE: ['leaving_cert', 'ib'],
+    NZ: ['ncea', 'ib'],
+    IB: ['ib'],
+  };
+  if (!region) return EXAM_BOARD_OPTIONS;
+  const ids = available[curriculumId(region) ?? ''] ?? [];
+  return EXAM_BOARD_OPTIONS.filter(board => board.id === 'other' || ids.includes(board.id));
 }
 
 /** Get available levels for a specific board, or all levels if no board specified */
@@ -86,7 +83,7 @@ export function getLevelsForBoard(boardId: string | null | undefined): { id: str
   if (!boardId || boardId === 'other') {
     return Object.entries(LEVEL_DISPLAY_NAMES).map(([id, label]) => ({ id, label }));
   }
-  const levelIds = BOARD_LEVEL_MAP[boardId] ?? [];
+  const levelIds = Object.prototype.hasOwnProperty.call(BOARD_LEVEL_MAP, boardId) ? BOARD_LEVEL_MAP[boardId] : [];
   return levelIds.map(id => ({ id, label: LEVEL_DISPLAY_NAMES[id] ?? id }));
 }
 

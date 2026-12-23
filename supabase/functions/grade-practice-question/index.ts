@@ -1,3 +1,4 @@
+import { markingLabels, profileLanguage, profileMarkingFetch, useCurriculumStyle } from '../_shared/profile-language.ts';
 import {paperPlanForAttempt} from '../_shared/course-selection.ts';
 import {loadResponseContracts,gradePracticeResponse} from '../_shared/response-service.ts';
 import {responseResources} from '../_shared/response-resources.ts';
@@ -69,11 +70,15 @@ serve(async (req) => {
     const {data: gradeSet, error: gradeSetError} = await supabase.from('practice_question_sets')
       .select('subject_id, generation_context').eq('id', setId).eq('user_id', user.id).maybeSingle();
     if (gradeSetError || !gradeSet) throw new Error('Practice set not found');
-    const gradeSubject = String(gradeSet.subject_id ?? '');
     const isNewPhysics = usesPhysicsGenerationContract(gradeSet.generation_context);
     const isProfileTemplate = !!gradeSet.generation_context?.profile_template?.plan;
+    const plan = isProfileTemplate ? paperPlanForAttempt(gradeSet.generation_context) : null;
+    const gradeSubject = String(plan?.profileIdentity?.subject ?? gradeSet.subject_id ?? '');
+    const language = profileLanguage(plan?.profileIdentity);
+    const labels = markingLabels(language);
+    const useSavedStyle = useCurriculumStyle(plan?.profileIdentity);
     if (isProfileTemplate) {
-      if (!paperPlanForAttempt(gradeSet.generation_context)) throw new Error('Profile MCQ marking requires the protected saved template.');
+      if (!plan) throw new Error('Profile MCQ marking requires the protected saved template.');
       biologyMarkingInstructions(gradeSet.generation_context);
     }
     const isPearsonBiologyB = gradeSet.generation_context?.course_id === EDEXCEL_ALEVEL_BIOLOGY_B_ID;
@@ -112,7 +117,7 @@ serve(async (req) => {
         return response;
       };
       const result = await gradePracticeResponse(rateLimitClient,user.id,responseContract,question,responseRevision,
-        responseRubricMarker(question,responseResources(question,responseContract.definition),Deno.env.get('LOVABLE_API_KEY'),paidFetch));
+        responseRubricMarker(question,responseResources(question,responseContract.definition),Deno.env.get('LOVABLE_API_KEY'),profileMarkingFetch(paidFetch, plan)), language);
       return new Response(JSON.stringify({...result,responseResult:result}),{headers:{...corsHeaders,'Content-Type':'application/json'}});
     }
 
@@ -122,7 +127,7 @@ serve(async (req) => {
     if((isNewPhysics||isProfileTemplate||isOcrAlevelBiology||isPearsonBiologyB)&&question.question_type==='mcq'){
       biologyMarkingInstructions(gradeSet.generation_context);
       if(Number(question.marks)!==1)throw new Error('Single-select MCQ mark allocation is invalid.');
-      const result=markSingleChoice(question,answerText);
+      const result=markSingleChoice(question,answerText,language);
       const {error:saveError}=await supabase.from('practice_question_answers').upsert({
         user_id:user.id,set_id:setId,question_id:questionId,answer_text:answerText||'',working_out:workingOut,
         score:result.score,is_correct:result.isCorrect,feedback:result.feedback,
@@ -1348,13 +1353,13 @@ serve(async (req) => {
               };
               
               if (!hasAnyAnswer) {
-                feedbackLines.push(`• Row "${rowId}": Unanswered`);
+                feedbackLines.push(`• ${labels.row} "${rowId}": ${labels.unanswered}`);
               } else if (isFullyCorrect) {
-                feedbackLines.push(`• Row "${rowId}": ✓ Correct`);
+                feedbackLines.push(`• ${labels.row} "${rowId}": ✓ ${labels.correct}`);
               } else if (isPartial) {
-                feedbackLines.push(`• Row "${rowId}": Partial credit (${cellsCorrect}/${cellsTotal} correct)`);
+                feedbackLines.push(`• ${labels.row} "${rowId}": ${labels.partial} (${cellsCorrect}/${cellsTotal})`);
               } else {
-                feedbackLines.push(`• Row "${rowId}": ✗ Incorrect`);
+                feedbackLines.push(`• ${labels.row} "${rowId}": ✗ ${labels.incorrect}`);
               }
             }
             
@@ -1362,7 +1367,7 @@ serve(async (req) => {
             const correctRows = Object.values(rowResults).filter(r => r.correct).length;
             
             const markingDataJson = JSON.stringify({ perRowResults: rowResults, correctInputs });
-            const feedback = `${correctRows}/${allRowIds.size} rows correct.\n\n${feedbackLines.join('\n')}\n\n<!--MARKING_DATA:${markingDataJson}-->`;
+            const feedback = `${correctRows}/${allRowIds.size} ${labels.rowsCorrect}.\n\n${feedbackLines.join('\n')}\n\n<!--MARKING_DATA:${markingDataJson}-->`;
             
             tableGridResult = {
               score: totalScore,
@@ -1399,14 +1404,14 @@ serve(async (req) => {
                 // Single selection: exact match or nothing
                 if (actual.length === 0) {
                   rowResults[rowId] = { correct: false, earned: 0, max: marksPerRow, details: 'No selection made', status: 'missed' };
-                  feedbackLines.push(`• Row "${rowId}": Unanswered`);
+                  feedbackLines.push(`• ${labels.row} "${rowId}": ${labels.unanswered}`);
                 } else if (expected.length === 1 && actual[0] === expected[0]) {
                   totalScore += marksPerRow;
                   rowResults[rowId] = { correct: true, earned: marksPerRow, max: marksPerRow, details: 'Correct', status: 'correct' };
-                  feedbackLines.push(`• Row "${rowId}": ✓ Correct`);
+                  feedbackLines.push(`• ${labels.row} "${rowId}": ✓ ${labels.correct}`);
                 } else {
                   rowResults[rowId] = { correct: false, earned: 0, max: marksPerRow, details: 'Incorrect selection', status: 'incorrect' };
-                  feedbackLines.push(`• Row "${rowId}": ✗ Incorrect`);
+                  feedbackLines.push(`• ${labels.row} "${rowId}": ✗ ${labels.incorrect}`);
                 }
               } else {
                 // Multi-select with F1-like scoring
@@ -1437,13 +1442,13 @@ serve(async (req) => {
                 };
                 
                 if (isFullyCorrect) {
-                  feedbackLines.push(`• Row "${rowId}": ✓ Correct`);
+                  feedbackLines.push(`• ${labels.row} "${rowId}": ✓ ${labels.correct}`);
                 } else if (isPartial) {
-                  feedbackLines.push(`• Row "${rowId}": Partial credit (${correctCount}/${expected.length} correct)`);
+                  feedbackLines.push(`• ${labels.row} "${rowId}": ${labels.partial} (${correctCount}/${expected.length})`);
                 } else if (actual.length === 0) {
-                  feedbackLines.push(`• Row "${rowId}": Unanswered`);
+                  feedbackLines.push(`• ${labels.row} "${rowId}": ${labels.unanswered}`);
                 } else {
-                  feedbackLines.push(`• Row "${rowId}": ✗ Incorrect`);
+                  feedbackLines.push(`• ${labels.row} "${rowId}": ✗ ${labels.incorrect}`);
                 }
               }
             }
@@ -1453,7 +1458,7 @@ serve(async (req) => {
             
             // Build feedback with embedded marking data for UI hydration
             const markingDataJson = JSON.stringify({ perRowResults: rowResults, correctAnswers: correctToggleAnswers });
-            const feedback = `${correctRows}/${nonExampleRows.length} rows correct.\n\n${feedbackLines.join('\n')}\n\n<!--MARKING_DATA:${markingDataJson}-->`;
+            const feedback = `${correctRows}/${nonExampleRows.length} ${labels.rowsCorrect}.\n\n${feedbackLines.join('\n')}\n\n<!--MARKING_DATA:${markingDataJson}-->`;
             
             tableGridResult = {
               score: totalScore,
@@ -1540,7 +1545,9 @@ serve(async (req) => {
     const displayAnswer = answerText || '(No answer provided)';
 
     // Prepare grading prompt
-    const systemPrompt = `${isPearsonBiologyB ? `You are a Pearson Edexcel A Level Biology B 9BI0/01 examiner. Use saved point/method schemes for ordinary responses and Pearson best-fit contextual knowledge, application and reasoning levels for six-mark extended responses.` : isOcrAlevelBiology ? `You are an OCR A-level Biology A ${gradeSet.generation_context?.component_code} examiner. Use the saved task-specific key: OCR best-fit science/communication levels for six-mark extended responses, capped points for other written parts.` : isAlevelBiology ? `You are an AQA A-level Biology examiner grading this saved Paper ${gradeSet.generation_context?.paper_id==='paper_2'?'2':'1'} practice task against its private point-based key.` : isHumanitiesMarking
+    const systemPrompt = useSavedStyle
+      ? 'Grade this saved practice question against its private answer and rubric. Explain the awarded score directly to the student, with precise mathematical notation where relevant.' + FEEDBACK_FORMATTING_RULE + MARKING_QUALITY_RULES
+      : `${isPearsonBiologyB ? `You are a Pearson Edexcel A Level Biology B 9BI0/01 examiner. Use saved point/method schemes for ordinary responses and Pearson best-fit contextual knowledge, application and reasoning levels for six-mark extended responses.` : isOcrAlevelBiology ? `You are an OCR A-level Biology A ${gradeSet.generation_context?.component_code} examiner. Use the saved task-specific key: OCR best-fit science/communication levels for six-mark extended responses, capped points for other written parts.` : isAlevelBiology ? `You are an AQA A-level Biology examiner grading this saved Paper ${gradeSet.generation_context?.paper_id==='paper_2'?'2':'1'} practice task against its private point-based key.` : isHumanitiesMarking
       ? `You are an experienced ${gradeSubject || 'humanities'} examiner grading student work with levels-based mark schemes.`
       : 'You are a supportive mathematics tutor grading student work.'} Your role is to:
 - Award partial credit generously for correct methods, even if the final answer is wrong
@@ -1573,7 +1580,7 @@ For mathematical expressions in feedback:
 - Include brief explanations like "These values satisfy the equation within 0 ≤ x < 2π"
 ${FEEDBACK_FORMATTING_RULE}${MARKING_QUALITY_RULES}`;
 
-    const markingRules = `
+    const markingRules = useSavedStyle ? '' : `
 
 MARK-FIRST DISCIPLINE (MANDATORY):
 1. ${isPearsonBiologyB ? "Decide the capped mark FIRST against the saved task-specific Pearson scheme; do not count isolated facts as automatic top level." : isOcrAlevelBiology ? "Decide the mark FIRST using the saved key. For a six-mark extended response, scientific content selects the best-fit level and communication selects the mark within it. Other parts use marking points and caps." : isAlevelBiology ? "Decide the mark FIRST against the task's individual marking points and cap, then justify it. Do not invent level descriptors." : 'Decide the mark FIRST against the level descriptors, THEN write feedback that justifies exactly that mark. Never write feedback and then pick a mark to match its tone.'}
@@ -1597,14 +1604,15 @@ ${workingOut ? `Student's Working:\n${workingOut}` : ''}
 
 Total Marks Available: ${question.marks}
 
-Grade this answer and provide detailed, constructive feedback. Award partial marks for:
+Grade this answer and provide detailed, constructive feedback. ${useSavedStyle ? 'Award partial credit according to the supplied rubric.' : `Award partial marks for:
 - Method marks: Correct approach, setup, and working (even if answer is wrong)
-- Accuracy marks: Correct final answer and precision
+- Accuracy marks: Correct final answer and precision`}
 
 Return your grading using the grade_practice_answer function.`;
 
     // Call Lovable AI with function calling
-    const aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+    const markingFetch = profileMarkingFetch(fetch, plan);
+    const aiResponse = await markingFetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${LOVABLE_API_KEY}`,

@@ -656,9 +656,10 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   const isCustomNicheForValidation = !COMMON_SUBJECTS.some(s => subjectLower.includes(s));
   console.log('Is custom niche subject:', isCustomNicheForValidation, '| Subject:', exam.subject_id);
 
-  // Fetch user's curriculum_region for stealth framework
-  let curriculumRegion: string | null = null;
-  try {
+  // A saved curriculum remains authoritative even if the account defaults change.
+  const profileIdentity = storedContext?.profile_template?.context?.template?.identity;
+  let curriculumRegion: string | null = profileIdentity?.country ?? null;
+  if (!profileIdentity) try {
     const { data: prefs } = await supabase
       .from('user_preferences')
       .select('curriculum_region')
@@ -850,7 +851,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   }
   guidedPromptTail.push(buildExtractSafetyInstruction(examBoard, exam.subject_id || ''));
   extractionPrompt += '\n' + buildExtractSafetyInstruction(examBoard, exam.subject_id || '');
-  const savedTemplateScope = templateSnapshotInstructions(storedContext);
+  const savedTemplateScope = templateSnapshotInstructions(storedContext, !guidedPlan?.profileIdentity);
   if (savedTemplateScope) { guidedPromptTail.push(savedTemplateScope); extractionPrompt += '\n' + savedTemplateScope; }
   const mathsQuality = mathsIntegrityInstructions(generationScope.subject);
   if (mathsQuality) { guidedPromptTail.push(mathsQuality); extractionPrompt += '\n\n' + mathsQuality; }

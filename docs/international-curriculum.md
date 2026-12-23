@@ -1,0 +1,49 @@
+# International curriculum support
+
+## Investigation and implementation order
+
+The baseline was `ca0319ad`. The production failure and the contents of the student's account come from the supplied diagnosis. The reproduction here uses public sources and a synthetic owner. No production record is needed.
+
+| Priority and boundary | What the repository established | Change and safeguard |
+|---|---|---|
+| P0. Identify the assessment | The typed-heading check in `profile-builder-jobs.ts` required nearby English words. The automatic reader also missed the timed French headings. | `profile-source-headings.ts`, discovery, assist and indexing share literal title and time signals. Search tolerates accents and omitted numbering only for an unambiguous heading. The retained text stays in the source language. A heading selects a passage. It does not certify its contents. |
+| P0. Join the evidence | Requiring the selected title in each upload excluded a separate programme. | `profile-curriculum-source.ts` checks the curriculum reference, matching subject and course or level. An incidental subject, a broad degree type or a partial curriculum reference is insufficient. A server-assigned curriculum role can supply topics alone. For long documents, the compact index requires a complete ordered match between the contents and the printed headings. The reader retains page references. |
+| P0. Verify and save | The duration check could accept a bare number, the format and choice parsers relied on English wording, and a null tier blocked a full mock. | The evidence and assessment-fact parsers check quantities, affirmative format clauses, fixed whole-question pools and exercise rules. An explicit student declaration that tiers do not apply is separate from a positive source fact and from missing evidence. It cannot override a tier or a UK school qualification. The existing builder, regeneration path and save checks share constraints and disclosures. |
+| P0. Freeze and generate | The saved identity had no language fields. Practice could inject an unrelated regional style. The claim that every generic full mock received that style was unproven because the template path replaces portions of the prompt. | `profile-template-context.ts` binds exercise rules to the private evidence and freezes a reduced plan. The saved scope and output language travel through generation, resources, repairs and marking. A selected title can identify an assessment without a published code. No new extraction, translation or grading pass. |
+| P0. Validate and grade | English-only command detection rejected French and Spanish instructions. No separate whole-script language result existed. | The task detector recognises commands with objects and direct questions in the tested languages. Existing mathematical, answer, resource and choice checks still run. The generic plan validator rejects changed exercise grouping and explicit dependencies between exercises. Submission records the language result inside the existing marking transaction. Review honours grade release. |
+| P1. Account defaults | Substring matching sent Spain to India and Australia to the US. Settings and onboarding offered different lists. | Both use the same fields, ISO country IDs, exact legacy names, custom entries and dependent field checks. Residence is stored separately. Changing account defaults updates no saved subject, exam or profile. Unknown scales use percentages. |
+
+## French regression and marking policy
+
+The [Terminale programme](https://eduscol.education.fr/document/24568/download) supplies five chapter headings. The [2027 assessment notice](https://www.education.gouv.fr/bo/2026/Hebdo4/MENE2622642N) supplies the written assessment, four hours, four independent exercises, 4–8 points per exercise, and 20 points overall. The separate oral examination has a different duration. The written paper specifies its own calculator conditions. The notice cannot establish general permission. The written answer styles and use of the entire fixed set with no alternatives are disclosed layout decisions. The notice does not specify a detailed question mix.
+
+Choose the written assessment, confirm that there is no tier system when appropriate, and set French as the exam and feedback language. The output preference takes priority over the source language. Neither is inferred from residence. The reader does not establish a student's language from a date, course code or country.
+
+The notice reserves two of the twenty points for language quality. The [annex](https://www.education.gouv.fr/sites/default/files/document/annexe-attendus-et-observables-redactionnels-520690.pdf) describes qualitative expectations. The sources examined do not establish an official numeric conversion of raw exercise marks. Examly uses a disclosed practice convention. It scales raw subject points to 18 and adds a single 0–2 language judgement. For example, 16 raw points plus 2 for language gives 16.4/20. The maximum stays 20. The first existing written-answer grading call receives the eligible script for spelling, syntax, organisation of reasoning and vocabulary. All exercises use subject-only marking. A blank script receives zero. An absent or invalid judgement on a nonblank script stops marking for retry.
+
+Apply `drizzle/migrations/0014_paper_language_result.sql` before using this functionality. It adds a protected breakdown keyed to the existing submission and a service-role-only finalisation function. The original marking claim, eligibility and score checks run in that transaction. The database already stores aggregate scores as numeric values. Existing attempts use their original snapshots. No bulk rebuild or historical regrading is required.
+
+## Reproducing offline
+
+The checked-in extracts in `supabase/tests/fixtures/international/written-maths.json` contain public material only. To refresh them, download the two public sources above as the original PDF and HTML, then run the first command with Poppler installed. The tests themselves need no downloads or credentials.
+
+```sh
+python3 supabase/tests/fixtures/international/extract.py programme.pdf notice.html
+npx --no-install vitest run supabase/tests/international-*.test.ts supabase/tests/profile-international-discovery.test.ts supabase/tests/profile-builder-service.test.ts supabase/tests/exam-question-choices-handler.test.ts supabase/tests/response-formats-db.test.ts src/test/international-study-defaults.test.tsx
+npm run check
+```
+
+| Example | What the tests establish | Remaining limits |
+|---|---|---|
+| French written mathematics | Two-document discovery through save, frozen context, simulated generation, repair, publication, grading, retry safeguards, release and score arithmetic. | The fixture uses recorded text and simulated model replies. The full public PDF was separately checked with the project parser. It verifies chapter coverage, not every learning outcome. The examples test the pipeline and do not establish exam difficulty or authentic marking quality. |
+| [Madrid PAU Mathematics II](https://www.ucm.es/file/2027-modelo-matematicas-ii) | The public model gives 90 minutes, a per-question tariff and both question and subpart choices. An unlabelled pool cannot become an invented section. Separate synthetic named groups test French and Spanish fixed counts. | Nested choices need a different player and marking contract. Do not claim a complete Madrid PAU mock. |
+| [AP Calculus AB](https://apcentral.collegeboard.org/courses/ap-calculus-ab/exam) | Public section durations, multiple choice and percentage weights. A 50% weight cannot become 50 raw marks. Free response alone does not determine length. | No full AP scoring or mixed calculator policy. |
+| Institution course | A synthetic named course and assessment compile without a specification or paper code. Missing applicability and contradictory tier evidence are blocked. | No university equivalence or production trial. |
+| UK | Existing profile, choice, maths rendering, generation, repair, grading and release suites remain the regression baseline. | Existing approvals remain bound to their specific identities. |
+
+## Later phases
+
+1. **More source formats and languages.** Add public positive and negative fixtures for each new grammar. Add reviewable subject aliases with collision tests, especially for combined subjects. The current syntax checks cover common French, Spanish and English tasks. They cannot establish semantic completeness or detect every language mismatch. Keep language tags separate from UI translations, including RTL layout, number formatting and accessibility. The current interface remains predominantly English.
+2. **Fractional part marks and nested choices.** Version the template, paper and frozen choice contracts first. Migrate integer caps and row types to exact units or decimals across question tables, RPCs, marking keys, exports, display and arithmetic tests. Nested options need stable subpart IDs, their own selection and draft rules and a frozen eligibility calculation. Preserve historical attempts.
+3. **Grading scales and broader paper-wide criteria.** Add source-versioned section weights, rounding rules, calculator policies and score conversions before claiming scaled grades. General criteria need a versioned rubric and protected result rows with separate raw and weighted values. Avoid unverified grade boundaries. The current whole-script implementation is limited to written, independent exercises with an explicit language weight.
+4. **Live verification after separate authorisation.** Check actual model adherence, reader recall, educational quality and marking calibration against a reviewed script. Check the migrated database and released/hidden review screens in staging. No live generation, paid calls or deployment are part of these offline checks.

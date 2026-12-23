@@ -1,3 +1,4 @@
+import { PaperLanguageResult, type LanguageResult } from "@/components/exams/PaperLanguageResult";
 import {releasedMcqKeyIndex} from '@/lib/mcq-review-key';
 import {OcrUnifiedPaperLabel} from '@/components/exams/OcrUnifiedPaperLabel';
 import { LoadError } from "@/components/shared/ListFeedback";
@@ -76,6 +77,7 @@ interface Answer {
 }
 
 interface Submission {
+  language_result?: LanguageResult;
   submitted_at: string;
   total_score: number;
   total_marks: number;
@@ -353,6 +355,7 @@ const ExamReview = () => {
     setTimeout(() => navigate('/my-exams'), 1000);
   };
 
+  const criterion = !scoresHidden && submission?.language_result;
   const percentage = submission && !scoresHidden ? (submission.total_score / submission.total_marks) * 100 : 0;
   const pctTone = percentage >= 75 ? 'text-success' : percentage >= 50 ? 'text-warning' : 'text-danger';
   const countedQuestions = useMemo(() => questions.filter(question => question.countsTowardsResult !== false), [questions]);
@@ -430,9 +433,10 @@ const ExamReview = () => {
           <div className="flex items-baseline gap-2">
             <span className={`font-serif text-4xl font-bold leading-none ${pctTone}`}>{Math.round(percentage)}%</span>
             <span className="text-[11px] font-mono text-muted-foreground">
-              {Math.round(submission?.total_score || 0)}/{submission?.total_marks}
+              {criterion ? submission.total_score : Math.round(submission?.total_score || 0)}/{submission?.total_marks}
             </span>
           </div>
+          {criterion && <PaperLanguageResult result={criterion} total={submission.total_marks} />}
         </div>
       )}
 

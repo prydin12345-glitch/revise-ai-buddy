@@ -1,3 +1,4 @@
+import { profileLanguageInstructions } from "./profile-language.ts";
 import { z } from "zod";
 import type { PaperPlan, PlannedPart } from "./paper-contract-types.ts";
 import { isGenericPlan, type ProfileTemplate } from "./profile-template.ts";
@@ -159,6 +160,7 @@ export function buildGuidedStimulusPrompt(plan: PaperPlan, slots: readonly Guide
   }));
   const families = new Set(requests.flatMap(slot => slot.parts.map(part => part.assessmentRule?.taskFamily)));
   return [
+    ...(plan.profileIdentity ? [profileLanguageInstructions(plan.profileIdentity)] : []),
     `Write original student-visible booklet material for ${plan.label}. Return only JSON {"stimuli":[...]}, exactly one object per requested slotId. Use the requested type, and do not return scored questions, answer keys, analysis, or markdown.`,
     'A text_extract object has slotId, type, title and paragraphs (one to four original paragraphs, 200–1600 total characters). Examly labels original extracts. Omit attributions, citations and publication claims from all fields. A data_table object has slotId, type, title, columns, rows and an optional unitsNote. Use 2–8 distinct named columns with units where applicable. Return 3–12 rows as arrays of cells in the exact columns order, with raw numbers as JSON numbers.',
     'Within each scope, develop one consistent fictional case, source set or investigation using the linked assessment topics. For a case, aim for 100–180 words per extract, with different voices or document styles and evidence that adds to the other materials. Keep names, dates, units and measurements consistent. Where subjects call for genuine facts, make clear which data or testimony are simulated. Use balanced details suitable for interpretation, comparison and evaluation where appropriate. Never copy published passages or questions. Keep data tables neutral. Leave calculation results and final judgements to the student, and omit assessment instructions and marking guidance.',

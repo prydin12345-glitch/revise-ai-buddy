@@ -1,3 +1,4 @@
+import { PaperLanguageResult, type LanguageResult } from "@/components/exams/PaperLanguageResult";
 import {ResponseReview} from '@/components/responses/ResponseReview';
 import {ResponseResources} from '@/components/responses/ResponseResources';
 import type {ResponseQuestionView} from '@/lib/response-view';
@@ -42,6 +43,7 @@ interface Answer {
 }
 
 interface StudentData {
+  languageResult?: LanguageResult;
   name: string;
   code: string;
   submittedAt: string | null;
@@ -97,6 +99,7 @@ const StudentExamReview = () => {
             timeTaken: submission.time_taken_seconds,
             totalScore: submission.total_score == null ? null : Number(submission.total_score),
             totalMarks: submission.total_marks,
+            languageResult: review.scoresHidden ? undefined : submission.language_result,
             isLate: submission.is_late || false,
           });
         }
@@ -232,6 +235,8 @@ const StudentExamReview = () => {
               )}
             </div>
           </div>
+          {student.languageResult && student.totalMarks != null &&
+            <PaperLanguageResult result={student.languageResult} total={student.totalMarks} />}
         </CardContent>
       </Card>
 

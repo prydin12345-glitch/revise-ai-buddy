@@ -1,3 +1,4 @@
+import { profileLanguageInstructions, useCurriculumStyle } from "./profile-language.ts";
 import { generateResponseFormats, responseProposalCaller, commitGeneratedResponses } from './response-generation.ts';
 import { responseFormatsEnabled } from './response-format-policy.ts';
 import { checkBiologyPracticeCourse, biologyPracticeInstructions, assertBiologyPractice, biologyCachedRows, usesBiologyPracticeValidation, biologyPracticeCacheVersion, normalizeBiologyPracticePayload } from './biology-practice.ts';
@@ -138,6 +139,14 @@ export async function generateQuestionsInBackground(
     };
     // Uploaded/institution evidence and builder drafts never enter shared caches.
     const privateEvidence = !!generationContext.profile_template;
+    const savedTemplate = generationContext.profile_template as ReturnType<typeof snapshotTemplate>;
+    const profileIdentity = savedTemplate?.context.template.identity;
+    const useSavedStyle = useCurriculumStyle(profileIdentity);
+    if (profileIdentity) {
+      setData.subject_id = profileIdentity.subject;
+      setData.exam_board = profileIdentity.organisation;
+      setData.educational_tier = profileIdentity.qualification;
+    }
     checkBiologyPracticeCourse(generationContext);
     const coursePracticeInstructions = biologyPracticeInstructions(generationContext);
     const resolvedAssessmentTier = (generationContext?.assessment_tier as string | null) ?? null;
@@ -310,12 +319,13 @@ export async function generateQuestionsInBackground(
             practiceTopics,
             String((setData as any).exam_board || '')
           );
+          const figureLanguage = profileLanguageInstructions(profileIdentity);
           const figResp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
             method: 'POST',
             headers: { 'Authorization': `Bearer ${PRACTICE_AI_KEY}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({
               model: 'google/gemini-2.5-flash',
-              messages: [{ role: 'user', content: figPrompt }],
+              messages: [{ role: 'user', content: [figureLanguage, figPrompt].filter(Boolean).join('\n') }],
               temperature: 0.4,
             }),
           });
@@ -679,9 +689,8 @@ EXAMPLE QUESTION FORMATS:
     // Format notes for safe inclusion in prompt
     const notesSection = formatNotesForPrompt(notesValidation.sanitized);
 
-    // Fetch user's curriculum_region for regional persona
-    let curriculumRegion = '';
-    try {
+    let curriculumRegion = profileIdentity?.country ?? '';
+    if (!profileIdentity) try {
       const { data: prefs } = await supabaseClient
         .from('user_preferences')
         .select('curriculum_region')
@@ -694,20 +703,18 @@ EXAMPLE QUESTION FORMATS:
     console.log('Practice questions curriculum region:', curriculumRegion);
 
     // Build combined generation context (region + level)
-    const generationCtx = buildGenerationContext(curriculumRegion, setData.educational_tier);
+    const generationCtx = useSavedStyle ? null : buildGenerationContext(curriculumRegion, setData.educational_tier);
     const tierPrompt = assessmentTierPrompt({
       assessmentTier: resolvedAssessmentTier as any,
       courseId: resolvedCourseId,
     });
-    const generationContextPrompt = [formatGenerationContextPrompt(generationCtx), tierPrompt, coursePracticeInstructions]
+    const generationContextPrompt = [generationCtx && formatGenerationContextPrompt(generationCtx), tierPrompt, coursePracticeInstructions]
       .filter(Boolean)
       .join('\n\n');
-    console.log('Generation context:', generationCtx.region, generationCtx.level);
 
     // Generic templates use the same saved pool / requested subset as the quiz
     // scope validator. The subject catalogue can contain broader topic names.
     let canonicalTopicInstruction = '';
-    const savedTemplate = generationContext.profile_template as ReturnType<typeof snapshotTemplate>;
     const savedTopics = savedTemplate?.plan ? savedTemplate.context.template.topics : null;
     if (savedTopics) {
       const saved = new Set(savedTopics.map(foldSourceText));
@@ -796,8 +803,8 @@ EXAMPLE QUESTION FORMATS:
     }
 
     // Build regional persona and region-aware subject instructions
-    const regionalPersona = getRegionalPersona(curriculumRegion);
-    const regionSubjectInstructions = getRegionAwareSubjectInstructions(
+    const regionalPersona = useSavedStyle ? '' : getRegionalPersona(curriculumRegion);
+    const regionSubjectInstructions = useSavedStyle ? '' : getRegionAwareSubjectInstructions(
       setData.subject_id || '', setData.exam_board || '', setData.educational_tier || '', curriculumRegion
     );
 
@@ -1055,7 +1062,9 @@ ${uniqueCommands.length > 0 ? `- Command words used: ${uniqueCommands.slice(0, 1
     // Build complexity scaling instructions based on educational tier
     let complexityInstructions = '';
     
-    if (isFoundation) {
+    if (useSavedStyle) {
+      complexityInstructions = 'Calibrate demand to the saved qualification, its verified scope and the requested practice difficulty. Follow only the saved assessment rules for calculator use, marking conventions and question formats.';
+    } else if (isFoundation) {
       complexityInstructions = `
 COMPLEXITY LEVEL: Foundation / Basic Rigor
 - Use simple, scaffolded questions with clear step-by-step guidance
@@ -1282,7 +1291,9 @@ A-LEVEL GRAPH QUESTIONS (when relevant to subtopics):
     const translatedBoard = translateExamBoard(setData.exam_board);
     const markSchemeStyle = setData.exam_board ? getBoardMarkSchemeStyle(setData.exam_board.toLowerCase()) : '';
 
-    const hardeningRules = getExamHardeningRules();
+    const hardeningRules = useSavedStyle
+      ? 'Keep subparts coherent and progressively demanding, with consistent givens. Use precise disciplinary terminology, one rendering of each mathematical expression and verified keys. Specify any required precision in the task.'
+      : getExamHardeningRules();
 
     // Build combined topic context strings for specialised subjects
     const subjectName = setData.subject_id || '';

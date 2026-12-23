@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { compileTemplate, type ProfileTemplate } from '../functions/_shared/profile-template';
 import { responseParent as exam, responseUser as user } from './response-foundation-fixtures';
 import { templateFixture } from './profile-builder-fixtures';
+import { frenchPaper } from './international-french-fixture';
 
 const template = templateFixture();
 template.mode = 'custom';
@@ -65,15 +66,21 @@ interface Options {
   selection?: string[];
   missingChoicePlan?: boolean;
   optionalOnly?: boolean;
+  french?: Awaited<ReturnType<typeof frenchPaper>>;
+  invalidLanguageGrade?: 'missing' | 'over-cap';
+  answeredIds?: string[];
 }
 function harness(name: typeof names[number], options: Options = {}) {
   const calls: Array<{ name: string; args: Record<string, any> }> = [];
   const answerReads: Array<string[] | undefined> = [];
   const modelCalls: string[] = [];
+  const languageReads: string[] = [];
   const savedTemplate = options.optionalOnly ? { ...template, marks: 50, sections: [template.sections[1]] } : template;
-  const savedPlan = options.optionalOnly ? compileTemplate(savedTemplate) : plan;
-  const savedQuestions = options.optionalOnly ? questionRows(savedPlan) : questions;
-  const generationContext = {
+  const savedPlan = options.french?.plan ?? (options.optionalOnly ? compileTemplate(savedTemplate) : plan);
+  const savedQuestions = options.french?.rows.map(row => ({ ...row, root_question_number: row.parent_question_number, exam_id: exam }))
+    ?? (options.optionalOnly ? questionRows(savedPlan) : questions);
+  const attempted = savedQuestions.filter(question => !options.answeredIds || options.answeredIds.includes(question.id));
+  const generationContext = options.french?.snapshot ?? {
     context_version: 2, resolved_by: 'server',
     profile_template: { version: 1, context: { template: savedTemplate, resolved_by: 'server', origin: 'model_knowledge_ai' }, plan: savedPlan },
   };
@@ -92,12 +99,17 @@ function harness(name: typeof names[number], options: Options = {}) {
           : { selectedParentIds: args.p_selected_parent_ids, revision: args.p_expected_revision + 1 } };
       }
       if (method === 'claim_exam_responses') {
+        if (options.french) return { data: { state: 'claimed', token: 'test-claim' } };
         if (options.conflict) return { data: { state: 'choice_conflict', selectedParentIds: selected, choiceRevision: 3 } };
         const ids = counted.map(question => question.id);
         return { data: { state: 'claimed', token: 'test-claim', totalMarks: savedPlan.totalMarks,
           selectedQuestionIds: options.splitClaim ? ids.filter(id => id !== 'part-2-1') : ids } };
       }
       if (method === 'reserve_ai_request') return { data: { allowed: true, usedToday: 1, usedInBurstWindow: 1 } };
+      if (method === 'finish_language_assessment') return { data: {
+        totalScore: args.p_results.reduce((sum: number, row: { score: number }) => sum + row.score, 0) * 0.9 + args.p_language_score,
+        totalMarks: savedPlan.totalMarks,
+      } };
       if (method === 'finish_exam_responses') return { data: {
         totalScore: args.p_results.reduce((sum: number, row: { score: number }) => sum + row.score, 0), totalMarks:savedPlan.totalMarks,
       } };
@@ -111,6 +123,7 @@ function harness(name: typeof names[number], options: Options = {}) {
       for (const key of ['select', 'eq', 'in', 'order', 'single', 'maybeSingle', 'insert', 'upsert', 'update']) {
         query[key] = (column: string, values: string[]) => {
           if (key === 'in' && column === 'question_id') answerIds = values;
+          if (table === 'exam_language_results' && key === 'eq' && column === 'submission_id') languageReads.push(String(values));
           if (key === 'single' || key === 'maybeSingle') single = true;
           if (key === 'update') op = 'update';
           return query;
@@ -119,21 +132,24 @@ function harness(name: typeof names[number], options: Options = {}) {
       query.then = (resolve: any, reject: any) => {
         let rows: unknown[] = [];
         if (table === 'exams') rows = [{
-          id: exam, subject_id: 'History', user_id: user,
+          id: exam, subject_id: options.french?.snapshot.subject_name ?? 'History', user_id: user,
           generation_context: options.missingChoicePlan ? null : generationContext,
         }];
         if (table === 'exam_questions') rows = name === 'get-exam-questions' ? [...savedQuestions].reverse() : savedQuestions;
         if (table === 'exam_timer' && options.remaining !== undefined) rows = [{ enabled: true, duration_minutes: 150 }];
         if (table === 'exam_submissions') rows = op === 'update' ? [{ id: 'submission' }] : [{
           status: options.graded ? 'graded' : options.markingFailed ? 'marking_failed' : 'in_progress',
-          total_score: 38, total_marks: savedPlan.totalMarks, time_remaining_seconds: options.remaining,
+          id: 'submission', total_score: options.french ? 19 : 38, total_marks: savedPlan.totalMarks, time_remaining_seconds: options.remaining,
           exam_choice_marking: options.snapshot,
           exam_choice_selection: selected, exam_choice_revision: 3,
         }];
+        if (table === 'exam_language_results') {
+          rows = [{ raw_score: 20, weighted_score: 18, language_score: 1, language_marks: 2, feedback: 'Soignez la rédaction.' }];
+        }
         if (table === 'student_answers') answerReads.push(answerIds);
-        if (table === 'student_answers') rows = savedQuestions.filter(question => !answerIds || answerIds.includes(question.id)).map(question => ({
-          question_id: question.id, answer_text: `Draft answer for ${question.question_number}`,
-          score: 9, feedback: `Feedback ${question.question_number}`, is_correct: false,
+        if (table === 'student_answers') rows = attempted.filter(question => !answerIds || answerIds.includes(question.id)).map(question => ({
+          question_id: question.id, answer_text: options.french ? question.correct_answer : `Draft answer for ${question.question_number}`,
+          score: options.french ? question.marks : 9, feedback: options.french ? 'Méthode correcte.' : `Feedback ${question.question_number}`, is_correct: !!options.french,
         }));
         return Promise.resolve({ data: single ? rows[0] ?? null : rows, error: null }).then(resolve, reject);
       };
@@ -146,15 +162,22 @@ function harness(name: typeof names[number], options: Options = {}) {
     Deno: { env: { get: () => 'synthetic' } }, console: { log() {}, warn() {}, error() {} },
     fetch: async (_url: string, init: RequestInit) => {
       modelCalls.push(String(init.body));
+      const needsLanguage = JSON.parse(String(init.body)).tools[0].function.parameters.required.includes('languageScore');
+      const grade = options.french ? {
+        score: attempted[modelCalls.length - 1].marks, isCorrect: true, feedback: 'Méthode correcte.',
+        ...(needsLanguage && options.invalidLanguageGrade !== 'missing' && {
+          languageScore: options.invalidLanguageGrade === 'over-cap' ? 3 : 1, languageFeedback: 'Soignez la rédaction.',
+        }),
+      } : { score: 4, feedback: 'Clear interpretation.', isCorrect: false };
       return new Response(JSON.stringify({ choices: [{ message: { tool_calls: [{ function: {
-        name: 'grade_answer', arguments: JSON.stringify({ score: 4, feedback: 'Clear interpretation.', isCorrect: false }),
+        name: 'grade_answer', arguments: JSON.stringify(grade),
       } }] } }] }));
     },
   });
   const run = (body: Record<string, unknown>) => handler(new Request('https://examly.test', {
     method: 'POST', headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }));
-  return { calls, modelCalls, answerReads, run };
+  return { calls, modelCalls, answerReads, languageReads, run };
 }
 
 const save = { action:'save_exam_choices', source:'exam', parentId:exam, selectedParentIds:['2','4'], expectedRevision:2 };
@@ -305,4 +328,90 @@ it.each([{splitClaim:true},{missingChoicePlan:true}])('cannot mark incomplete or
   expect(h.modelCalls).toHaveLength(0);
   expect(h.calls.some(call => call.name === 'finish_exam_responses')).toBe(false);
   expect(h.calls.some(call => call.name === 'fail_exam_marking')).toBe(true);
+});
+
+it('grades the French script once within the existing exercise calls and keeps the total out of 20', async () => {
+  const french = await frenchPaper();
+  const h = harness('submit-exam', { french });
+  const result = await h.run({ examId: exam });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ totalMarks: 20, totalScore: 19, percentage: 95 });
+  expect(h.modelCalls).toHaveLength(4);
+  const prompts = h.modelCalls.map(call => JSON.parse(call));
+  for (const prompt of prompts) {
+    expect(prompt.tool_choice.function.name).toBe('grade_answer');
+    expect(prompt.messages[0].content).toContain('Saved assessment language: French (fr)');
+    expect(prompt.messages[0].content).toContain('Baccalauréat général');
+    expect(prompt.messages[0].content).toContain('without language deductions');
+  }
+  const wholeScript = prompts.filter(p => p.tools[0].function.parameters.required.includes('languageScore'));
+  expect(wholeScript).toHaveLength(1);
+  expect(wholeScript[0].tools[0].function.parameters.required).toContain('languageFeedback');
+  expect(wholeScript[0].tools[0].function.parameters.properties.languageScore).toMatchObject({ minimum: 0, maximum: 2 });
+  for (const row of french.rows) expect(wholeScript[0].messages[1].content).toContain(row.correct_answer);
+  expect(h.calls.filter(call => call.name === 'finish_exam_responses')).toHaveLength(0);
+  const finishes = h.calls.filter(call => call.name === 'finish_language_assessment');
+  expect(finishes).toHaveLength(1);
+  expect(finishes[0].args).toMatchObject({
+    p_language_score: 1, p_language_feedback: 'Soignez la rédaction.',
+    p_results: french.rows.map(q => ({ question_id: q.id, score: q.marks, feedback: 'Méthode correcte.' })),
+  });
+});
+
+it('attaches the language judgement to the first actual grading call when earlier exercises are blank', async () => {
+  const french = await frenchPaper();
+  const last = french.rows.at(-1)!;
+  const h = harness('submit-exam', { french, answeredIds: [last.id] });
+  const result = await h.run({ examId: exam });
+  expect(result.status).toBe(200);
+  expect(h.modelCalls).toHaveLength(1);
+  const request = JSON.parse(h.modelCalls[0]);
+  expect(request.tools[0].function.parameters.required).toContain('languageScore');
+  expect(request.messages[1].content).toContain(last.correct_answer);
+  for (const row of french.rows.slice(0, -1)) expect(request.messages[1].content).not.toContain(row.correct_answer);
+  const finish = h.calls.find(call => call.name === 'finish_language_assessment');
+  expect(finish?.args).toMatchObject({
+    p_language_score: 1,
+    p_results: french.rows.map(q => ({ question_id: q.id, score: q.id === last.id ? q.marks : 0 })),
+  });
+});
+
+it.each(['missing', 'over-cap'] as const)('rejects a %s paper-wide language judgement before storing grades', async invalidLanguageGrade => {
+  const h = harness('submit-exam', { french: await frenchPaper(), invalidLanguageGrade });
+  const result = await h.run({ examId: exam });
+  expect(result.ok).toBe(false);
+  expect(h.modelCalls).toHaveLength(1);
+  expect(h.calls.some(call => call.name.startsWith('finish_'))).toBe(false);
+  expect(h.calls.some(call => call.name === 'fail_exam_marking')).toBe(true);
+});
+
+it('awards no content or language credit on a blank French script without a model call', async () => {
+  const h = harness('submit-exam', { french: await frenchPaper(), answeredIds: [] });
+  const result = await h.run({ examId: exam });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ totalScore: 0, totalMarks: 20 });
+  expect(h.modelCalls).toHaveLength(0);
+  const finish = h.calls.find(call => call.name === 'finish_language_assessment');
+  expect(finish?.args).toMatchObject({ p_language_score: 0, p_language_feedback: 'Aucune réponse rédigée.' });
+  expect(finish?.args.p_results).toHaveLength(4);
+  for (const grade of finish?.args.p_results) expect(grade).toMatchObject({ score: 0, feedback: 'Aucune réponse fournie' });
+});
+
+it.each([false, true])('reads and exposes the French paper-wide language result only after release (released=%s)', async released => {
+  const h = harness('get-exam-questions', { french: await frenchPaper(), graded: true, released });
+  const result = await h.run({ examId: exam });
+  expect(result.status).toBe(200);
+  const body = await result.json();
+  expect(body.scoresHidden).toBe(!released);
+  expect(body.submission).not.toHaveProperty('id');
+  expect(h.languageReads).toEqual(released ? ['submission'] : []);
+  if (released) {
+    expect(body.submission).toMatchObject({
+      total_score: 19, total_marks: 20,
+      language_result: { raw_score: 20, weighted_score: 18, language_score: 1, language_marks: 2, feedback: 'Soignez la rédaction.', language: 'fr' },
+    });
+  } else {
+    expect(body.submission).toMatchObject({ total_score: null, total_marks: null });
+    expect(JSON.stringify(body)).not.toMatch(/language_result|language_score|Soignez la rédaction|Méthode correcte/);
+  }
 });

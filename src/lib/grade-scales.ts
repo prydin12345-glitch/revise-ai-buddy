@@ -1,3 +1,5 @@
+import { curriculumId } from "./curriculum-options";
+
 /**
  * Grade scales and projection.
  *
@@ -88,19 +90,18 @@ export const resolveScaleId = (
   tier?: string | null,
   region?: string | null
 ): GradeScaleId => {
-  const t = (tier ?? "").toLowerCase();
-  const r = (region ?? "").toLowerCase();
-
-  if (t.includes("ib") || t.includes("diploma")) return "ib_1_7";
-  if (t.includes("a_level") || t.includes("a-level") || t.includes("alevel") || t.includes("level3") || t.includes("college_16_18"))
-    return "alevel_a_e";
-  if (t.includes("gcse") || t.includes("igcse") || t.includes("level2")) return "gcse_9_1";
-  if (t.includes("undergrad") || t.includes("postgrad") || t.includes("doctoral") || t.includes("degree"))
-    return "percentage";
-  if (t.includes("high_school") || t.includes("middle_school")) return "us_letter";
-
-  if (r.includes("us") || r.includes("america")) return "us_letter";
-  if (r.includes("uk") || r.includes("britain") || r.includes("england")) return "gcse_9_1";
+  const t = tier?.trim().toLowerCase().replace(/[- ]+/g, "_") ?? "";
+  const regionId = curriculumId(region);
+  if (["ib", "ib_diploma", "level3_diploma", "level2_myp", "level3_career"].includes(t)) return "ib_1_7";
+  if (["a_level", "alevel", "level3_a_level", "level3_as_level", "as_level"].includes(t)) return "alevel_a_e";
+  if (["gcse", "igcse", "level2_gcse", "level2_igcse"].includes(t)) return "gcse_9_1";
+  if (["middle_school", "high_school"].includes(t)) return "us_letter";
+  // A raw AP mark is not a US letter grade. Unknown or custom qualifications
+  // have no assumed grade boundaries.
+  if (t && !["level2", "level3", "college_16_18", "secondary_14_16"].includes(t)) return "percentage";
+  if (regionId === "US") return "us_letter";
+  if (regionId === "IB") return "ib_1_7";
+  if (regionId === "GB" && t) return ["level3", "college_16_18"].includes(t) ? "alevel_a_e" : "gcse_9_1";
   return "percentage";
 };
 

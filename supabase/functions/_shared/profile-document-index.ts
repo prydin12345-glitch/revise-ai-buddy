@@ -1,3 +1,5 @@
+import { curriculumHeadings } from "./profile-curriculum-source.ts";
+import { timedSourceHeading } from "./profile-source-headings.ts";
 /**
  * A bounded, deterministic source index. This is retrieval, not an assertion
  * that a syllabus has been interpreted correctly. The evidence validator must
@@ -6,7 +8,7 @@
  * Private page text belongs only in the owned preparation receipt. Only an
  * explicitly reviewed public source pack may enter a shared catalogue.
  */
-export const DOCUMENT_INDEX_VERSION = 11;
+export const DOCUMENT_INDEX_VERSION = 12;
 export const INDEXED_DOCUMENT_LIMITS = {
   maxBytes: 3_000_000,
   maxPages: 240,
@@ -29,6 +31,8 @@ export interface SourceDocumentChunk {
 }
 export interface DocumentSelection {
   component: string;
+  /** Assigned only after linking a separate programme to this assessment. */
+  curriculumOnly?: boolean;
   componentAliases?: string[];
   /** Server-derived codes for unselected options, never client-supplied aliases. */
   excludedComponentCodes?: string[];
@@ -1198,6 +1202,28 @@ export function indexDocumentPages(
       selection.sourcePages,
     ),
     allowed = new Map<number, Array<[number, number]>>();
+  if (selection.curriculumOnly && !scope.ambiguous && !scope.reason) {
+    // Preserve the cover and every chapter heading as separate physical
+    // citations for oversized programmes. A partial or ambiguous contents
+    // listing cannot substitute for complete chapters.
+    const headings = curriculumHeadings(pages);
+    const cover = pages.find(page => page.text.trim())!;
+    const compact = headings.length && !selection.sourcePages && !scope.excludedCourses?.length &&
+      scope.qualifications.length === 0;
+    const spans = compact
+      ? [{ page: cover.page, text: cover.text }, ...headings]
+      : scope.fragments.filter(fragment => fragment.text.trim()).map(({page, text}) => ({page, text}));
+    const chunks = packPages(spans);
+    const selectedPages = [...new Set(spans.map(span => span.page))];
+    const complete = !!chunks.length && chunks.length <= INDEXED_DOCUMENT_LIMITS.maxChunks;
+    return {
+      version: DOCUMENT_INDEX_VERSION, pages, selectedPages,
+      omittedPages: pages.filter(page => !selectedPages.includes(page.page)).map(page => page.page),
+      chunks: complete ? chunks : [], warnings: [],
+      coverage: complete ? { complete } : { complete, code: "evidence_capacity",
+        reason: "Choose the pages listing the topics for this curriculum or add its focused programme." },
+    };
+  }
   const contextScope = selection.sourcePages
     ? scopeDocumentQualification(texts, selection.qualification, selection.course)
     : scope;
@@ -1299,7 +1325,7 @@ export function indexDocumentPages(
       const line = lines[lineIndex], text = line.trim();
       const inScope = scopeIntervals.some(([start, end]) => offset < end && offset + line.length > start);
       const numbered = numberedAssessmentHeading(text);
-      const named = namedAssessmentHeading(text);
+      const named = namedAssessmentHeading(text) || timedSourceHeading(lines, lineIndex);
       const verified = selection.assessmentHeadings?.find(heading =>
         heading.page === page.page && normalize(heading.text) === normalize(text));
       const option = optionHeadings?.find(heading => normalize(heading.text) === normalize(text));
@@ -1339,7 +1365,7 @@ export function indexDocumentPages(
         const following: string[] = [line];
         for (let next = lineIndex + 1; next < Math.min(lines.length, lineIndex + 5); next++) {
           if (codeOnly || /^(?:(?:AS|A[ -]?level)\s+)?(?:paper|unit|component)\s*\d/i.test(lines[next].trim())
-            || namedAssessmentHeading(lines[next].trim())) break;
+            || namedAssessmentHeading(lines[next].trim()) || timedSourceHeading(lines, next)) break;
           const nextText = lines[next].trim();
           if (nextText && !/[A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2}\b/.test(nextText) &&
               (!/^[\p{L}][\p{L}\p{N}\s,&'’/()\u2010-\u2015-]{1,140}$/u.test(nextText) ||

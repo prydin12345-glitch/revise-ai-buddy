@@ -1,3 +1,6 @@
+import { curriculumId, languageLabel } from "@/lib/curriculum-options";
+import { canDeclareNoTier } from "../../../supabase/functions/_shared/profile-template";
+import { LanguageField } from "./LanguageField";
 import { NamedDeleteDialog } from "@/components/shared/NamedDeleteDialog";
 import { useEffect, useRef, useState } from "react";
 import { useBuilderAttachments } from "@/hooks/useBuilderAttachments";
@@ -122,6 +125,7 @@ interface Props {
   courseId?: string | null;
   paperId?: string | null;
   assessmentTier?: string | null;
+  outputLanguage?: string | null;
   initialMode?: ProfileTemplate["mode"];
   accountId?: string | null;
   initialProfile?: {
@@ -203,6 +207,7 @@ export function ExamProfileBuilder({
   courseId,
   paperId,
   assessmentTier,
+  outputLanguage,
   initialMode = "full_mock",
   accountId,
   onManual,
@@ -217,6 +222,8 @@ export function ExamProfileBuilder({
   const [uploadStep, setUploadStep] = useState<Exclude<AssessmentProfileStep, "review">>("syllabus");
   const [assessmentDraft, setAssessmentDraft] = useState(emptyAssessmentDraft);
   const [editingSourceCourse, setEditingSourceCourse] = useState(false);
+  // Keep free-text inputs mounted as details become complete or incomplete.
+  const [courseInputLocation, setCourseInputLocation] = useState<"inline" | "details">();
   const confirmedSelection = useRef("");
   const wizardHeading = useRef<string | null>(null);
   const [identity, setIdentity] = useState<TemplateIdentity>(() =>
@@ -227,7 +234,7 @@ export function ExamProfileBuilder({
       region: curriculumRegion,
       courseId,
       paperId,
-      tier: assessmentTier,
+      tier: assessmentTier, outputLanguage,
     }),
   );
   const [mode, setMode] = useState<ProfileTemplate["mode"]>(initialMode);
@@ -343,6 +350,7 @@ export function ExamProfileBuilder({
     setUploadStep("syllabus");
     setAssessmentDraft(emptyAssessmentDraft());
     setEditingSourceCourse(false);
+    setCourseInputLocation(undefined);
     confirmedSelection.current = "";
     wizardHeading.current = null;
     setPendingJobId(null);
@@ -406,7 +414,7 @@ export function ExamProfileBuilder({
           region: curriculumRegion,
           courseId,
           paperId,
-          tier: assessmentTier,
+          tier: assessmentTier, outputLanguage,
         }),
       );
       setMode(initialMode);
@@ -423,7 +431,7 @@ export function ExamProfileBuilder({
         region: curriculumRegion,
         courseId,
         paperId,
-        tier: assessmentTier,
+        tier: assessmentTier, outputLanguage,
       });
       const selected = builderFindAssessment(seed, seed.component);
       setAssessmentId(selected?.id ?? "");
@@ -459,7 +467,7 @@ export function ExamProfileBuilder({
     curriculumRegion,
     courseId,
     paperId,
-    assessmentTier,
+    assessmentTier, outputLanguage,
     initialMode,
     accountId,
   ]);
@@ -625,6 +633,10 @@ export function ExamProfileBuilder({
     setIdentity((v) => {
       const oldPaper = builderFindAssessment(v, v.component);
       const next = { ...v, [key]: value };
+      if (["sourceLanguage", "outputLanguage", "tierApplicability"].includes(key) && !value)
+        delete next[key];
+      if (["country", "organisation", "qualification", "tier", "course"].includes(key))
+        delete next.tierApplicability;
       if (key === "tier" && oldPaper) next.component = oldPaper.id;
       if (["organisation", "qualification", "country"].includes(key)) {
         next.course = "";
@@ -654,7 +666,18 @@ export function ExamProfileBuilder({
         )
           next.organisation = "";
       }
-      if (key === "country") next.educationSystem = value || "";
+      if (key === "country") {
+        next.educationSystem = value || "";
+        const previous = curriculumId(v.country) ?? v.country.trim();
+        const current = curriculumId(value) ?? value?.trim();
+        if (previous && previous !== current && (curriculumRegion || initialProfile)) {
+          next.qualification = "";
+          next.organisation = "";
+          next.stage = "Secondary";
+          delete next.institution;
+          delete next.module;
+        }
+      }
       if (key === "course") {
         next.component = "";
         next.specificationVersion = "";
@@ -1648,13 +1671,20 @@ export function ExamProfileBuilder({
         !educationalLevel ||
         showAll) && (
         <Field label="Educational level">
-          {select(
+          {identity.country && curriculumId(identity.country) !== "GB" ? (
+            <Input aria-label="Educational level" maxLength={180}
+              value={identity.qualification} placeholder="Qualification or level"
+              onChange={event => changeIdentity("qualification", event.target.value)} />
+          ) : select(
             identity.qualification,
             (v) => changeIdentity("qualification", v),
             [
               ["", "Choose your level"],
               ["GCSE", "GCSE"],
               ["A-level", "A Level"],
+              ...(identity.qualification && !["A-level", "GCSE"].includes(identity.qualification) &&
+                !ALL_LEVELS.some(l => l.label === identity.qualification)
+                  ? [[identity.qualification, identity.qualification] as [string, string]] : []),
               ...ALL_LEVELS.filter(
                 (l) =>
                   !["level2", "level3", "other"].includes(l.id),
@@ -1664,7 +1694,7 @@ export function ExamProfileBuilder({
           )}
         </Field>
       )}
-      {(!identity.country || showAll) && (
+      {(!identity.country || !curriculumRegion || showAll) && (
         <Field label="Country or education system">
           <Input
             aria-label="Country or education system"
@@ -1685,7 +1715,7 @@ export function ExamProfileBuilder({
           }
         >
           {identity.stage === "University" ||
-          !["GB", "UK"].includes(identity.country) ? (
+          curriculumId(identity.country) !== "GB" ? (
             <Input
               aria-label="Institution or exam board"
               value={identity.organisation}
@@ -2177,6 +2207,7 @@ export function ExamProfileBuilder({
       : { label: sourceJob?.stage === "ready" || sourceJob?.stage === "complete" ? "Review profile" : sourceJob?.canAdvance === false && sourceJob.stage !== "failed" ? "Check progress" :
           sourceJob?.stage === "drafting" ? "Continue preparing profile" : "Read assessment",
           run: readWizardAssessment, disabled: !sourceJob || sourceJob.stage === "failed" || sourceJob.stage === "needs_details" };
+  const inlineCourseInputs = courseInputLocation ? courseInputLocation === "inline" : !sourceChoicesReady;
   const wizardPanel = showUploadStep && (
     <AssessmentProfileWizard step={uploadStep} disabled={busy}
       onStepChange={returnToUploadStep}
@@ -2199,10 +2230,28 @@ export function ExamProfileBuilder({
                 placeholder={selectedCourse?.specificationCode ?? "Resolve from your syllabus"}
                 onChange={event => changeIdentity("course", event.target.value)} />
             </Field>
-          </fieldset> : !sourceChoicesReady && <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">{courseFields(false)}</fieldset>}
+          </fieldset> : inlineCourseInputs && <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2"
+            onChangeCapture={() => setCourseInputLocation("inline")}>{courseFields(courseInputLocation === "inline")}</fieldset>}
+          <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
+            <LanguageField label="Source language" value={identity.sourceLanguage}
+              onChange={tag => changeIdentity("sourceLanguage", tag)} />
+            <LanguageField label="Exam and feedback language" value={identity.outputLanguage}
+              onChange={tag => changeIdentity("outputLanguage", tag)} />
+            {canDeclareNoTier(identity) && (
+              <label className="flex items-start gap-2 text-sm sm:col-span-2">
+                <input type="checkbox" className="mt-1" checked={identity.tierApplicability === "not_applicable"}
+                  onChange={event => changeIdentity("tierApplicability", event.target.checked ? "not_applicable" : null)} />
+                This assessment has no tier system. Leave unchecked if you’re unsure.
+              </label>
+            )}
+            {/^(gb|uk|united kingdom)$/i.test(identity.country) &&
+              [identity.sourceLanguage, identity.outputLanguage].some(tag => tag && !/^en(?:-|$)/i.test(tag)) &&
+              <p className="text-sm text-muted-foreground sm:col-span-2">Upload your assessment source for this language. Built-in UK profiles are in English.</p>}
+          </fieldset>
           <AssessmentProfileOptionalDetails title={editingSourceCourse ? "Other course details" : "Edit course details"}>
-            <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
-              {sourceChoicesReady && !editingSourceCourse && courseFields(true)}
+            <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2"
+              onChangeCapture={() => { if (!inlineCourseInputs) setCourseInputLocation("details"); }}>
+              {!inlineCourseInputs && !editingSourceCourse && courseFields(true)}
               {tierField}
               <Field label="Specification edition (optional)">
                 <Input value={versionExplicit ? identity.specificationVersion : ""} maxLength={180}
@@ -2543,6 +2592,8 @@ export function ExamProfileBuilder({
                           : summaryIdentity.subject,
                     },
                     { label: "Level", value: summaryIdentity.qualification },
+                    ...(summaryIdentity.sourceLanguage ? [{ label: "Source language", value: languageLabel(summaryIdentity.sourceLanguage) }] : []),
+                    ...(summaryIdentity.outputLanguage ? [{ label: "Exam language", value: languageLabel(summaryIdentity.outputLanguage) }] : []),
                     {
                       label: "Exam board",
                       value: builderBoardLabel(summaryIdentity.organisation),
@@ -2558,7 +2609,9 @@ export function ExamProfileBuilder({
                     {
                       label: "Tier",
                       value:
-                        summaryIdentity.tier === "not_tiered"
+                        summaryIdentity.tierApplicability === "not_applicable"
+                          ? "Not applicable"
+                          : summaryIdentity.tier === "not_tiered"
                           ? "Untiered"
                           : summaryIdentity.tier === "higher"
                             ? "Higher"
@@ -3375,6 +3428,9 @@ export function ExamProfileBuilder({
                       {template.identity.course} · {template.identity.component}{" "}
                       · {template.identity.specificationVersion}
                     </p>
+                    {template.identity.sourceLanguage && <p>Source language · {languageLabel(template.identity.sourceLanguage)}</p>}
+                    {template.identity.outputLanguage && <p>Exam language · {languageLabel(template.identity.outputLanguage)}</p>}
+                    {template.identity.tierApplicability === "not_applicable" && <p>Tier · Not applicable</p>}
                     {!editing && (
                       <p className="text-xs text-muted-foreground">
                         Choose Edit profile to adjust these settings.
