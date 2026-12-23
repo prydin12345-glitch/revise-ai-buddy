@@ -487,6 +487,49 @@ export type Database = {
           },
         ]
       }
+      exam_language_results: {
+        Row: {
+          feedback: string
+          language_marks: number
+          language_score: number
+          raw_score: number
+          submission_id: string
+          weighted_score: number
+        }
+        ComputedFields: never
+        Insert: {
+          feedback: string
+          language_marks: number
+          language_score: number
+          raw_score: number
+          submission_id: string
+          weighted_score: number
+        }
+        Update: {
+          feedback?: string
+          language_marks?: number
+          language_score?: number
+          raw_score?: number
+          submission_id?: string
+          weighted_score?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "exam_language_results_submission_id_fkey"
+            columns: ["submission_id"]
+            isOneToOne: true
+            referencedRelation: "exam_submission_metadata"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "exam_language_results_submission_id_fkey"
+            columns: ["submission_id"]
+            isOneToOne: true
+            referencedRelation: "exam_submissions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       exam_question_drafts: {
         Row: {
           circuit_description: string | null
@@ -3737,6 +3780,18 @@ export type Database = {
         Args: {
           p_exam_id: string
           p_is_late: boolean
+          p_results: Json
+          p_token: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      finish_language_assessment: {
+        Args: {
+          p_exam_id: string
+          p_is_late: boolean
+          p_language_feedback: string
+          p_language_score: number
           p_results: Json
           p_token: string
           p_user_id: string
