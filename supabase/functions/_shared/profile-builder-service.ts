@@ -1,3 +1,4 @@
+import { tierNotApplicable } from "./profile-template.ts";
 import { coverSpecificationIssueConflict } from "./profile-source-version.ts";
 import { z } from "zod";
 import { balanceEssayTopics } from "./profile-topic-balance.ts";
@@ -34,7 +35,9 @@ import {
 import { resolveRegisteredSource } from "./profile-source-registry.ts";
 import { completeOwnedAssessmentEvidence } from "./profile-evidence-ingestion.ts";
 import { expandDetailedTopics } from "./profile-topic-details.ts";
-import { discloseWrittenResponseDefaults } from "./profile-written-assessment.ts";
+import { discardModelExerciseClaims, retainExerciseRules } from "./profile-assessment-facts.ts";
+import { hasSubpartChoice } from "./profile-source-choice.ts";
+import { discloseWrittenResponseDefaults, writtenDraftConstraints } from "./profile-written-assessment.ts";
 const id = z.string().uuid();
 export const builderRequestSchema = z.discriminatedUnion("action", [
   z
@@ -355,6 +358,7 @@ export async function proposeProfile(
       if (
         canonical(evidence.identity) !== canonical(input.identity) ||
         evidence.documents.length !== 1 ||
+        evidence.documents[0].role !== undefined ||
         evidence.documents[0].checksum !== parsed.checksum ||
         evidence.documents[0].authority !== "owner_supplied" ||
         evidence.documents[0].url !== null
@@ -368,7 +372,11 @@ export async function proposeProfile(
         )
           throw Error("Uploaded evidence location is not in the document.");
       }
+      discardModelExerciseClaims(evidence);
+      if (parsed.pages.some(p => hasSubpartChoice(p.text)))
+        throw Error("Choices between subparts cannot be represented as whole-question choices.");
       evidence = completeOwnedAssessmentEvidence(evidence);
+      evidence = retainExerciseRules(evidence, [{documentId:evidence.documents[0].id, pages:parsed.pages}]);
       evidence = validateEvidence(expandDetailedTopics(evidence, [{
         id: evidence.documents[0].id, pages: parsed.pages,
       }], input.identity));
@@ -378,7 +386,7 @@ export async function proposeProfile(
       input.mode === "full_mock" &&
       (evidence.facts.marks === null ||
         evidence.facts.durationMinutes === null ||
-        evidence.facts.tier === null)
+        (evidence.facts.tier === null && !tierNotApplicable(evidence.identity)))
     )
       throw Error(
         "Full-mock marks, duration or tier are unknown; review evidence or choose general practice.",
@@ -394,6 +402,7 @@ export async function proposeProfile(
       identity: input.identity,
       mode: input.mode,
       evidence: evidence ? { ...evidence, topicDetails: undefined } : null,
+      ...(evidence ? writtenDraftConstraints(evidence) : {}),
       ...(optionalLayout ? { verifiedOptionalLayout: optionalLayout } : {}),
       ...(assessmentRules.length ? { verifiedAssessmentRules: assessmentRules } : {}),
       unverified: input.unverified,
@@ -412,7 +421,10 @@ export async function proposeProfile(
       )
         throw Error("Draft changed requested identity/mode.");
       compileTemplate(t);
-      if (evidence) validateEvidenceTemplate(t, evidence);
+      if (evidence) {
+        validateEvidenceTemplate(t, evidence);
+        discloseWrittenResponseDefaults(t, evidence);
+      }
       return balanceEssayTopics(t, assessmentRules, evidence);
     };
     try {

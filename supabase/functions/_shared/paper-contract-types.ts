@@ -48,7 +48,28 @@ export interface PlanChoiceSection {
   parentIds: string[];
 }
 
+/** Frozen curriculum information for downstream generators and repairs.
+ * This intentionally contains no owner data, file references or source text. */
+export interface ProfileIdentity {
+  country: string;
+  educationSystem: string;
+  qualification: string;
+  organisation: string;
+  subject: string;
+  tierApplicability?: "not_applicable";
+  sourceLanguage?: string;
+  outputLanguage?: string;
+}
+
+export interface ExerciseRules {
+  count: number;
+  minMarks: number;
+  maxMarks: number;
+  languageMarks?: number;
+}
 export interface PaperPlan {
+  exercises?: ExerciseRules;
+  profileIdentity?: ProfileIdentity;
   courseId: string;
   paperId: string;
   mode: PaperMode;

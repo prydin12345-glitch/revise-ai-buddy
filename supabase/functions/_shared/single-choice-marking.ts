@@ -1,4 +1,5 @@
 import { coerceMcqOptions, canonicalMcqAnswer, readAnswerKey, mcqComparable } from './model-question-normalization.ts';
+import { markingLabels } from './profile-language.ts';
 
 const normalise = mcqComparable;
 
@@ -17,12 +18,13 @@ export function singleChoiceKey(question:unknown):{options:string[];index:number
 
 /** A selected letter or exact saved option earns one mark; multiple choices,
  * blanks and unrecognised responses earn zero. No model call is needed. */
-export function markSingleChoice(question:unknown,answer:unknown) {
+export function markSingleChoice(question:unknown,answer:unknown,language?:string) {
+  const labels = markingLabels(language);
   const key=singleChoiceKey(question);
   const text=typeof answer==='string'?answer.trim():'';
   const letter=/^[A-D]$/i.test(text)?text.toUpperCase().charCodeAt(0)-65:-1;
   const selected=letter>=0?letter:key.options.map(normalise).indexOf(normalise(text));
   const isCorrect=selected===key.index;
   return {score:isCorrect?1:0,isCorrect,
-    feedback:isCorrect?'Correct!':`${text?'Incorrect.':'No answer provided.'} Correct answer: ${key.letter}) ${key.options[key.index]}`};
+    feedback:isCorrect?`${labels.correct}!`:`${text?labels.incorrect:labels.blank}. ${labels.expected}: ${key.letter}) ${key.options[key.index]}`};
 }

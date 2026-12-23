@@ -1,3 +1,4 @@
+import { verifiedExercises } from "./profile-assessment-facts.ts";
 import type { ProfileEvidence } from "./profile-evidence.ts";
 import type { ProfileTemplate } from "./profile-template.ts";
 import { sourceTextIncludes } from "./source-text-match.ts";
@@ -21,6 +22,7 @@ export function writtenResponseDefaults(evidence: ProfileEvidence): Array<"short
   const { facts, documents, claims, conflicts } = evidence;
   if (facts.formats.length || facts.marks === null || facts.durationMinutes === null ||
       facts.selection !== "all_compulsory" || conflicts.length) return [];
+  if (verifiedExercises(evidence)) return ["short_answer", "long_form"];
   const written = claims.some(claim => {
     if (claim.field !== WRITTEN_PAPER_FIELD || claim.rule !== "mandatory") return false;
     const document = documents.find(item => item.id === claim.documentId);
@@ -32,7 +34,30 @@ export function writtenResponseDefaults(evidence: ProfileEvidence): Array<"short
   return written ? ["short_answer", "long_form"] : [];
 }
 
+export function writtenDraftConstraints(evidence: ProfileEvidence) {
+  const defaults = writtenResponseDefaults(evidence);
+  const exercises = verifiedExercises(evidence);
+  return {
+    ...(defaults.length ? { writtenResponseDefaults: defaults } : {}),
+    ...(exercises ? { verifiedExercises: exercises } : {}),
+  };
+}
+
+// A draft, regenerated proposal and edited save must all include the same
+// disclosure. Never rely on a generated warning to describe the calculation.
 export function discloseWrittenResponseDefaults(template: ProfileTemplate, evidence: ProfileEvidence) {
+  if (template.mode !== "full_mock") return;
+  const exercises = verifiedExercises(evidence);
+  if (exercises) {
+    const disclose = (list: string[], text: string) => {
+      if (list.includes(text)) return;
+      if (list.length >= 20) list.pop();
+      list.unshift(text);
+    };
+    disclose(template.designDecisions, "Use every independent exercise in the fixed set. The source does not offer a choice.");
+    if (exercises.languageMarks)
+      disclose(template.warnings, `Language quality counts once for ${exercises.languageMarks} of ${template.marks} points. Examly scales the raw subject score to ${template.marks - exercises.languageMarks} and grades the whole script for language. This is a practice calculation.`);
+  }
   if (template.mode === "full_mock" && writtenResponseDefaults(evidence).length &&
       !template.warnings.includes(WRITTEN_FORMAT_WARNING)) {
     if (template.warnings.length >= 20) template.warnings.pop();

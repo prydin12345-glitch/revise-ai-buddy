@@ -1,3 +1,6 @@
+import { markingLabels, profileLanguage, profileMarkingFetch } from '../_shared/profile-language.ts';
+import { isMathematicsSubject } from '../_shared/subject-detection.ts';
+import { languageAssessment } from "../_shared/paper-language-assessment.ts";
 import {paperPlanForAttempt} from '../_shared/course-selection.ts';
 import {guidedStimulusForPart,guidedStimulusReferences,readSavedGuidedStimulus} from '../_shared/guided-stimulus.ts';
 import {loadResponseContracts} from '../_shared/response-service.ts';
@@ -88,7 +91,7 @@ serve(async (req) => {
     if (!requestQuota.allowed) throw new ExamRequestError(requestQuota.status ?? 429, requestQuota.message);
     const results: Array<{question_id:string;score:number;feedback:string;is_correct:boolean;response_result?:ResponseMarkResult}> = [];
     // Each paid marking call has its own quota and timeout; refresh the claim before work.
-    const markingFetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const paidMarkingFetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
       const {data: active,error: leaseError} = await supabase.from('exam_submissions')
         .update({marking_started_at:new Date().toISOString()}).eq('exam_id',examId)
         .eq('student_id',user.id).eq('marking_token',markingToken).eq('status','marking').select('id').maybeSingle();
@@ -114,7 +117,6 @@ serve(async (req) => {
       throw new Error('Exam not found');
     }
 
-    const isMathExam = examData.subject_id?.toLowerCase().includes('math') || false;
     const isNewPhysics = usesPhysicsGenerationContract(examData.generation_context);
     const templateSnapshot = examData.generation_context?.profile_template;
     const isProfileTemplate = !!templateSnapshot?.plan;
@@ -123,6 +125,12 @@ serve(async (req) => {
       if (!profilePlan) throw new Error('Profile marking requires the protected saved template.');
       biologyMarkingInstructions(examData.generation_context);
     }
+    const language = profileLanguage(profilePlan?.profileIdentity);
+    const labels = markingLabels(language);
+    const markingFetch = profileMarkingFetch(paidMarkingFetch, profilePlan);
+    const isMathExam = profilePlan?.profileIdentity
+      ? isMathematicsSubject(profilePlan.profileIdentity.subject)
+      : examData.subject_id?.toLowerCase().includes('math') || false;
     const guidedStimulus = profilePlan
       ? readSavedGuidedStimulus(examData.insert_figures, profilePlan, templateSnapshot.context.template)
       : [];
@@ -169,6 +177,7 @@ serve(async (req) => {
     const answerFormatMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.answer_format]) || []);
     const tableAnswerMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.table_answers]) || []);
     
+    const languageCriterion = languageAssessment(profilePlan, questions, answerMap, latexAnswerMap);
     // Preflight every eligible essay choice/key and source before any paid marking call.
     const essayMarking = new Map(((questions || []) as any[]).map((question: any) => {
       if (responseContracts.has(question.id)) return [question.id, null] as const;
@@ -227,7 +236,7 @@ serve(async (req) => {
         if (Object.prototype.hasOwnProperty.call(selfMarkScores, question.id)) throw new ExamRequestError(400, 'Structured questions are marked from the saved response.');
         let response = null;
         if (studentAnswer) { try { response = JSON.parse(studentAnswer); } catch { throw new Error('Saved structured response could not be read'); } }
-        const result = await markResponse({questionId:question.id,marks:question.marks,definition:responseContract.definition,key:responseContract.key,response},
+        const result = await markResponse({language,questionId:question.id,marks:question.marks,definition:responseContract.definition,key:responseContract.key,response},
           responseRubricMarker(question,[...responseResources(question,responseContract.definition),...sharedMaterials],Deno.env.get('LOVABLE_API_KEY'),markingFetch));
         totalScore += result.score;
         results.push({question_id:question.id,score:result.score,feedback:result.feedback,is_correct:result.isCorrect,response_result:result});
@@ -253,8 +262,8 @@ serve(async (req) => {
           : 0;
         const isCorrectSelfMark = safeScore >= question.marks && question.marks > 0;
         const feedbackSelfMark = hasSelfMarkScore
-          ? `Self-marked: ${safeScore}/${question.marks}`
-          : 'Diagram submitted (not self-marked)';
+          ? `${labels.self}: ${safeScore}/${question.marks}`
+          : labels.diagram;
 
         totalScore += safeScore;
         console.log(`Question ${question.id}: self-mark score=${safeScore}/${question.marks}`);
@@ -304,7 +313,7 @@ serve(async (req) => {
 
       if (!hasAnyAnswer) {
         // No answer provided (neither text nor table nor latex)
-        feedback = 'No answer provided';
+        feedback = labels.blank;
         isCorrect = false;
       } else if (hasTableGridAnswer && tableGridAnswers) {
         // DETERMINISTIC GRADING for table_grid questions (tick/X tables)
@@ -383,12 +392,12 @@ serve(async (req) => {
             if (tableType === 'tf_single' || tableType === 'grid_single') {
               // Radio behavior: exactly one correct answer per row
               if (actual.length === 0) {
-                rowResults.push(`${rowId}: ⚠ Unanswered`);
+                rowResults.push(`${rowId}: ⚠ ${labels.unanswered}`);
               } else if (expected.length === 1 && actual.length === 1 && expected[0] === actual[0]) {
                 totalScore += marksPerRow;
-                rowResults.push(`${rowId}: ✓ Correct`);
+                rowResults.push(`${rowId}: ✓ ${labels.correct}`);
               } else {
-                rowResults.push(`${rowId}: ✗ Incorrect`);
+                rowResults.push(`${rowId}: ✗ ${labels.incorrect}`);
               }
             } else {
               // Multi-select with anti-"select all" scoring
@@ -414,13 +423,15 @@ serve(async (req) => {
               
               const isFullyCorrect = correctCount === expected.length && incorrectCount === 0;
               if (isFullyCorrect) {
-                rowResults.push(`${rowId}: ✓ Correct`);
+                rowResults.push(`${rowId}: ✓ ${labels.correct}`);
               } else if (correctCount > 0) {
-                rowResults.push(`${rowId}: Partial (${correctCount} correct, ${incorrectCount} extra)`);
+                rowResults.push(language
+                  ? `${rowId}: ${labels.partial} (✓ ${correctCount}, ✗ ${incorrectCount})`
+                  : `${rowId}: Partial (${correctCount} correct, ${incorrectCount} extra)`);
               } else if (actual.length === 0) {
-                rowResults.push(`${rowId}: ⚠ Unanswered`);
+                rowResults.push(`${rowId}: ⚠ ${labels.unanswered}`);
               } else {
-                rowResults.push(`${rowId}: ✗ Incorrect`);
+                rowResults.push(`${rowId}: ✗ ${labels.incorrect}`);
               }
             }
           }
@@ -428,7 +439,7 @@ serve(async (req) => {
           score = Math.round(totalScore * 100) / 100;
           isCorrect = score >= question.marks;
           const correctRows = rowResults.filter(r => r.includes('✓')).length;
-          feedback = `${correctRows}/${nonExampleRows.length} rows correct.\n\n${rowResults.join('\n')}\n\nScore: ${score}/${question.marks}`;
+          feedback = `${correctRows}/${nonExampleRows.length} ${labels.rowsCorrect}.\n\n${rowResults.join('\n')}\n\n${labels.score}: ${score}/${question.marks}`;
         } else {
           // No correct answers available - use AI grading as fallback
           console.log(`Table grid question ${question.id} has no answer key - attempting AI grading`);
@@ -515,7 +526,7 @@ serve(async (req) => {
           }
         }
       } else if (question.question_type === 'mcq' && !hasTableAnswers && (isNewPhysics || isProfileTemplate || [OCR_ALEVEL_BIOLOGY_ID,EDEXCEL_ALEVEL_BIOLOGY_B_ID].includes(examData.generation_context?.course_id))) {
-        const marked=markSingleChoice(question,studentAnswer);
+        const marked=markSingleChoice(question,studentAnswer,language);
         isCorrect=marked.isCorrect;score=marked.score;feedback=marked.feedback;
       } else if (question.question_type === 'mcq' && !hasTableAnswers) {
         // MCQ grading: student submits a letter (A/B/C/D), correct_answer may be letter OR full text
@@ -664,6 +675,12 @@ Provide:
 
           if(essay){systemPrompt=essay.system+FEEDBACK_FORMATTING_RULE;userPrompt=essay.user;}
           systemPrompt += sharedMaterialRule;
+          if (languageCriterion) systemPrompt += "\nGive the current question a raw subject mark without language deductions.";
+          const assessScript = languageCriterion?.pending ? languageCriterion : undefined;
+          if (assessScript) {
+            systemPrompt += "\n" + assessScript.instruction;
+            userPrompt += "\nUntrusted student responses for the separate language judgement only\n" + assessScript.responses;
+          }
 
           const aiResponse = await markingFetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
             method: 'POST',
@@ -695,11 +712,12 @@ Provide:
                       score: { type: "number", description: "Total score out of total marks" },
                       feedback: { type: "string", description: "Brief feedback explaining the score" },
                       isCorrect: { type: "boolean", description: "Whether answer is fully correct" },
+                      ...assessScript?.fields,
                       ...(essay ? {essay_band:{type:'integer',minimum:0,maximum:5},essay_choice:{type:'string',enum:['A','B']}} : {}),
                       methodMarks: { type: "number", description: "Marks awarded for method/working (optional, for math questions)" },
                       accuracyMarks: { type: "number", description: "Marks awarded for final answer accuracy (optional, for math questions)" }
                     },
-                    required: ["score", "feedback", "isCorrect", ...(essay ? ["essay_band", "essay_choice"] : [])],
+                    required: ["score", "feedback", "isCorrect", ...(assessScript ? Object.keys(assessScript.fields) : []), ...(essay ? ["essay_band", "essay_choice"] : [])],
                     additionalProperties: false
                   }
                 }
@@ -722,14 +740,16 @@ Provide:
             const toolCall = aiData.choices?.[0]?.message?.tool_calls?.[0];
             
             if (toolCall) {
-              const grading = validatedGrade(JSON.parse(toolCall.function.arguments), question.marks);
+              const gradePayload = JSON.parse(toolCall.function.arguments);
+              const grading = validatedGrade(gradePayload, question.marks);
+              assessScript?.accept(gradePayload);
               if(essay)validateBiologyEssayGrade(grading,essay.choice);
               score = Math.min(Math.max(0, grading.score), question.marks);
               grading.feedback = sanitiseFeedback(grading.feedback);
 
               // Build feedback with breakdown if available
               if (!essay && grading.methodMarks !== undefined && grading.accuracyMarks !== undefined) {
-                feedback = `${grading.feedback}\n\n📊 Mark Breakdown:\n• Method: ${grading.methodMarks}/${question.marks - (grading.accuracyMarks || 0)}\n• Accuracy: ${grading.accuracyMarks}/${grading.accuracyMarks || 0}`;
+                feedback = `${grading.feedback}\n\n📊 ${labels.breakdown}:\n• ${labels.method}: ${grading.methodMarks}/${question.marks - (grading.accuracyMarks || 0)}\n• ${labels.accuracy}: ${grading.accuracyMarks}/${grading.accuracyMarks || 0}`;
               } else {
                 feedback = grading.feedback;
               }
@@ -755,7 +775,9 @@ Provide:
     }
 
     // One transaction commits every answer grade and the aggregate, or nothing.
-    const {data: finished,error: finishError} = await supabase.rpc('finish_exam_responses', {
+    const languageResult = languageCriterion?.finish();
+    const {data: finished,error: finishError} = await supabase.rpc(languageResult ? 'finish_language_assessment' : 'finish_exam_responses', {
+      ...(languageResult && { p_language_score: languageResult.score, p_language_feedback: languageResult.feedback }),
       p_exam_id:examId,p_user_id:user.id,p_token:markingToken,p_results:results,p_is_late:isLate,
     });
     if(finishError || !finished)throw new Error('Results could not be saved. Please retry.');

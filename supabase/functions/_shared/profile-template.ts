@@ -1,3 +1,4 @@
+import { profileLanguageInstructions } from "./profile-language.ts";
 import { assessmentRuleInstructions } from "./assessment-rules.ts";
 import { z } from "zod";
 import { printedPlanMarks, type PaperPlan, type PlanChoiceSection, type PlannedPart } from "./paper-contract-types.ts";
@@ -13,9 +14,18 @@ const topicEditSchema = z.object({
   label: label.optional(),
   notes: z.string().max(1000).optional(),
 }).strict();
+const languageTag = z.string().max(35).regex(/^[A-Za-z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/).refine(tag => {
+  try { return Intl.getCanonicalLocales(tag).length === 1; } catch { return false; }
+}).optional();
+
 export const identitySchema = z
   .object({
     country: label,
+    sourceLanguage: languageTag,
+    outputLanguage: languageTag,
+    // A student declaration of applicability is distinct from a cited
+    // "not_tiered" source fact. Missing still means unknown.
+    tierApplicability: z.literal("not_applicable").optional(),
     educationSystem: label,
     stage: label,
     qualification: label,
@@ -112,6 +122,16 @@ export function parseModelTemplate(raw: unknown): ProfileTemplate {
   return templateSchema.parse(raw);
 }
 export type TemplateIdentity = z.infer<typeof identitySchema>;
+
+export function canDeclareNoTier(identity: TemplateIdentity) {
+  return identity.tier === null &&
+    !/\b(?:i?gcse|gce|a[ -]?level|as[ -]?level)\b/i.test(identity.qualification) &&
+    (!/^(?:gb|uk|united kingdom|great britain|england|wales|scotland|northern ireland)$/i.test(identity.country.trim()) ||
+      identity.stage === "University");
+}
+export function tierNotApplicable(identity: TemplateIdentity) {
+  return identity.tierApplicability === "not_applicable" && canDeclareNoTier(identity);
+}
 export type TemplateOrigin =
   | "catalogue"
   | "source_backed_ai"
@@ -210,7 +230,7 @@ export function validateTemplate(raw: unknown) {
     throw Error("Saved profiles support at most 50 scored parts.");
   if (effectiveMarks !== template.marks)
     throw Error("Achievable marks do not match the template total.");
-  if (template.mode === "full_mock" && template.identity.tier === null)
+  if (template.mode === "full_mock" && template.identity.tier === null && !tierNotApplicable(template.identity))
     unsupported.push("Resolve unknown versus not-tiered before a full mock.");
   return {
     template,
@@ -250,7 +270,15 @@ export function compileTemplate(raw: unknown): PaperPlan {
       choiceSections.push({ id: section.id, title: section.title, answerCount: section.answerCount, parentIds });
     return sectionParts;
   });
+  const { country, educationSystem, qualification, organisation, subject, sourceLanguage, outputLanguage, tierApplicability } = t.identity;
+  // Preserve the original canonical representation of frozen legacy attempts.
+  const scopedIdentity = sourceLanguage || outputLanguage || tierApplicability;
   return {
+    ...(scopedIdentity ? { profileIdentity: {
+      country, educationSystem, qualification, organisation, subject,
+      ...(tierApplicability && { tierApplicability }),
+      ...(sourceLanguage && { sourceLanguage }), ...(outputLanguage && { outputLanguage }),
+    } } : {}),
     courseId: "profile_template:" + t.identity.course,
     paperId: t.identity.component,
     mode: t.mode,
@@ -263,7 +291,9 @@ export function compileTemplate(raw: unknown): PaperPlan {
     ...(choiceSections.length ? { choiceSections } : {}),
     durationMinutes: t.durationMinutes,
     label: t.identity.subject + " · " + t.identity.component,
-    componentCode: t.identity.component,
+    // A selected title can identify a paper without being a published code.
+    ...(!scopedIdentity || /^[A-Z0-9.-]*\d[A-Z0-9./-]*$/i.test(t.identity.component)
+      ? { componentCode: t.identity.component } : {}),
     specificationVersion: t.identity.specificationVersion,
   };
 }
@@ -273,7 +303,8 @@ export function templateInstructions(plan: PaperPlan, batch = plan.parts) {
   const choices = plan.choiceSections?.length
     ? ` The whole printed question pool contains ${printedPlanMarks(plan)} marks. Students answer only the stated number of whole parent questions in each choice section: ${JSON.stringify(plan.choiceSections)}. Produce every planned alternative allocated to this batch with distinct content and equal demand. Keep parent question identities and do not add another choice inside an option.`
     : "";
-  return `USER-REVIEWED TEMPLATE. Layout is an Examly design, not an official fixed question count. Whole assessment: ${plan.totalMarks}${choices ? " achievable" : ""} marks, ${plan.durationMinutes} minutes.${choices} Write ONLY these parts: ${JSON.stringify(batch)}. Return JSON question rows with exact question_number, root_question_number, parent_question_number, context, separate assessed task, question_text, topic_tag, marks, question_type, private correct_answer. Single-select MCQs need four distinct options and one matching key. Required tables/graphs need consistent chart_data. Never reveal private answers in public resources. ${assessmentRuleInstructions(batch)}`.trimEnd();
+  const language = profileLanguageInstructions(plan.profileIdentity);
+  return `${language ? language + "\n" : ""}USER-REVIEWED TEMPLATE. ${plan.exercises ? `The source requires ${plan.exercises.count} independent exercises worth ${plan.exercises.minMarks}–${plan.exercises.maxMarks} marks each. Each parent must stand alone. Do not reference another exercise. ${plan.exercises.languageMarks ? "Language quality is assessed once across the script within the total. Do not allocate it again in individual marking keys." : ""}` : "Layout is an Examly design, not an official fixed question count."} Whole assessment: ${plan.totalMarks}${choices ? " achievable" : ""} marks, ${plan.durationMinutes} minutes.${choices} Write ONLY these parts: ${JSON.stringify(batch)}. Return JSON question rows with exact question_number, root_question_number, parent_question_number, context, separate assessed task, question_text, topic_tag, marks, question_type, private correct_answer. Single-select MCQs need four distinct options and one matching key. Required tables/graphs need consistent chart_data. Never reveal private answers in public resources. ${assessmentRuleInstructions(batch)}`.trimEnd();
 }
 export interface SavedTemplateContext {
   version: 1;

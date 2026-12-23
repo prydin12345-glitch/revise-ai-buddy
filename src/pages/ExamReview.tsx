@@ -76,6 +76,14 @@ interface Answer {
 }
 
 interface Submission {
+  language_result?: {
+    raw_score: number;
+    weighted_score: number;
+    language_score: number;
+    language_marks: number;
+    language?: string;
+    feedback: string;
+  };
   submitted_at: string;
   total_score: number;
   total_marks: number;
@@ -353,6 +361,7 @@ const ExamReview = () => {
     setTimeout(() => navigate('/my-exams'), 1000);
   };
 
+  const criterion = !scoresHidden && submission?.language_result;
   const percentage = submission && !scoresHidden ? (submission.total_score / submission.total_marks) * 100 : 0;
   const pctTone = percentage >= 75 ? 'text-success' : percentage >= 50 ? 'text-warning' : 'text-danger';
   const countedQuestions = useMemo(() => questions.filter(question => question.countsTowardsResult !== false), [questions]);
@@ -430,9 +439,18 @@ const ExamReview = () => {
           <div className="flex items-baseline gap-2">
             <span className={`font-serif text-4xl font-bold leading-none ${pctTone}`}>{Math.round(percentage)}%</span>
             <span className="text-[11px] font-mono text-muted-foreground">
-              {Math.round(submission?.total_score || 0)}/{submission?.total_marks}
+              {criterion ? submission.total_score : Math.round(submission?.total_score || 0)}/{submission?.total_marks}
             </span>
           </div>
+          {criterion && (
+            <div className="mt-3 space-y-1 text-sm" lang={criterion.language}>
+              <p>{criterion.language?.startsWith("fr")
+                ? "Pondération Examly · Exercices"
+                : criterion.language?.startsWith("es") ? "Ponderación de Examly · Ejercicios" : "Examly practice weighting · Exercises"} {criterion.raw_score}/{submission.total_marks} → {criterion.weighted_score}/{submission.total_marks - criterion.language_marks}</p>
+              <p>{criterion.language?.startsWith("fr") ? "Maîtrise de la langue" : criterion.language?.startsWith("es") ? "Calidad lingüística" : "Language quality"} {criterion.language_score}/{criterion.language_marks}</p>
+              <p className="text-muted-foreground">{criterion.feedback}</p>
+            </div>
+          )}
         </div>
       )}
 

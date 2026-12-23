@@ -73,9 +73,20 @@ export function validateGenericPlan(
         detail, repairable: true,
       });
     }
-    if (hasChoicePlan && [r.root_question_number, r.parent_question_number]
+    if (plan.exercises) {
+      // Within-exercise references remain valid. A different numbered
+      // exercise, or the previous exercise, is an explicit dependency.
+      const mentions = resource.text.normalize("NFC").toLowerCase();
+      const others = [...mentions.matchAll(/\b(?:exercice|ejercicio|exercise)\s+(?:n[°º]\s*)?(\d+)\b/gu)]
+        .some(m => Number(m[1]) !== Number(p.parentId));
+      if (others || /(?:exercice (?:précédent|suivant)|ejercicio (?:anterior|siguiente)|(?:previous|next) exercise)\b/iu.test(mentions)) {
+        defects.push({ partId: String(r.id ?? number), parentId: p.parentId, code: "assessment_rule_mismatch",
+          detail: "Each exercise must be independent. Supply its own givens and remove references to other exercises.", repairable: true });
+      }
+    }
+    if ((hasChoicePlan || plan.exercises) && [r.root_question_number, r.parent_question_number]
       .some(value => value != null && value !== "" && String(value) !== p.parentId))
-      fail("Question group differs from the saved choice plan.");
+      fail(plan.exercises ? "Exercise group differs from the saved paper." : "Question group differs from the saved choice plan.");
     if (
       Number(r.marks) !== p.marks ||
       r.topic_tag !== p.topic

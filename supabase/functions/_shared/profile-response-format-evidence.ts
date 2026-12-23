@@ -7,11 +7,11 @@ type SourceResponseFormat = "mcq_single" | "short_answer" | "long_form";
 const clauses = (text: string) =>
   text.match(/[^.!?;●•]+[.!?;]?/g)?.map((s) => s.trim()).filter(Boolean) ?? [];
 const teaching =
-  /\b(?:teach(?:er|ers|ing)?|taught|learn(?:ing)?|lessons?|classroom|homework|revision|practi[cs]e|practising|practicing|sample answers?)\b/i;
+  /\b(?:enseigne(?:ment|r)|cours|entraînement|actividades|enseñanza|práctica|teach(?:er|ers|ing)?|taught|learn(?:ing)?|lessons?|classroom|homework|revision|practi[cs]e|practising|practicing|sample answers?)\b/i;
 const negative =
-  /\b(?:no|not|never|without|neither|nor|cannot|can't|won't|isn't|aren't|doesn't|don't|shouldn't|zero|exclud(?:e|es|ed|ing)|prohibit(?:ed)?|forbidden|unassessed|unnecessary|removed|replaced|except)\b|\b(?:instead of|rather than)\b/i;
+  /\b(?:sans|aucune?|pas|ni|interdites?|sin|ninguna?|excluye|excepto|no|not|never|without|neither|nor|cannot|can't|won't|isn't|aren't|doesn't|don't|shouldn't|zero|exclud(?:e|es|ed|ing)|prohibit(?:ed)?|forbidden|unassessed|unnecessary|removed|replaced|except)\b|\b(?:instead of|rather than)\b/i;
 const marking = /\b(?:marking|marked|mark[ -]*schemes?|examiners?|rubrics?|descriptors?|award(?:ing|ed)? marks?)\b/;
-const choice = /\b(?:multiple[ -]+choice|mcqs?|single[ -]+select)\b/;
+const choice = /\b(?:multiple[ -]+choice|qcms?|choix multiples?|(?:opción|elección) múltiple|mcqs?|single[ -]+select)\b/;
 const unsupportedContext = (text: string) => {
   const s = foldSourceText(text);
   return teaching.test(s) || negative.test(s);
@@ -35,7 +35,7 @@ function classify(clause: string, contexts: string[], section: string): SourceRe
   if (choice.test(s))
     formats.push("mcq_single");
   const short =
-    /\bshort[ -]+(?:and[ -]+long[ -]+)?(?:structured[ -]+)?(?:answers?|responses?|open(?:[ -]+(?:answers?|responses?))?)\b|\bstructured[ -]+(?:questions?|answers?|responses?)\b/;
+    /\bréponses? (?:courtes?|brèves?)|respuestas? (?:cortas?|breves?)|short[ -]+(?:and[ -]+long[ -]+)?(?:structured[ -]+)?(?:answers?|responses?|open(?:[ -]+(?:answers?|responses?))?)\b|\bstructured[ -]+(?:questions?|answers?|responses?)\b/;
   const shortQuestion = /\b(?:short|(?:single|one|1)[ -]+mark)[ -]+questions?\b/;
   const extendedProblem = /\b(?:multi[ -]?step[ -]+(?:problems?|questions?|calculations?)|extended[ -]+problems?)\b/g;
   const withoutExtendedProblems = s.replace(extendedProblem, " ");
@@ -53,7 +53,7 @@ function classify(clause: string, contexts: string[], section: string): SourceRe
     !marking.test(foldSourceText(section)) && !contexts.some(context => marking.test(context));
   if (
     levelsQuestion ||
-    /\b(?:extended[ -]+(?:(?:open[ -]+)?responses?|answers?|writing|prose|essays?|questions?)|essays?|long[ -]+(?:form|answers?|responses?)|open[ -]+responses?)\b/.test(s) ||
+    /\b(?:réponses? (?:longues?|développées?)|preguntas? de desarrollo|respuestas? (?:largas?|extensas?)|extended[ -]+(?:(?:open[ -]+)?responses?|answers?|writing|prose|essays?|questions?)|essays?|long[ -]+(?:form|answers?|responses?)|open[ -]+responses?)\b/.test(s) ||
     (!includesChoiceContext && s !== withoutExtendedProblems)
   )
     formats.push("long_form");

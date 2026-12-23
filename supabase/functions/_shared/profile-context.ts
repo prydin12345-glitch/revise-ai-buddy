@@ -120,7 +120,7 @@ export const resolveProfileContext = async (
       assessmentTierSupported: identity.tier === 'foundation' || identity.tier === 'higher',
       courseId: savedTemplate.plan.courseId,
       paperId: identity.component,
-      componentCode: identity.component,
+      componentCode: savedTemplate.plan.componentCode ?? null,
       specificationVersion: identity.specificationVersion,
       paperContract: null,
       profileTemplate: savedTemplate,

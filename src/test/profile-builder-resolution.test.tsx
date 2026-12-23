@@ -1869,3 +1869,30 @@ it("waits for an explicit optional AI identification request when the parser fin
   expect(calls[1]).toMatchObject({ jobId: calls[0].requestId, revision: 1 });
   expect(screen.queryByRole("button", { name: "Read assessment" })).not.toBeInTheDocument();
 });
+
+it("changing a prefilled curriculum clears old authority and qualification, keeps custom fields editable and preserves language", () => {
+  render(<ExamProfileBuilder {...base} subjectName="Mathématiques" outputLanguage="fr" api={vi.fn()} />);
+  fireEvent.click(screen.getByText("Edit course details"));
+  const country = screen.getByLabelText("Country or education system");
+  fireEvent.change(country, { target: { value: "F" } });
+  fireEvent.change(country, { target: { value: "France" } });
+  expect(country).toBeVisible();
+  expect(screen.getByLabelText("Educational level")).toHaveValue("");
+  expect(screen.getByLabelText("Institution or exam board")).toHaveValue("");
+  for (const [label, value] of [
+    ["Educational level", "Baccalauréat général"],
+    ["Institution or exam board", "Ministère de l’Éducation nationale"],
+  ]) {
+    const field = screen.getByLabelText(label);
+    fireEvent.change(field, { target: { value: value.slice(0, 1) } });
+    fireEvent.change(field, { target: { value } });
+    expect(field).toBeVisible();
+    expect(field).toHaveValue(value);
+  }
+  expect(screen.getByLabelText("Exam and feedback language")).toHaveValue("fr");
+  expect(screen.getByLabelText("Source language")).toHaveValue("");
+  fireEvent.click(screen.getByRole("checkbox", { name: /no tier system/i }));
+  expect(screen.getByRole("checkbox", { name: /no tier system/i })).toBeChecked();
+  fireEvent.change(country, { target: { value: "GB" } });
+  expect(screen.queryByRole("checkbox", { name: /no tier system/i })).toBeNull();
+});

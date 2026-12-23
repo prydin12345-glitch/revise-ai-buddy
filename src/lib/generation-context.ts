@@ -1,3 +1,5 @@
+import { curriculumId } from "./curriculum-options";
+
 /**
  * Combined region + educational level generation context.
  * Injected into every AI prompt so questions match the exact exam style
@@ -18,7 +20,7 @@ export const buildGenerationContext = (
   curriculumRegion: string | null | undefined,
   educationalTier: string | null | undefined
 ): GenerationContext => {
-  const region = (curriculumRegion || "").toLowerCase();
+  const region = curriculumId(curriculumRegion);
   // Map universal level IDs to legacy IDs
   const universalMap: Record<string, string> = {
     level1: 'ks3', level2: 'secondary_14_16', level3: 'college_16_18',
@@ -30,7 +32,7 @@ export const buildGenerationContext = (
   const level = universalMap[rawLevel] || rawLevel;
 
   // ── UK ──
-  if (region === "gb" || region === "uk" || region.includes("united kingdom")) {
+  if (region === "GB") {
     if (level === "secondary_14_16" || level.includes("gcse") || level.includes("ks4"))
       return {
         region: "UK", level: "GCSE",
@@ -63,7 +65,7 @@ export const buildGenerationContext = (
   }
 
   // ── USA ──
-  if (region === "us" || region.includes("usa") || region.includes("united states")) {
+  if (region === "US") {
     if (level.includes("high school") || level === "secondary_14_16" || level.includes("standard"))
       return {
         region: "USA", level: "High School",
@@ -96,7 +98,7 @@ export const buildGenerationContext = (
   }
 
   // ── Germany ──
-  if (region === "de" || region.includes("germany") || region.includes("deutschland")) {
+  if (region === "DE") {
     if (level.includes("abitur") || level.includes("gymnasium") || level === "college_16_18")
       return {
         region: "Germany", level: "Abitur",
@@ -109,7 +111,7 @@ export const buildGenerationContext = (
   }
 
   // ── International / IB ──
-  if (region === "ib" || region.includes("international")) {
+  if (region === "IB") {
     if (level.includes("ib diploma") || level.includes("dp") || level === "college_16_18")
       return {
         region: "International", level: "IB Diploma",

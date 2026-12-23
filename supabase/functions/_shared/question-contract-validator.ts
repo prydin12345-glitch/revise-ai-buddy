@@ -1,3 +1,4 @@
+import {hasTranslatedInstruction} from "./assessed-instruction.ts";
 import {isGenericPlan} from './profile-template.ts';
 import {repeatedConceptDefects} from './paper-repetition.ts';
 import {physicsResourceIssues} from './physics-resource-validation.ts';
@@ -170,7 +171,7 @@ const startsWithCommand = (raw: string): boolean => {
     if (next === c) break;
     c = next;
   }
-  return COMMAND_VERBS.some((v) => c.startsWith(v + " ") || c.startsWith(v + ",") || c === v) ||
+  return hasTranslatedInstruction(c) || COMMAND_VERBS.some((v) => c.startsWith(v + " ") || c.startsWith(v + ",") || c === v) ||
     INTERROGATIVES.some((w) => c.startsWith(w + " ")) ||
     PREPOSITIONAL_INTERROGATIVE.test(c);
 };

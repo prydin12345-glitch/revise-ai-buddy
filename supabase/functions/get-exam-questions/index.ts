@@ -11,6 +11,7 @@ const corsHeaders = {
 };
 
 interface ExamSubmissionRow {
+  id?: string;
   submitted_at: string | null;
   is_late: boolean | null;
   total_score: number | null;
@@ -72,9 +73,11 @@ serve(async (req) => {
       .single();
     if (examError) throw new ExamRequestError(503, 'The exam layout could not be loaded. Please retry.');
     const storedChoices = exam?.generation_context?.profile_template?.plan?.choiceSections;
-    const plan = storedChoices !== undefined
+    const languageMarks = exam?.generation_context?.profile_template?.plan?.exercises?.languageMarks;
+    const plan = storedChoices !== undefined || languageMarks !== undefined
       ? paperPlanForAttempt(exam.generation_context)
       : null;
+    if (languageMarks !== undefined && !plan?.exercises?.languageMarks) throw new ExamRequestError(503, "The language assessment could not be verified.");
     const choiceSections = plan?.choiceSections ?? [];
     const hasChoices = choiceSections.length > 0;
     if (storedChoices !== undefined && !hasChoices) throw new ExamRequestError(503, 'The exam choice layout could not be verified.');
@@ -107,11 +110,12 @@ serve(async (req) => {
     const { data: submission, error: submissionError } = await supabase
       .from('exam_submissions')
       .select('submitted_at, total_score, total_marks, status, is_late, time_taken_seconds, time_remaining_seconds, exam_started_at, marking_started_at, marking_error' +
+        (languageMarks ? ', id' : '') +
         (hasChoices ? ', exam_choice_selection, exam_choice_revision, exam_choice_marking' : ''))
       .eq('exam_id', examId)
       .eq('student_id', answerUserId)
       .maybeSingle<ExamSubmissionRow>();
-    if (hasChoices && submissionError) throw new ExamRequestError(503, 'Saved question choices could not be loaded. Please retry.');
+    if ((hasChoices || languageMarks) && submissionError) throw new ExamRequestError(503, 'Saved question choices could not be loaded. Please retry.');
     const choicesFrozen = hasChoices && !isPreview && ['marking', 'marking_failed', 'graded'].includes(submission?.status ?? '');
     const snapshot = choicesFrozen ? submission?.exam_choice_marking : null;
     let selectedParentIds = hasChoices ? submission?.exam_choice_selection ?? [] : [];
@@ -240,10 +244,20 @@ serve(async (req) => {
       .map(answer => canRead && counts(answer.question_id) ? answer : {
         ...answer, score: null, feedback: null, is_correct: null,
       });
+    let languageResult;
+    if (languageMarks && canRead && !isPreview && submission?.status === 'graded') {
+      const {data, error} = await supabase.from('exam_language_results')
+        .select('raw_score, weighted_score, language_score, language_marks, feedback')
+        .eq('submission_id', submission.id).maybeSingle();
+      if (error || data?.language_marks !== languageMarks) throw new ExamRequestError(503, 'The language result could not be loaded. Please retry.');
+      languageResult = {...data, language: plan?.profileIdentity?.outputLanguage || plan?.profileIdentity?.sourceLanguage};
+    }
     const safeSubmission = submission ? {...submission,
+      ...(languageResult && {language_result: languageResult}),
       total_score: canRead ? submission.total_score : null,
       total_marks: canRead ? snapshot?.totalMarks ?? submission.total_marks : null,
     } : null;
+    if (safeSubmission) delete safeSubmission.id;
     if (safeSubmission && hasChoices) {
       delete safeSubmission.exam_choice_selection;
       delete safeSubmission.exam_choice_revision;

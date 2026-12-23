@@ -101,7 +101,7 @@ export const resolveProfileContext = (
           profileId:profile.id, profileName:clean(profile.profile_name), examBoard:i.organisation,
           educationalTier:i.qualification, assessmentTier:i.tier,
           assessmentTierSupported:i.tier==='foundation'||i.tier==='higher',
-          courseId:saved.plan.courseId,paperId:i.component,componentCode:i.component,
+          courseId:saved.plan.courseId,paperId:i.component,componentCode:saved.plan.componentCode ?? null,
           specificationVersion:i.specificationVersion,paperContract:null,profileTemplate:saved,
           configurationError:null,sources:{examBoard:'profile',educationalTier:'profile'}};
       }

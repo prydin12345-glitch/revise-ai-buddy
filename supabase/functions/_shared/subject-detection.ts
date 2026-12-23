@@ -34,10 +34,17 @@ export const PHYSICS_DIAGRAMS_PATTERN =
 /** Maths notation/diagram family (probability trees, Venn, two-way tables).
  *  Includes CS/computing/data science by design — they share notation. */
 export const MATHS_NOTATION_PATTERN =
-  /mathematics|maths|math\b|statistics|stat\b|probability|further\s*maths|data\s*science|computer\s*science|computing/i;
+  /mathematics|math[ée]matiques|matem[áa]ticas|maths|math\b|statistics|stat\b|probability|further\s*maths|data\s*science|computer\s*science|computing/i;
+
+// Only exact subject names can be used to join sources. Broader notation
+// families include neighbouring subjects such as statistics and computing.
+export function subjectTitleAliases(name: string): string[] {
+  const maths = ["mathematics", "maths", "math", "mathématiques", "matemáticas"];
+  return maths.includes(name.trim().normalize("NFC").toLowerCase()) ? maths : [name];
+}
 
 export function isMathematicsSubject(subject: string | null | undefined): boolean {
-  return /\b(?:mathematics|maths?|statistics)\b/i.test((subject ?? '').replace(/_/g, ' '));
+  return /\b(?:mathematics|math[ée]matiques|matem[áa]ticas|maths?|statistics)\b/i.test((subject ?? '').replace(/_/g, ' '));
 }
 
 /** Electrical engineering detection. Verbatim from the engine. */
@@ -135,6 +142,6 @@ export function detectSubject(subjectName: string | null | undefined): SubjectPr
 
     useMathsNotation: MATHS_NOTATION_PATTERN.test(lower),
 
-    isMathsCore: lower.includes('math'),
+    isMathsCore: lower.includes('math') || /\bmatem[áa]ticas\b/i.test(lower),
   };
 }

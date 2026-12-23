@@ -67,8 +67,8 @@ export function getBoardDisplayName(boardId: string | null | undefined): string 
   if (!boardId) return '';
   const found = EXAM_BOARD_OPTIONS.find(b => b.id === boardId);
   if (found) return found.name;
-  // Custom board — title-case it for display
-  return boardId.replace(/\b\w/g, c => c.toUpperCase());
+  // Preserve custom authority names, including acronyms and diacritics.
+  return boardId;
 }
 
 /**

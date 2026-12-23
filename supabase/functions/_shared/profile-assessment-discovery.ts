@@ -1,3 +1,4 @@
+import { timedSourceHeading } from "./profile-source-headings.ts";
 import { canonical, checksum } from "./profile-template.ts";
 import {
   INDEXED_DOCUMENT_LIMITS,
@@ -6,7 +7,7 @@ import {
   type AssessmentScopeResolution,
 } from "./profile-document-index.ts";
 
-export const ASSESSMENT_DISCOVERY_VERSION = 4;
+export const ASSESSMENT_DISCOVERY_VERSION = 5;
 export type SourceAssessmentKind =
   "paper" | "unit" | "component" | "assessment";
 export interface AssessmentDiscoveryDocument {
@@ -341,6 +342,14 @@ function collectPage(
         label: name,
         ...(near.code ? { componentCode: near.code } : {}),
         references,
+      });
+      continue;
+    }
+    if (timedSourceHeading(lines, index)) {
+      found.push({
+        kind: "assessment",
+        label: line,
+        references: [literalReference(document, page, original)],
       });
       continue;
     }

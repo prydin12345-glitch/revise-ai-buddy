@@ -1,4 +1,5 @@
 import { parseResponseDefinition, parseResponseEnvelope, parsePrivateResponseKey, type ResponseDefinition, type ResponseEnvelope, type PrivateResponseKey } from './response-contract.ts';
+import { markingLabels } from './profile-language.ts';
 
 export type ResponseUnitResult = { unitId: string; targetIds: string[]; score: number; maxMarks: number; feedback: string };
 export type ResponseMarkResult = { version: 1; definitionRevision: string; score: number; maxMarks: number; isCorrect: boolean; feedback: string; units: ResponseUnitResult[] };
@@ -15,16 +16,17 @@ export function emptyResponse(definition: ResponseDefinition, questionId: string
   }
 }
 
-const normalise = (value: string, caseSensitive = false): string => {
+const normalise = (value: string, caseSensitive = false, language = 'en-GB'): string => {
   const text = value.normalize('NFKC').trim().replace(/\s+/g, ' ');
-  return caseSensitive ? text : text.toLocaleLowerCase('en-GB');
+  return caseSensitive ? text : text.toLocaleLowerCase(language);
 };
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every(x => b.includes(x));
 
 /** One result per scored question. Exact rules never call a model. */
 export async function markResponse(input: {
-  questionId: string; marks: number; definition: unknown; key: unknown; response: unknown;
+  questionId: string; marks: number; definition: unknown; key: unknown; response: unknown; language?: string;
 }, markRubrics: RubricMarker): Promise<ResponseMarkResult> {
+  const labels = markingLabels(input.language);
   const definition = parseResponseDefinition(input.definition);
   const key = parsePrivateResponseKey(input.key, definition, input.marks);
   const response = input.response == null ? emptyResponse(definition, input.questionId)
@@ -47,7 +49,7 @@ export async function markResponse(input: {
         const field = definition.kind === 'fields' || definition.kind === 'cloze' ? definition.fields.find(f => f.id === target) : undefined;
         // Dropdown values are stable identifiers, not case-insensitive words.
         correct = field?.input === 'select' ? rule.accepted.includes(fieldValue)
-          : Boolean(fieldValue.trim()) && rule.accepted.some(expected => normalise(expected, rule.caseSensitive) === normalise(fieldValue, rule.caseSensitive));
+          : Boolean(fieldValue.trim()) && rule.accepted.some(expected => normalise(expected, rule.caseSensitive, input.language) === normalise(fieldValue, rule.caseSensitive, input.language));
         break;
       }
       case 'number': correct = Boolean(fieldValue.trim()) && Number.isFinite(Number(fieldValue)) && Math.abs(Number(fieldValue) - unit.rule.expected) <= unit.rule.tolerance + Number.EPSILON * Math.max(1, Math.abs(unit.rule.expected)); break;
@@ -59,7 +61,7 @@ export async function markResponse(input: {
         break;
       }
     }
-    return { unitId: unit.id, targetIds: unit.targetIds, score: correct ? unit.marks : 0, maxMarks: unit.marks, feedback: correct ? 'Correct.' : 'No marks awarded for this part.' };
+    return { unitId: unit.id, targetIds: unit.targetIds, score: correct ? unit.marks : 0, maxMarks: unit.marks, feedback: correct ? labels.correct + '.' : labels.noCredit };
   });
   if (rubricRequests.length) {
     const raw: any = await markRubrics(rubricRequests);
@@ -73,7 +75,7 @@ export async function markResponse(input: {
     }
   }
   const score = units.reduce((sum, unit) => sum + unit.score, 0);
-  return { version: 1, definitionRevision: definition.revision, score, maxMarks: key.maxMarks, isCorrect: score === key.maxMarks, feedback: `${score}/${key.maxMarks} marks.`, units };
+  return { version: 1, definitionRevision: definition.revision, score, maxMarks: key.maxMarks, isCorrect: score === key.maxMarks, feedback: `${score}/${key.maxMarks} ${labels.points}.`, units };
 }
 
 /** Validate persisted results too; malformed grades must never become zero. */

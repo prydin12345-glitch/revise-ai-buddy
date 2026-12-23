@@ -1418,7 +1418,7 @@ export const ExamProfileModal = ({
     accountId={ownerId}
     subjectName={subjectName} examBoard={initialData?.exam_board||examBoard||preferences?.preferred_exam_board}
     educationalLevel={initialData?.educational_tier||finalTier||preferences?.preferred_educational_level}
-    curriculumRegion={preferences?.curriculum_region} courseId={selectedCourseId} paperId={selectedPaperId}
+    curriculumRegion={preferences?.curriculum_region} outputLanguage={preferences?.language} courseId={selectedCourseId} paperId={selectedPaperId}
     assessmentTier={assessmentTier} initialMode={initialData ? paperMode : "full_mock"} initialProfile={initialData}
     onManual={()=>setBuilderOpen(false)} onDelete={onDelete} />;
 

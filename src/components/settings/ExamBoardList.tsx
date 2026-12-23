@@ -25,6 +25,7 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBoard, setEditBoard] = useState<string>('');
+  const [customBoard, setCustomBoard] = useState('');
   const [saving, setSaving] = useState(false);
 
   const loadSubjects = useCallback(async () => {
@@ -51,7 +52,7 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
     const board = s.exam_board?.trim() || UNASSIGNED;
     (acc[board] ||= []).push(s);
     return acc;
-  }, {});
+  }, Object.create(null));
 
   const sortedBoards = Object.keys(grouped).sort((a, b) => {
     if (a === UNASSIGNED) return 1;
@@ -59,32 +60,17 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
     return getBoardDisplayName(a).localeCompare(getBoardDisplayName(b));
   });
 
-  const boardOptions = getRegionBoards(curriculumRegion ?? 'GB');
+  const boardOptions = getRegionBoards(curriculumRegion);
 
   const handleSaveBoard = async (subjectId: string) => {
     setSaving(true);
     try {
-      const newBoard = editBoard || null;
+      const newBoard = editBoard === 'other' ? customBoard.trim() : editBoard || null;
       const { error } = await supabase
         .from('user_subjects')
         .update({ exam_board: newBoard })
         .eq('id', subjectId);
       if (error) throw error;
-
-      // Nicety: fill in any null/empty profile boards so they inherit visibly.
-      // Never overwrite an explicit profile board.
-      const subject = subjects.find(s => s.id === subjectId);
-      if (subject && newBoard) {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          await supabase
-            .from('subject_exam_profiles')
-            .update({ exam_board: newBoard })
-            .eq('user_id', user.id)
-            .eq('subject_name', subject.subject_name)
-            .or('exam_board.is.null,exam_board.eq.');
-        }
-      }
 
       toast.success('Exam board updated');
       setEditingId(null);
@@ -157,6 +143,7 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
                   {editingId === subject.id ? (
                     <div className="flex items-center gap-1.5">
                       <select
+                        aria-label="Exam authority"
                         value={editBoard}
                         onChange={(e) => setEditBoard(e.target.value)}
                         className="text-[12px] rounded-md border border-border bg-background px-2 py-1 outline-none focus:border-primary/50"
@@ -167,9 +154,12 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
                           <option key={b.id} value={b.id}>{b.name}</option>
                         ))}
                       </select>
+                      {editBoard === "other" && <input aria-label="Custom exam authority" maxLength={180}
+                        className="min-w-0 rounded-md border bg-background px-2 py-1 text-sm"
+                        value={customBoard} onChange={e => setCustomBoard(e.target.value)} />}
                       <button
                         onClick={() => handleSaveBoard(subject.id)}
-                        disabled={saving}
+                        disabled={saving || (editBoard === "other" && !customBoard.trim())}
                         className="w-7 h-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary/90 disabled:opacity-50"
                         aria-label="Save"
                       >
@@ -187,7 +177,10 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
                     <button
                       onClick={() => {
                         setEditingId(subject.id);
-                        setEditBoard(subject.exam_board ?? '');
+                        const board = subject.exam_board ?? '';
+                        const custom = !!board && !boardOptions.some(b => b.id === board);
+                        setEditBoard(custom ? 'other' : board);
+                        setCustomBoard(custom ? board : '');
                       }}
                       className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary transition-colors"
                     >

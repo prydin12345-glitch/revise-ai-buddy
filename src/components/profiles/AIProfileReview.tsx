@@ -1,3 +1,4 @@
+import { languageLabel } from "@/lib/curriculum-options";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Pencil, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -78,6 +79,9 @@ export function AIProfileReview({ template, evidence, name, onNameChange, onClos
         <span>{template.marks} marks</span>
         <span aria-hidden="true" className="text-muted-foreground/50">·</span>
         <span>{modeLabel}</span>
+        {identity.sourceLanguage && <span>Source language · {languageLabel(identity.sourceLanguage)}</span>}
+        {identity.outputLanguage && <span>Exam language · {languageLabel(identity.outputLanguage)}</span>}
+        {identity.tierApplicability === "not_applicable" && <span>Tier · Not applicable</span>}
       </div>
     </header>
     <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-0">

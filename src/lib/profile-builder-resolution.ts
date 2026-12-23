@@ -13,6 +13,9 @@ import {
   type ProfileTemplate,
 } from "../../supabase/functions/_shared/profile-template";
 import { ALL_LEVELS, detectRegionKey } from "./educational-levels";
+import { curriculumId, normaliseLanguageTag } from "./curriculum-options";
+import { LEVEL_DISPLAY_NAMES } from "./board-level-mapping";
+import { EXAM_BOARD_OPTIONS } from "./board-scrubber";
 import { REVIEWED_ASSESSMENT_COURSES } from "../../supabase/functions/_shared/profile-assessment-catalogue";
 import {
   isSpecificationVersionHint,
@@ -39,6 +42,7 @@ export interface BuilderContext {
   board?: string | null;
   level?: string | null;
   region?: string | null;
+  outputLanguage?: string | null;
   courseId?: string | null;
   paperId?: string | null;
   tier?: string | null;
@@ -55,7 +59,8 @@ const norm = (v: string) => v.trim().toLowerCase();
 /** Board labels are catalogue aliases, never model inference or institution rewriting. */
 export function builderBoardLabel(value: string | null | undefined): string {
   const text = value?.trim() ?? "";
-  if (norm(text) === "edexcel") return "Pearson Edexcel";
+  const known = EXAM_BOARD_OPTIONS.find(board => board.id !== "other" && board.id === norm(text));
+  if (known) return known.name;
   return BUILDER_BOARDS.find((board) => norm(board) === norm(text)) ?? text;
 }
 /** Only normalise typography for an explicit catalogue lookup. Unknown text stays unknown. */
@@ -80,9 +85,10 @@ export function builderLevel(
     l = level ?? "";
   if (
     ["level2", "level3", "level3_a_level"].includes(l) &&
-    (!region || key === "UK")
+    key === "UK"
   )
     return l === "level2" ? "GCSE" : "A-level";
+  if (Object.prototype.hasOwnProperty.call(LEVEL_DISPLAY_NAMES, l)) return LEVEL_DISPLAY_NAMES[l];
   return (
     ALL_LEVELS.find((v) => v.id === l)?.aliases[key ?? ""] ??
     ALL_LEVELS.find((v) => v.id === l)?.label ??
@@ -90,28 +96,21 @@ export function builderLevel(
   );
 }
 export function builderInitialIdentity(c: BuilderContext): TemplateIdentity {
-  const region = detectRegionKey(c.region),
-    qualification = builderLevel(c.level, c.region);
-  const uk =
-    region === "UK" ||
-    (!c.region && ["GCSE", "A-level"].includes(qualification)) ||
-    (!c.region &&
-      BUILDER_BOARDS.some(
-        (b) =>
-          norm(b) === norm(c.board ?? "") || norm(c.board ?? "") === "edexcel",
-      ));
+  const board = norm(c.board ?? "");
+  const ukBoard = BUILDER_BOARDS.some(name => norm(name) === board) || board === "edexcel";
+  // A generic age band alone does not identify a national qualification.
+  const region = c.region || (ukBoard ? "GB" : undefined);
+  const qualification = builderLevel(c.level, region);
+  const uk = detectRegionKey(region) === "UK" ||
+    (!region && ["GCSE", "A-level", "A-Level"].includes(qualification));
   const stage = ["undergrad", "postgrad", "doctoral"].includes(c.level ?? "")
     ? "University"
     : "Secondary";
-  const country = uk
-    ? "GB"
-    : region === "USA"
-      ? "US"
-      : region === "AU"
-        ? "AU"
-        : (c.region ?? "");
+  const country = uk ? "GB" : curriculumId(c.region) ?? c.region?.trim() ?? "";
+  const outputLanguage = normaliseLanguageTag(c.outputLanguage);
   const identity: TemplateIdentity = {
     country,
+    ...(outputLanguage && { outputLanguage }),
     educationSystem: uk ? "UK" : country,
     stage,
     qualification,
@@ -353,7 +352,10 @@ export function resolveBuilderChoice(
           i.specificationVersion,
         )),
   );
-  if (entries.length === 1)
+  // Registered receipts are exact English identities. A different language
+  // needs the uploaded-source path so it survives verification and freezing.
+  const english = [i.outputLanguage, i.sourceLanguage].every(tag => !tag || /^en(?:-|$)/i.test(tag));
+  if (entries.length === 1 && english)
     return {
       identity: templateFromPreset(entries[0].id).template.identity,
       presetId: entries[0].id,
@@ -379,7 +381,7 @@ export function resolveBuilderChoice(
         )) &&
       s.evidence.identity.tier === tier,
   );
-  if (source)
+  if (source && english)
     return {
       identity: { ...source.evidence.identity },
       presetId: "",

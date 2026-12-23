@@ -13,8 +13,8 @@ export interface UserPreferences {
   curriculum_region: string | null;
   preferred_exam_board: string | null;
   preferred_educational_level: string | null;
+  language?: string | null;
   // Legacy columns kept on DB but no longer surfaced in settings UI:
-  language?: string;
   theme_mode?: 'light' | 'dark' | 'system';
   accent_color?: string;
   timezone?: string;

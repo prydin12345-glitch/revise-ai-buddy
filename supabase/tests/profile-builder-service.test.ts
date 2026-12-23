@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { buildProfile, exercises } from "./international-french-fixture";
 import { it, expect, vi } from "vitest";
 import {
   proposeProfile,
@@ -312,4 +313,19 @@ it("regeneration reuses owner evidence, while a foreign proposal is unavailable"
     ),
   ).rejects.toThrow(/Owned/);
   expect(r.calls).toHaveLength(3);
+});
+
+it("retains exercise constraints and discloses practice weighting on regeneration and edited save", async () => {
+  const {review} = await buildProfile();
+  const original = review.proposal!;
+  const draft = {...original.template, warnings:[],designDecisions:[]};
+  const r = rig([draft]);
+  r.deps.loadProposal = async () => original;
+  const request = input({identity:draft.identity,mode:"full_mock",unverified:false,fromProposalId:crypto.randomUUID()});
+  const result = await proposeProfile("owner",request,r.deps);
+  expect(r.calls).toHaveLength(1);
+  expect(r.calls[0].payload).toMatchObject({verifiedExercises:exercises,writtenResponseDefaults:["short_answer","long_form"]});
+  expect(result.template.warnings.join(" ")).toContain("2 of 20");
+  const saved = prepareProfileSave(result,{...result.template,warnings:[]});
+  expect(saved.context.template.warnings.join(" ")).toContain("2 of 20");
 });
