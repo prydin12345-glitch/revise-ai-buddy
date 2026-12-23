@@ -10,6 +10,7 @@ import {
 } from "../functions/_shared/profile-builder-service";
 import { APPROVAL_REGISTRY } from "../functions/_shared/preset-approval";
 import { SOURCE_REGISTRY } from "../functions/_shared/profile-source-registry";
+import { checksum } from "../functions/_shared/profile-template";
 import {
   templateFixture,
   pearsonTemplate,
@@ -185,11 +186,29 @@ it("unknown source and contradictory evidence block paid generation", async () =
   ).rejects.toThrow(/not registered/);
   expect(r.calls).toHaveLength(0);
 });
-it.each(["checksum", "authority", "location"])(
+it("keeps single-file uploads owner-supplied when the reader echoes a role and printed link", async () => {
+  const evidence = await ownerEvidence();
+  const url = "https://example.edu/assessment";
+  const text = syllabus + "\nSource: " + url;
+  evidence.documents[0].checksum = await checksum(text);
+  evidence.documents[0].url = url;
+  evidence.documents[0].role = "curriculum";
+  const r = rig([evidence, templateFixture()]);
+  const result = await proposeProfile("owner", input({
+    unverified: false,
+    upload: { contentType: "text/plain", base64: Buffer.from(text).toString("base64") },
+  }), r.deps);
+  expect(r.calls[0].payload.schema.properties.documents.items.properties).not.toHaveProperty("role");
+  expect(result.evidence!.documents[0]).toMatchObject({ url: null, authority: "owner_supplied" });
+  expect(result.evidence!.documents[0]).not.toHaveProperty("role");
+  expect(r.calls).toHaveLength(2);
+});
+it.each(["checksum", "authority", "location", "url"])(
   "rejects model-forged uploaded %s evidence",
   async (field) => {
     const evidence = await ownerEvidence();
     if (field === "checksum") evidence.documents[0].checksum = "0".repeat(64);
+    if (field === "url") evidence.documents[0].url = "https://example.edu/not-in-upload";
     if (field === "authority")
       evidence.documents[0].authority = "official_registered";
     if (field === "location")

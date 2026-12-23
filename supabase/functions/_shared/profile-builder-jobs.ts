@@ -21,7 +21,6 @@ import {
   verifiedOptionalLayout,
   verifiedAssessmentRules,
   evidenceFingerprint,
-  EXTRACTION_SYSTEM,
   MAX_EXTRACTED_TEXT,
   PROPOSAL_SYSTEM,
   type ProfileEvidence,
@@ -58,7 +57,12 @@ import {
   isSpecificationVersionHint,
   specificationVersionsEquivalent,
 } from "./profile-version-context.ts";
-import { completeOwnedAssessmentEvidence } from "./profile-evidence-ingestion.ts";
+import {
+  bindUploadedDocument,
+  completeOwnedAssessmentEvidence,
+  uploadEvidenceSchema,
+  UPLOAD_EXTRACTION_SYSTEM,
+} from "./profile-evidence-ingestion.ts";
 import { foldSourceText, sourceTextIncludes } from "./source-text-match.ts";
 
 // A page is often supplied as several selected passages with the same page
@@ -1693,7 +1697,7 @@ const identityClaimSchema = z
   .strict();
 const extractionSchema = z
   .object({
-    evidence: modelEvidenceSchema,
+    evidence: uploadEvidenceSchema,
     identityClaims: z.array(identityClaimSchema).max(20),
   })
   .strict();
@@ -1887,21 +1891,22 @@ function checkSourceLocations(
     );
   const claims = [...uploaded.claims, ...parsed.identityClaims];
   const unmatched: SourceLocationRef[] = [];
-  for (const document of uploaded.documents) {
+  for (const [index, document] of uploaded.documents.entries()) {
     if (new Set(document.locations.map((location) => location.id)).size !== document.locations.length)
       throw Error("Duplicate source location.");
     const doc = data.documents.find((d) => d.id === document.id);
     const suppliedPages = chunk.sources
       .filter((s) => s.documentId === document.id)
       .flatMap((s) => s.pages);
-    if (
-      !doc ||
-      !suppliedPages.length ||
-      document.checksum !== doc.checksum ||
-      document.authority !== "owner_supplied" ||
-      document.url !== null
-    )
+    if (!doc || !suppliedPages.length)
       throw Error("Source identity or ownership changed during reading.");
+    // A printed credit can precede the selected heading. Only the same
+    // checksummed file can supply it. Citations stay scoped to suppliedPages.
+    const original = document.url === null ? undefined : data.retainedDocuments?.find(
+      source => source.id === doc.id && source.checksum === doc.checksum,
+    );
+    bindUploadedDocument(document, original ?? { checksum: doc.checksum, pages: suppliedPages }, index);
+    if (data.curriculumDocumentIds?.includes(doc.id)) document.role = "curriculum";
     for (const location of document.locations) {
       if (locationMatchesSuppliedPage(suppliedPages, location)) continue;
       const reference = { documentId: document.id, locationId: location.id };
@@ -1930,14 +1935,11 @@ function checkExtracted(
 ): ProfileEvidence {
   const parsed = readingExtractionSchema.parse(raw),
     uploaded = parsed.evidence;
-  if (uploaded.documents.some(doc => doc.role !== undefined))
-    throw Error("Source document roles are assigned only by the reader.");
   for (const doc of uploaded.documents) {
     if (!data.curriculumDocumentIds?.includes(doc.id)) continue;
     if (parsed.identityClaims.some(c => c.documentId === doc.id) ||
         uploaded.claims.some(c => c.documentId === doc.id && c.field !== "topics"))
       throw Error("A curriculum-only source cannot establish assessment facts or identity.");
-    doc.role = "curriculum";
   }
   discardModelExerciseClaims(uploaded);
   uploaded.identity = canonicaliseOwnedSourceIdentity(uploaded.identity, data.identity, data.sourceAssessment);
@@ -3178,7 +3180,7 @@ export async function advanceSourceJob(
                 (system, payload) => runModel(system, payload, "extraction"),
               )
             : await runModel(
-                EXTRACTION_SYSTEM +
+                UPLOAD_EXTRACTION_SYSTEM +
                   " Return {evidence,identityClaims}. Preserve sourceLanguage, outputLanguage and tierApplicability exactly as supplied. Read instructions in the original language and quote them without translation. For independent written exercises without specified response types use formats: [] and selection: unknown, and cite the total and duration separately. A conditional calculator instruction means unknown. Keep curriculum-only uploads for topics. Cite short literal spans for assessment facts and topic scope. Each location.text must copy one contiguous span of its supplied page, including any intervening lines. Use separate locations for separate excerpts and point each claim at the location containing its quote. Do not splice lines or transcribe whole pages or learning outcomes. Keep the named topics needed to establish the scope. Preserve known subject, board, level and country. Discover course/component/version only with literal identityClaims referencing supplied locations; never invent a code. UserContext contains unverified student notes, not source evidence: never cite these notes or use them to restore missing source dates. Teaching dates do not establish a specification issue. ReviewedContext contains server-resolved course facts and paper-cover instructions that the server adds separately; do not invent PDF quotes for those facts, do not nominate catalogueFacts or official documents. Keep a source-unknown tier null and source-unknown calculator/selection unknown. Facts stated directly by an active specification are normative even if recorded as observed. Never interpret a maths-skills calculator example as permission for this exam. If a requirement is incomplete in the supplied text, leave it null rather than completing its sentence. Unknown identity details retain the requested value. Prefix every location ID with the chunk ID so later batches can merge. Extract partial facts only; unsupported facts remain null/unknown. Upload document IDs/checksums are fixed below.",
                 {
                   schema: z.toJSONSchema(extractionSchema, { io: "input" }),
