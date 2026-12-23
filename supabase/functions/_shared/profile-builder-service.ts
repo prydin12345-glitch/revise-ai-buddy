@@ -27,13 +27,17 @@ import {
   verifiedAssessmentRules,
   evidenceFingerprint,
   parseOwnerDocument,
-  EXTRACTION_SYSTEM,
   PROPOSAL_SYSTEM,
   type ProfileEvidence,
   modelEvidenceSchema,
 } from "./profile-evidence.ts";
 import { resolveRegisteredSource } from "./profile-source-registry.ts";
-import { completeOwnedAssessmentEvidence } from "./profile-evidence-ingestion.ts";
+import {
+  bindUploadedDocument,
+  completeOwnedAssessmentEvidence,
+  uploadEvidenceSchema,
+  UPLOAD_EXTRACTION_SYSTEM,
+} from "./profile-evidence-ingestion.ts";
 import { expandDetailedTopics } from "./profile-topic-details.ts";
 import { checkQuantityContexts, discardModelExerciseClaims, retainExerciseRules } from "./profile-assessment-facts.ts";
 import { hasSubpartChoice } from "./profile-source-choice.ts";
@@ -348,8 +352,8 @@ export async function proposeProfile(
       );
       if (coverConflict) throw Error(coverConflict);
       evidence = modelEvidenceSchema.parse(
-        await model(EXTRACTION_SYSTEM, {
-          schema: z.toJSONSchema(modelEvidenceSchema, { io: "input" }),
+        await model(UPLOAD_EXTRACTION_SYSTEM, {
+          schema: z.toJSONSchema(uploadEvidenceSchema, { io: "input" }),
           identity: input.identity,
           checksum: parsed.checksum,
           pages: parsed.pages,
@@ -357,13 +361,10 @@ export async function proposeProfile(
       );
       if (
         canonical(evidence.identity) !== canonical(input.identity) ||
-        evidence.documents.length !== 1 ||
-        evidence.documents[0].role !== undefined ||
-        evidence.documents[0].checksum !== parsed.checksum ||
-        evidence.documents[0].authority !== "owner_supplied" ||
-        evidence.documents[0].url !== null
+        evidence.documents.length !== 1
       )
         throw Error("Uploaded identity/checksum/authority is invalid.");
+      bindUploadedDocument(evidence.documents[0], parsed, 0);
       for (const loc of evidence.documents[0].locations) {
         const actual = parsed.pages.find((p) => p.page === loc.page)?.text;
         if (

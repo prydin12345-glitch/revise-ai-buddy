@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { expect, it, vi } from "vitest";
+import { expect, vi } from "vitest";
 import { advanceSourceJob, answerSourceJob, confirmSourceJob, prepareSourceJob, type SourceJobDeps } from "../functions/_shared/profile-builder-jobs";
 import { prepareProfileSave } from "../functions/_shared/profile-builder-service";
 import { snapshotTemplate, templateSnapshotPlan } from "../functions/_shared/profile-template-context";
@@ -80,11 +80,11 @@ export async function prepareFrenchRequest(notice = source.notice) {
   const option = prepared.assessmentChoices?.find(choice => choice.label === written);
   expect(option, JSON.stringify(prepared.assessmentChoices)).toBeDefined();
   const select = () => answerSourceJob(owner, requestId, { revision: prepared.revision!, answers: { assessment: option!.id } }, deps);
-  return { select, requestId, memory, model, deps };
+  return { owner, select, requestId, memory, model, deps };
 }
 
-export async function buildProfile() {
-  const { select, requestId, memory, model, deps } = await prepareFrenchRequest();
+export async function buildProfile(request?: Awaited<ReturnType<typeof prepareFrenchRequest>>) {
+  const { select, requestId, memory, model, deps } = request ?? await prepareFrenchRequest();
   await select();
   const ready = await advanceSourceJob(owner, requestId, deps);
   const record = memory.records.get(ownerKey(owner, requestId))!;
