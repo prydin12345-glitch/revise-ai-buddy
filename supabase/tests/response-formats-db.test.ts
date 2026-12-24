@@ -312,6 +312,32 @@ it('refuses to claim an optional paper whose printed question root no longer mat
  await expect(exam.claim(0)).rejects.toThrow(/saved exam questions no longer match their choice plan/i);
 });
 
+it('weights a mixed paper once after a failed marking lease, including both objective marks', async () => {
+ const exam = await setupChoicePlan({
+  totalMarks: 20, mode: 'full_mock', exercises: { languageMarks: 2 },
+  parts: [
+   { parentId: '1', questionNumber: '1(a)', marks: 1 },
+   { parentId: '1', questionNumber: '1(b)', marks: 1 },
+   { parentId: '1', questionNumber: '1(c)', marks: 2 },
+   { parentId: '2', questionNumber: '2', marks: 5 },
+   { parentId: '3', questionNumber: '3', marks: 5 },
+   { parentId: '4', questionNumber: '4', marks: 6 },
+  ],
+ });
+ const first = await rpc('claim_exam_responses', [exam.exam, user, 60]);
+ await rpc('fail_exam_marking', [exam.exam, user, first.token]);
+ const retry = await rpc('claim_exam_responses', [exam.exam, user, 60]);
+ const grades = exam.questions.map((q, i) => exam.result(q, i === 4 ? 3 : q.marks));
+ const finish = (token: string) => rpc('finish_language_assessment',
+   [exam.exam, user, token, grades, false, 1, 'Rédaction précise.']);
+ await expect(finish(first.token)).rejects.toThrow();
+ expect(await finish(retry.token)).toEqual({ totalMarks: 20, totalScore: 17.2 });
+ await expect(finish(retry.token)).rejects.toThrow();
+ const {rows} = await db.query('SELECT raw_score,weighted_score,language_score,total_score FROM exam_submissions JOIN exam_language_results ON submission_id=id WHERE exam_id=$1', [exam.exam]);
+ expect(rows).toHaveLength(1);
+ expect(Object.values(rows[0]).map(Number)).toEqual([18, 16.2, 1, 17.2]);
+});
+
 it.each([[4,16.4],[5,20]])('includes language inside the total in one atomic marking transaction (raw %i per exercise)', async (score, expected) => {
  const exam = await setupChoicePlan({
   totalMarks:20, mode:'full_mock', exercises:{languageMarks:2},

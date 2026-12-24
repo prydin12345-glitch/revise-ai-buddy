@@ -3,12 +3,28 @@ import { markingLabels } from './profile-language.ts';
 
 const normalise = mcqComparable;
 
+// A binary response requires an explicit opposing pair in the same language.
+// The private key still identifies the correct option in the saved order.
+const booleanPairs = [
+  ["true", "false"], ["vrai", "faux"], ["vraie", "fausse"], ["verdadero", "falso"],
+  ["verdadera", "falsa"], ["verdadeiro", "falso"], ["vero", "falso"], ["wahr", "falsch"],
+  ["richtig", "falsch"], ["waar", "onwaar"], ["prawda", "fałsz"], ["gwir", "gau"],
+  ["صح", "خطأ"], ["صحيح", "خطأ"], ["真", "假"], ["对", "错"], ["正", "誤"],
+];
+export function isTrueFalsePair(options: string[]): boolean {
+  if (options.length !== 2) return false;
+  const [a,b] = options.map(option => normalise(option).toLowerCase());
+  return booleanPairs.some(([yes,no]) => (a === yes && b === no) || (a === no && b === yes));
+}
+
 /** Validate the saved key before any marking calls. Never guess an answer from
  * explanations or award a mark for matching two invalid/empty strings. */
-export function singleChoiceKey(question:unknown):{options:string[];index:number;letter:string} {
+export function singleChoiceKey(question:unknown,binary=false):{options:string[];index:number;letter:string} {
   const options=coerceMcqOptions(question)??[];
   const values=options.map(normalise);
-  if(options.length!==4||values.some(v=>!v||/^[a-d]$/i.test(v))||new Set(values).size!==4)
+  if(binary && !isTrueFalsePair(options))
+    throw new Error('A true/false question needs one true and one false option in the same language.');
+  if(!binary && (options.length!==4||values.some(v=>!v||/^[a-d]$/i.test(v))||new Set(values).size!==4))
     throw new Error('Single-select question needs four distinct choices; use descriptive option text, not bare A-D labels.');
   const answer=canonicalMcqAnswer(readAnswerKey(question),options);
   const index=values.indexOf(normalise(answer));
@@ -18,9 +34,9 @@ export function singleChoiceKey(question:unknown):{options:string[];index:number
 
 /** A selected letter or exact saved option earns one mark; multiple choices,
  * blanks and unrecognised responses earn zero. No model call is needed. */
-export function markSingleChoice(question:unknown,answer:unknown,language?:string) {
+export function markSingleChoice(question:unknown,answer:unknown,language?:string,binary=false) {
   const labels = markingLabels(language);
-  const key=singleChoiceKey(question);
+  const key=singleChoiceKey(question,binary);
   const text=typeof answer==='string'?answer.trim():'';
   const letter=/^[A-D]$/i.test(text)?text.toUpperCase().charCodeAt(0)-65:-1;
   const selected=letter>=0?letter:key.options.map(normalise).indexOf(normalise(text));

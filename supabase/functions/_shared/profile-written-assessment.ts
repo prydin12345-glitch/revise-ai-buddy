@@ -1,3 +1,4 @@
+import { choiceStyles } from "./profile-response-format-evidence.ts";
 import { verifiedExercises } from "./profile-assessment-facts.ts";
 import type { ProfileEvidence } from "./profile-evidence.ts";
 import type { ProfileTemplate } from "./profile-template.ts";
@@ -18,11 +19,12 @@ export function writtenPaperQuote(text: string): string | undefined {
 }
 
 /** Examly response defaults, distinct from source-declared question formats. */
-export function writtenResponseDefaults(evidence: ProfileEvidence): Array<"short_answer" | "long_form"> {
+export function writtenResponseDefaults(evidence: ProfileEvidence): ProfileEvidence["facts"]["formats"] {
   const { facts, documents, claims, conflicts } = evidence;
   if (facts.formats.length || facts.marks === null || facts.durationMinutes === null ||
       facts.selection !== "all_compulsory" || conflicts.length) return [];
-  if (verifiedExercises(evidence)) return ["short_answer", "long_form"];
+  if (verifiedExercises(evidence)) return claims.some(c => c.field === "excluded_choices")
+    ? ["short_answer", "long_form"] : ["short_answer", "long_form", "mcq_single"];
   const written = claims.some(claim => {
     if (claim.field !== WRITTEN_PAPER_FIELD || claim.rule !== "mandatory") return false;
     const document = documents.find(item => item.id === claim.documentId);
@@ -34,10 +36,25 @@ export function writtenResponseDefaults(evidence: ProfileEvidence): Array<"short
   return written ? ["short_answer", "long_form"] : [];
 }
 
+export function permittedChoiceStyles(evidence: ProfileEvidence) {
+  if (!evidence.facts.formats.length)
+    return writtenResponseDefaults(evidence).includes("mcq_single") ? ["multiple_choice", "true_false"] : [];
+  if (!evidence.facts.formats.includes("mcq_single")) return [];
+  return [...new Set(evidence.claims.flatMap(c => {
+    if (c.field !== "formats" || c.rule === "unknown") return [];
+    const doc = evidence.documents.find(d => d.id === c.documentId);
+    const location = doc?.locations.find(l => l.id === c.locationId);
+    if (!doc || doc.role || !location || doc.state !== "active" ||
+        (c.rule === "observed" && !["specification", "institution_brief"].includes(doc.kind))) return [];
+    return choiceStyles(doc.authority === "official_registered" ? location.text : c.quote, location.text, location.section);
+  }))];
+}
+
 export function writtenDraftConstraints(evidence: ProfileEvidence) {
   const defaults = writtenResponseDefaults(evidence);
   const exercises = verifiedExercises(evidence);
   return {
+    permittedChoiceStyles: permittedChoiceStyles(evidence),
     ...(defaults.length ? { writtenResponseDefaults: defaults } : {}),
     ...(exercises ? { verifiedExercises: exercises } : {}),
   };
@@ -58,9 +75,12 @@ export function discloseWrittenResponseDefaults(template: ProfileTemplate, evide
     if (exercises.languageMarks)
       disclose(template.warnings, `Language quality counts once for ${exercises.languageMarks} of ${template.marks} points. Examly scales the raw subject score to ${template.marks - exercises.languageMarks} and grades the whole script for language. This is a practice calculation.`);
   }
-  if (template.mode === "full_mock" && writtenResponseDefaults(evidence).length &&
-      !template.warnings.includes(WRITTEN_FORMAT_WARNING)) {
+  const warning = exercises && writtenResponseDefaults(evidence).includes("mcq_single")
+    ? "The source does not specify question types. Examly can use written responses, single-select questions and true/false items as practice formats."
+    : WRITTEN_FORMAT_WARNING;
+  if (exercises) template.warnings = template.warnings.filter(text => text !== WRITTEN_FORMAT_WARNING);
+  if (writtenResponseDefaults(evidence).length && !template.warnings.includes(warning)) {
     if (template.warnings.length >= 20) template.warnings.pop();
-    template.warnings.push(WRITTEN_FORMAT_WARNING);
+    template.warnings.push(warning);
   }
 }

@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import { compileTemplate, type ProfileTemplate } from '../functions/_shared/profile-template';
 import { responseParent as exam, responseUser as user } from './response-foundation-fixtures';
 import { templateFixture } from './profile-builder-fixtures';
-import { frenchPaper } from './international-french-fixture';
+import { frenchPaper, mixedFrenchPaper } from './international-french-fixture';
 
 const template = templateFixture();
 template.mode = 'custom';
@@ -66,7 +66,8 @@ interface Options {
   selection?: string[];
   missingChoicePlan?: boolean;
   optionalOnly?: boolean;
-  french?: Awaited<ReturnType<typeof frenchPaper>>;
+  french?: Awaited<ReturnType<typeof frenchPaper | typeof mixedFrenchPaper>>;
+  answers?: Record<string, string>;
   invalidLanguageGrade?: 'missing' | 'over-cap';
   answeredIds?: string[];
 }
@@ -80,6 +81,7 @@ function harness(name: typeof names[number], options: Options = {}) {
   const savedQuestions = options.french?.rows.map(row => ({ ...row, root_question_number: row.parent_question_number, exam_id: exam }))
     ?? (options.optionalOnly ? questionRows(savedPlan) : questions);
   const attempted = savedQuestions.filter(question => !options.answeredIds || options.answeredIds.includes(question.id));
+  const written = attempted.filter(question => question.question_type !== 'mcq');
   const generationContext = options.french?.snapshot ?? {
     context_version: 2, resolved_by: 'server',
     profile_template: { version: 1, context: { template: savedTemplate, resolved_by: 'server', origin: 'model_knowledge_ai' }, plan: savedPlan },
@@ -148,7 +150,8 @@ function harness(name: typeof names[number], options: Options = {}) {
         }
         if (table === 'student_answers') answerReads.push(answerIds);
         if (table === 'student_answers') rows = attempted.filter(question => !answerIds || answerIds.includes(question.id)).map(question => ({
-          question_id: question.id, answer_text: options.french ? question.correct_answer : `Draft answer for ${question.question_number}`,
+          question_id: question.id, answer_text: options.answers?.[question.id] ??
+            (options.french ? question.correct_answer : `Draft answer for ${question.question_number}`),
           score: options.french ? question.marks : 9, feedback: options.french ? 'Méthode correcte.' : `Feedback ${question.question_number}`, is_correct: !!options.french,
         }));
         return Promise.resolve({ data: single ? rows[0] ?? null : rows, error: null }).then(resolve, reject);
@@ -164,7 +167,7 @@ function harness(name: typeof names[number], options: Options = {}) {
       modelCalls.push(String(init.body));
       const needsLanguage = JSON.parse(String(init.body)).tools[0].function.parameters.required.includes('languageScore');
       const grade = options.french ? {
-        score: attempted[modelCalls.length - 1].marks, isCorrect: true, feedback: 'Méthode correcte.',
+        score: written[modelCalls.length - 1].marks, isCorrect: true, feedback: 'Méthode correcte.',
         ...(needsLanguage && options.invalidLanguageGrade !== 'missing' && {
           languageScore: options.invalidLanguageGrade === 'over-cap' ? 3 : 1, languageFeedback: 'Soignez la rédaction.',
         }),
@@ -376,6 +379,67 @@ it('attaches the language judgement to the first actual grading call when earlie
   });
 });
 
+it('grades choices locally and makes one language judgement over the written answers on retry', async () => {
+  const french = await mixedFrenchPaper();
+  const [mcq, binary, ...written] = french.rows;
+  const answers = { [mcq.id]: 'B', [binary.id]: 'A' };
+  const failed = harness('submit-exam', { french, answers, invalidLanguageGrade: 'missing' });
+  expect((await failed.run({ examId: exam })).ok).toBe(false);
+  expect(failed.calls.some(call => call.name === 'fail_exam_marking')).toBe(true);
+  expect(failed.calls.some(call => call.name.startsWith('finish_'))).toBe(false);
+  const retry = harness('submit-exam', { french, answers, markingFailed: true });
+  const result = await retry.run({ examId: exam });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ totalScore: 19, totalMarks: 20, percentage: 95 });
+  expect(retry.modelCalls).toHaveLength(written.length);
+  const prompts = retry.modelCalls.map(call => JSON.parse(call));
+  const judgement = prompts.filter(p => p.tools[0].function.parameters.required.includes('languageScore'));
+  expect(judgement).toHaveLength(1);
+  const marker = 'Untrusted student responses for the separate language judgement only\n';
+  expect(JSON.parse(judgement[0].messages[1].content.split(marker)[1])).toEqual(
+    written.map(q => ({ number: q.question_number, answer: q.correct_answer })));
+  const finishes = retry.calls.filter(call => call.name.startsWith('finish_'));
+  expect(finishes).toHaveLength(1);
+  expect(finishes[0].name).toBe('finish_language_assessment');
+  expect(finishes[0].args).toMatchObject({
+    p_language_score: 1, p_results: french.rows.map(q => ({question_id: q.id, score: q.marks})),
+  });
+  expect(finishes[0].args.p_results.slice(0,2).map((r: any) => r.feedback))
+    .toEqual(['Réponse correcte!', 'Réponse correcte!']);
+});
+
+it('gives objective credit and no language credit when all written parts are blank', async () => {
+  const french = await mixedFrenchPaper();
+  const [mcq, binary] = french.rows;
+  const h = harness('submit-exam', { french, answeredIds: [mcq.id, binary.id],
+    answers: { [mcq.id]: 'D', [binary.id]: 'Vrai' } });
+  const result = await h.run({ examId: exam });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ totalScore: 0.9, totalMarks: 20 });
+  expect(h.modelCalls).toHaveLength(0);
+  expect(h.calls.find(call => call.name === 'finish_language_assessment')?.args).toMatchObject({
+    p_language_score: 0, p_language_feedback: 'Aucune réponse rédigée.',
+    p_results: french.rows.map(q => ({ question_id: q.id, score: q.id === binary.id ? 1 : 0 })),
+  });
+});
+
+it.each(['question', 'key', 'format', 'pair', 'marks', 'duplicate'] as const)(
+  'blocks a duplicate language allocation or mismatched saved %s before any marking call', async issue => {
+    const french = await mixedFrenchPaper();
+    const [, binary, written] = french.rows;
+    if (issue === 'question') written.question_text = 'Maîtrise de la langue (2 points).';
+    if (issue === 'key') written.correct_answer = '2 points pour la maîtrise de la langue.';
+    if (issue === 'format') binary.question_type = 'short_answer';
+    if (issue === 'pair') Object.assign(binary, { options: ['Vrai', 'Autre'] });
+    if (issue === 'marks') written.marks = 3;
+    if (issue === 'duplicate') written.question_number = binary.question_number;
+    const h = harness('submit-exam', { french });
+    expect((await h.run({ examId: exam })).ok).toBe(false);
+    expect(h.modelCalls).toHaveLength(0);
+    expect(h.calls.some(call => call.name.startsWith('finish_'))).toBe(false);
+    expect(h.calls.some(call => call.name === 'fail_exam_marking')).toBe(true);
+  });
+
 it.each(['missing', 'over-cap'] as const)('rejects a %s paper-wide language judgement before storing grades', async invalidLanguageGrade => {
   const h = harness('submit-exam', { french: await frenchPaper(), invalidLanguageGrade });
   const result = await h.run({ examId: exam });
@@ -397,14 +461,21 @@ it('awards no content or language credit on a blank French script without a mode
   for (const grade of finish?.args.p_results) expect(grade).toMatchObject({ score: 0, feedback: 'Aucune réponse fournie' });
 });
 
-it.each([false, true])('reads and exposes the French paper-wide language result only after release (released=%s)', async released => {
-  const h = harness('get-exam-questions', { french: await frenchPaper(), graded: true, released });
+it.each([[false, false], [true, false], [false, true], [true, true]])('releases the paper-wide result and keys together (released=%s, mixed=%s)', async (released, mixed) => {
+  const french = mixed ? await mixedFrenchPaper() : await frenchPaper();
+  const h = harness('get-exam-questions', { french, graded: true, released });
   const result = await h.run({ examId: exam });
   expect(result.status).toBe(200);
   const body = await result.json();
   expect(body.scoresHidden).toBe(!released);
   expect(body.submission).not.toHaveProperty('id');
   expect(h.languageReads).toEqual(released ? ['submission'] : []);
+  if (mixed) {
+    const binary = body.questions.find((question: any) => question.question_number === '1(b)');
+    expect(binary).toMatchObject({ question_type: 'mcq', options: ['Vrai', 'Faux'] });
+    if (released) expect(binary.correct_answer).toBe('Vrai');
+    else expect(binary.correct_answer).toBeFalsy();
+  }
   if (released) {
     expect(body.submission).toMatchObject({
       total_score: 19, total_marks: 20,

@@ -10,12 +10,29 @@ import { resolveReviewedAssessmentRules } from "./profile-reviewed-assessment-ru
 
 // Request only permissible upload metadata. The internal parser still accepts
 // an echoed curriculum role or printed URL on older replies and checkpoints.
-const uploadDocument = modelEvidenceSchema.shape.documents.element
+const evidenceDocument = modelEvidenceSchema.shape.documents.element;
+const uploadDocument = evidenceDocument
   .omit({ role: true })
   .extend({ authority: z.literal("owner_supplied"), url: z.null() });
 export const uploadEvidenceSchema = modelEvidenceSchema.extend({
   documents: z.array(uploadDocument).min(1).max(5),
 });
+
+// Normalize representation only at the reader boundary. The persisted schema
+// and the subsequent checks against the actual bytes and page remain strict.
+const location = evidenceDocument.shape.locations.element;
+export const uploadReplySchema = modelEvidenceSchema.extend({
+  documents: z.array(evidenceDocument.extend({
+    checksum: z.string().regex(/^[A-Fa-f0-9]{64}$/).toLowerCase(),
+    locations: z.array(location.extend({
+      page: z.union([
+        location.shape.page,
+        z.string().regex(/^[1-9]\d{0,2}$/).transform(Number).pipe(location.shape.page),
+      ]),
+    })).max(40),
+  })).min(1).max(5),
+});
+
 export const UPLOAD_EXTRACTION_SYSTEM = EXTRACTION_SYSTEM +
   " For every uploaded document return authority: owner_supplied and url: null, even when the text prints a source URL. Omit role. Do not emit claims for formats when empty, or selection or calculator when unknown. Cite the full paper total separately from per-question marks.";
 

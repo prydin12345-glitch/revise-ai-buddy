@@ -11,7 +11,9 @@ const teaching =
 const negative =
   /\b(?:sans|aucune?|pas|ni|interdites?|sin|ninguna?|excluye|excepto|no|not|never|without|neither|nor|cannot|can't|won't|isn't|aren't|doesn't|don't|shouldn't|zero|exclud(?:e|es|ed|ing)|prohibit(?:ed)?|forbidden|unassessed|unnecessary|removed|replaced|except)\b|\b(?:instead of|rather than)\b/i;
 const marking = /\b(?:marking|marked|mark[ -]*schemes?|examiners?|rubrics?|descriptors?|award(?:ing|ed)? marks?)\b/;
-const choice = /\b(?:multiple[ -]+choice|qcms?|choix multiples?|(?:opción|elección) múltiple|mcqs?|single[ -]+select)\b/;
+const multipleChoice = /\b(?:multiple[ -]+choice|qcms?|choix multiples?|(?:opción|elección) múltiple|mcqs?|single[ -]+select)\b/;
+const binaryChoice = /\b(?:true\s*(?:or|\/|-)\s*false|vrai\s*(?:ou|\/|-)\s*faux|verdadero\s*(?:o|\/|-)\s*falso)\b/;
+const choice = (s: string) => multipleChoice.test(s) || binaryChoice.test(s);
 const unsupportedContext = (text: string) => {
   const s = foldSourceText(text);
   return teaching.test(s) || negative.test(s);
@@ -31,8 +33,8 @@ function contextualClauses(text: string) {
 function classify(clause: string, contexts: string[], section: string): SourceResponseFormat[] {
   const formats: SourceResponseFormat[] = [];
   const s = foldSourceText(clause);
-  const includesChoiceContext = contexts.some(context => choice.test(context));
-  if (choice.test(s))
+  const includesChoiceContext = contexts.some(context => choice(context));
+  if (choice(s))
     formats.push("mcq_single");
   const short =
     /\bréponses? (?:courtes?|brèves?)|respuestas? (?:cortas?|breves?)|short[ -]+(?:and[ -]+long[ -]+)?(?:structured[ -]+)?(?:answers?|responses?|open(?:[ -]+(?:answers?|responses?))?)\b|\bstructured[ -]+(?:questions?|answers?|responses?)\b/;
@@ -97,5 +99,25 @@ export function sourceResponseFormatQuotes(text: string, section = "") {
     if (quote.length > 200) return [];
     const formats = sourceResponseFormats(quote, text, section);
     return formats.length ? [{ quote, formats }] : [];
+  });
+}
+
+// Both styles use a single-select input, but a cited true/false format does
+// not establish permission to substitute a conventional four-option item.
+export function choiceStyles(quote: string, context: string, section: string) {
+  const styles = new Set<"multiple_choice" | "true_false">();
+  for (const clause of clauses(quote)) {
+    if (!sourceResponseFormats(clause, context, section).includes("mcq_single")) continue;
+    const text = foldSourceText(clause);
+    if (multipleChoice.test(text)) styles.add("multiple_choice");
+    if (binaryChoice.test(text)) styles.add("true_false");
+  }
+  return [...styles];
+}
+
+export function excludedChoiceClause(text: string) {
+  return clauses(text).find(clause => {
+    const folded = foldSourceText(clause);
+    return !teaching.test(folded) && negative.test(folded) && choice(folded);
   });
 }

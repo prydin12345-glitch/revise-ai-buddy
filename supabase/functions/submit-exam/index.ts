@@ -9,6 +9,7 @@ import {responseResources} from '../_shared/response-resources.ts';
 import {responseRubricMarker} from '../_shared/response-rubric.ts';
 import {OCR_ALEVEL_BIOLOGY_ID,EDEXCEL_ALEVEL_BIOLOGY_B_ID} from '../_shared/assessment-tier.ts';
 import {singleChoiceKey,markSingleChoice} from '../_shared/single-choice-marking.ts';
+import {isMcqType} from '../_shared/model-question-normalization.ts';
 import {usesPhysicsGenerationContract} from '../_shared/physics-generation-policy.ts';
 import {validateBiologyEssayGrade} from '../_shared/biology-essay-marking.ts';
 import { biologyMarkingInstructions, biologyQuestionResourceContext, biologyEssayForMarking } from '../_shared/biology-marking.ts';
@@ -178,13 +179,19 @@ serve(async (req) => {
     const tableAnswerMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.table_answers]) || []);
     
     const languageCriterion = languageAssessment(profilePlan, questions, answerMap, latexAnswerMap);
+    const choiceKeys = new Map<string, boolean>();
+    const checkedChoices = isNewPhysics || isProfileTemplate ||
+      [OCR_ALEVEL_BIOLOGY_ID,EDEXCEL_ALEVEL_BIOLOGY_B_ID].includes(examData.generation_context?.course_id);
     // Preflight every eligible essay choice/key and source before any paid marking call.
     const essayMarking = new Map(((questions || []) as any[]).map((question: any) => {
       if (responseContracts.has(question.id)) return [question.id, null] as const;
       biologyQuestionResourceContext(examData.generation_context, question);
-      if((isNewPhysics || isProfileTemplate || [OCR_ALEVEL_BIOLOGY_ID,EDEXCEL_ALEVEL_BIOLOGY_B_ID].includes(examData.generation_context?.course_id))&&question.question_type==='mcq'){
-        singleChoiceKey(question);
+      if (checkedChoices && isMcqType(question.question_type)) {
+        const part = profilePlan?.parts.find(p => p.questionNumber === question.question_number);
+        const binary = part?.responseType === 'mcq_single' && part.mcqStyle === 'true_false';
+        singleChoiceKey(question, binary);
         if(Number(question.marks)!==1)throw new Error('Single-select MCQ mark allocation is invalid.');
+        choiceKeys.set(question.id, binary);
       }
       return [question.id, biologyEssayForMarking(examData.generation_context, question, answerMap.get(question.id))] as const;
     }));
@@ -250,7 +257,7 @@ serve(async (req) => {
       // Triggered either by a self-mark score in the request, or by a stored answer prefixed "drawing:".
       const hasSelfMarkScore = Object.prototype.hasOwnProperty.call(selfMarkScores, question.id);
       const isDrawingAnswer = typeof studentAnswer === 'string' && studentAnswer.startsWith('drawing:');
-      const eligibleDrawing = !essay && question.question_type !== 'mcq' &&
+      const eligibleDrawing = !essay && !isMcqType(question.question_type) &&
         detectDrawQuestion(question.question_text, examData.subject_id, question.question_type).needsDrawingCanvas;
       if ((hasSelfMarkScore || isDrawingAnswer) && !eligibleDrawing) {
         throw new ExamRequestError(400, 'Self-marking is only available for drawing questions.');
@@ -315,6 +322,11 @@ serve(async (req) => {
         // No answer provided (neither text nor table nor latex)
         feedback = labels.blank;
         isCorrect = false;
+      } else if (choiceKeys.has(question.id)) {
+        // A saved single selection cannot be turned into a written or grid
+        // response by the format of a student's draft.
+        const marked = markSingleChoice(question,studentAnswer,language,choiceKeys.get(question.id));
+        isCorrect=marked.isCorrect;score=marked.score;feedback=marked.feedback;
       } else if (hasTableGridAnswer && tableGridAnswers) {
         // DETERMINISTIC GRADING for table_grid questions (tick/X tables)
         
@@ -525,9 +537,6 @@ serve(async (req) => {
             throw new Error('Marking could not finish. Your answers are saved. Please retry.');
           }
         }
-      } else if (question.question_type === 'mcq' && !hasTableAnswers && (isNewPhysics || isProfileTemplate || [OCR_ALEVEL_BIOLOGY_ID,EDEXCEL_ALEVEL_BIOLOGY_B_ID].includes(examData.generation_context?.course_id))) {
-        const marked=markSingleChoice(question,studentAnswer,language);
-        isCorrect=marked.isCorrect;score=marked.score;feedback=marked.feedback;
       } else if (question.question_type === 'mcq' && !hasTableAnswers) {
         // MCQ grading: student submits a letter (A/B/C/D), correct_answer may be letter OR full text
         const correctAnswer = (question.correct_answer || '').trim();

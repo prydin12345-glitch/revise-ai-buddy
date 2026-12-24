@@ -1,3 +1,4 @@
+import { isTrueFalsePair } from '../../supabase/functions/_shared/single-choice-marking';
 import {isGenericPlan} from '../../supabase/functions/_shared/profile-template';
 import {coerceMcqOptions,mcqComparable} from '../../supabase/functions/_shared/model-question-normalization';
 import {needsCircuitTopology} from '../../supabase/functions/_shared/physics-resource-validation';
@@ -1292,10 +1293,13 @@ export async function generateExamPDF(
       const parsedMCQ = parseEmbeddedMCQOptions(tableExtract.cleanText);
       const isOcrAlevelMcq = display?.plan.courseId === OCR_ALEVEL_BIOLOGY_ID && question.question_type === 'mcq';
       const authoritativeChoices = isOcrAlevelMcq || (isGenericPlan(display?.plan) && question.question_type === 'mcq');
+      const binary = authoritativeChoices && display?.plan.parts.find(p =>
+        p.questionNumber === String(question.question_number))?.mcqStyle === 'true_false';
       if (authoritativeChoices) {
         const savedChoices = coerceMcqOptions({options:question.options});
-        if (!savedChoices || savedChoices.length !== 4 || savedChoices.some(option => !option.trim()) || new Set(savedChoices.map(mcqComparable)).size !== 4)
-          throw new Error(`Q${question.question_number}: four distinct saved choices are required for export.`);
+        if (!savedChoices || (binary ? !isTrueFalsePair(savedChoices) :
+            savedChoices.length !== 4 || savedChoices.some(option => !option.trim()) || new Set(savedChoices.map(mcqComparable)).size !== 4))
+          throw new Error(`Q${question.question_number}: ${binary ? "true/false" : "four distinct"} saved choices are required for export.`);
         mcqOptions = savedChoices.map((text,index) => ({label:String.fromCharCode(65+index),text}));
       }
       if (parsedMCQ.options.length >= 3) {
@@ -1304,7 +1308,7 @@ export async function generateExamPDF(
         cleanedText = cleanLatexForPDF(parsedMCQ.cleanText);
         if(!authoritativeChoices)mcqOptions = parsedMCQ.options;
       }
-      const isMCQ = mcqOptions.length >= 3;
+      const isMCQ = binary || mcqOptions.length >= 3;
 
       // Table data
       if (tableExtract.tableData) yPosition = renderTable(tableExtract.tableData, textIndent, yPosition, tableExtract.tableCaption);

@@ -29,7 +29,7 @@ export interface PlannedPart {
   passageCount?: number;
   section?: 'A' | 'B';
   /** Authored single-select style, independent of AO and mathematical demand. */
-  mcqStyle?: 'recall' | 'calculation' | 'data' | 'graph' | 'statements' | 'practical';
+  mcqStyle?: 'recall' | 'calculation' | 'data' | 'graph' | 'statements' | 'practical' | 'true_false';
   specRefs?: string[];
   mathsMarks?: number;
   practicalMarks?: number;

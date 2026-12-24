@@ -1,7 +1,10 @@
+import { excludedChoiceClause, sourceResponseFormatQuotes } from "./profile-response-format-evidence.ts";
 import type { ProfileEvidence } from "./profile-evidence.ts";
 import type { ProfileTemplate } from "./profile-template.ts";
 import type { ExerciseRules } from "./paper-contract-types.ts";
 
+import { AssessmentStructureError } from "./profile-builder-diagnostics.ts";
+import { criterionLabel, duplicatesLanguageCriterion } from "./paper-criterion.ts";
 import { foldSourceText } from "./source-text-match.ts";
 
 // Match complete quantities. A bare numeral (or the minutes in a longer
@@ -75,11 +78,11 @@ export const exercises = /(?:le (?:sujet|questionnaire) (?:comporte|comprend|con
 const range = /(?:chaque exercice (?:est noté sur|vaut)|cada ejercicio vale|each exercise is worth)\s+(\d+)\s*(?:à|a|to|[-–])\s*(\d+)\s*(?:points?|puntos?|marks?)\b/iu;
 const quality = /(?:la maîtrise de la langue est prise en compte à hauteur de|language quality (?:accounts for|is worth)|la calidad lingüística (?:vale|representa))\s+([\p{L}\d]+)\s+(?:points?|marks?|puntos?)\s+(?:sur|out of|de)\s+([\p{L}\d]+)/iu;
 const written = /(?:épreuve écrite|examen escrito|prueba escrita|written (?:exam(?:ination)?|paper|assessment))/iu;
-const choice = /(?:répond(?:re|ez) à [\p{L}\d]+ (?:des|sur) |responda a [\p{L}\d]+ de las |answer [\p{L}\d]+ (?:of|from) |au choix|facultati[fv]|répondre à (?:seulement|l.un)|choisi[rs]|optionnel|optativ|elegir|elija|opci[oó]n|choose |optional |answer any)/iu;
+const choice = /(?:répond(?:re|ez) à [\p{L}\d]+ (?:des|sur) |responda a [\p{L}\d]+ de las |answer [\p{L}\d]+ (?:of|from) |au choix|facultati[fv]|répondre à (?:seulement|l.un)|choisi[rs]|optionnel|optativ|elegir|elija|opci[oó]n(?! múltiple)|choose |optional |answer any)/iu;
 const references = { independent_exercises: exercises, exercise_weight: range, language_quality: quality, written_paper: written };
 
 export function discardModelExerciseClaims(evidence: ProfileEvidence) {
-  evidence.claims = evidence.claims.filter(c => !Object.prototype.hasOwnProperty.call(references, c.field));
+  evidence.claims = evidence.claims.filter(c => c.field !== "excluded_choices" && !Object.prototype.hasOwnProperty.call(references, c.field));
 }
 
 /** Recover only literal clauses on a selected assessment page already
@@ -105,6 +108,27 @@ export function retainExerciseRules(evidence: ProfileEvidence, sources: Assessme
       if (!written.test(text) || !range.test(text) || choice.test(text) ||
           e.facts.selection === "optional" || /(?:sans|non|pas de|exclut)\s+(?:épreuve|exercices)|not a written/i.test(text))
         throw Error("The independent exercise layout needs unambiguous written assessment instructions.");
+      // An assessment overview may state its formats outside the short
+      // marks/time citations. Recover the same literal clauses before using
+      // any practice defaults. Never promote a prohibition to permission.
+      const exclusion = excludedChoiceClause(text);
+      const formats = sourceResponseFormatQuotes(text, "Assessment overview");
+      const retain = (field: string, quote: string) => {
+        if (e.claims.some(c => c.field === field && c.rule === "mandatory" && c.documentId === documentId && c.quote === quote)) return;
+        if (quote.length > 200 || doc.locations.length >= 40 || e.claims.length >= 60)
+          throw Error("The assessment format needs a shorter, complete source passage.");
+        let id = `verified-${page}-${field}-${doc.locations.length}`;
+        while (doc.locations.some(l => l.id === id)) id += "x";
+        doc.locations.push({ id, page, section: "Assessment overview", text: quote });
+        e.claims.push({ field, documentId, locationId: id, quote, rule: "mandatory" });
+      };
+      if (exclusion) retain("excluded_choices", exclusion);
+      for (const item of formats) {
+        retain("formats", item.quote);
+        e.facts.formats = [...new Set([...e.facts.formats, ...item.formats])];
+      }
+      if (e.claims.some(c => c.field === "excluded_choices") && e.facts.formats.includes("mcq_single"))
+        throw new AssessmentStructureError("formats", "The assessment both includes and excludes selection questions. Check the format instructions.");
       for (const [field, pattern] of Object.entries(references)) {
         const matches = [...text.matchAll(new RegExp(pattern.source, "giu"))];
         if (new Set(matches.map(m => foldSourceText(m[0]))).size > 1)
@@ -155,11 +179,23 @@ export function verifiedExercises(e: ProfileEvidence): ExerciseRules | undefined
 export function validateExercises(t: ProfileTemplate, rules?: ExerciseRules) {
   if (!rules || t.mode !== "full_mock") return;
   const groups = t.sections.flatMap(s => s.groups);
-  if (groups.length !== rules.count || t.sections.some(s => s.answerCount && s.answerCount !== s.groups.length) ||
-    groups.some(g => {
-      const n = g.parts.reduce((sum,p) => sum + p.marks, 0);
-      return n < rules.minMarks || n > rules.maxMarks;
-    })) throw Error("Exercise count, marks or choices contradict the assessment definition.");
-  if (rules.languageMarks && groups.some(g => g.parts.some(p => p.response === "mcq_single")))
-    throw Error("A paper-wide language assessment requires written responses.");
+  if (groups.length !== rules.count)
+    throw new AssessmentStructureError("exerciseCount", `Use exactly ${rules.count} independent exercises. The draft contains ${groups.length}.`);
+  if (t.sections.some(s => (s.answerCount ?? s.groups.length) !== s.groups.length))
+    throw new AssessmentStructureError("selection", "All independent exercises are compulsory. Remove the optional choice.");
+  for (const [index, group] of groups.entries()) {
+    const marks = group.parts.reduce((sum, part) => sum + part.marks, 0);
+    if (marks < rules.minMarks || marks > rules.maxMarks)
+      throw new AssessmentStructureError("exerciseMarks", `Exercise ${index + 1} has ${marks} marks. Allocate ${rules.minMarks} to ${rules.maxMarks} marks to each exercise.`);
+  }
+  if (!rules.languageMarks) return;
+  const parts = groups.flatMap(group => group.parts);
+  if (t.sections.some(s => criterionLabel(s.title) || criterionLabel(s.id)) ||
+      groups.some(g => criterionLabel(g.id)) ||
+      parts.some(p => criterionLabel(p.id) || criterionLabel(p.topic)) ||
+      t.designDecisions.some(d => /\b(?:part|question|exercise|exercice|ejercicio|subpart|partie|q\d+[a-z]?)\b/i.test(d) &&
+        !/\b(?:whole|across|ensemble|global|script|not|never|sans|aucun)\b/i.test(d) && duplicatesLanguageCriterion(d)))
+    throw new AssessmentStructureError("languageMarks", "Language quality is already assessed across the paper. Replace the separate language allocation with subject content.");
+  if (parts.every(p => p.response === "mcq_single"))
+    throw new AssessmentStructureError("formats", "Include written work somewhere in the paper so the language criterion can be assessed. Other parts can be single-select.");
 }

@@ -6,7 +6,9 @@ import type {
   QuestionDefect,
 } from "./question-contract-validator.ts";
 import { resolveQuestionResources } from "./question-resources.ts";
-import { coerceMcqOptions, isMcqType } from "./model-question-normalization.ts";
+import { singleChoiceKey } from "./single-choice-marking.ts";
+import { duplicatesLanguageCriterion } from "./paper-criterion.ts";
+import { flattenAnswerKey, isMcqType } from "./model-question-normalization.ts";
 import {readPhysicsFigureContract} from './physics-diagram-contract.ts';
 export function unsupportedTemplateResource(row: CandidatePart, allowPhysicsFigures = false): boolean {
   const resources = resolveQuestionResources(row);
@@ -73,6 +75,12 @@ export function validateGenericPlan(
         detail, repairable: true,
       });
     }
+    if (plan.exercises?.languageMarks &&
+        [resource.text, r.question_latex, flattenAnswerKey(r.correct_answer)].some(value =>
+          typeof value === "string" && duplicatesLanguageCriterion(value))) {
+      defects.push({ partId: String(r.id ?? number), parentId: p.parentId, code: "assessment_rule_mismatch",
+        detail: "Language quality is already assessed across the paper. Replace the language allocation with subject work and its subject-only key.", repairable: true });
+    }
     if (plan.exercises) {
       // Within-exercise references remain valid. A different numbered
       // exercise, or the previous exercise, is an explicit dependency.
@@ -92,10 +100,13 @@ export function validateGenericPlan(
       r.topic_tag !== p.topic
     )
       fail("Marks/topic differ from the saved template.");
-    if (isMcqType(r.question_type) !== (p.responseType === "mcq_single"))
+    if (isMcqType(r.question_type) !== (p.responseType === "mcq_single") ||
+        (plan.exercises && p.responseType !== "mcq_single" && r.question_type !== p.responseType))
       fail("Response format differs from template.");
-    if (p.responseType === "mcq_single" && coerceMcqOptions(r)?.length !== 4)
-      fail("Four distinct choices required.", "invalid_options");
+    if (p.responseType === "mcq_single") {
+      try { singleChoiceKey(r, p.mcqStyle === "true_false"); }
+      catch (error) { fail((error as Error).message, "invalid_options"); }
+    }
     if (unsupportedTemplateResource(r, options.physicsFigures))
       fail(
         "A reviewed course/asset adapter is required for this resource.",

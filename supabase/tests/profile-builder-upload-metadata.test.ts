@@ -2,6 +2,8 @@
 import { expect, it } from "vitest";
 import { advanceSourceJob } from "../functions/_shared/profile-builder-jobs";
 import type { ProfileEvidence } from "../functions/_shared/profile-evidence";
+import { verifiedExercises } from "../functions/_shared/profile-assessment-facts";
+import { sourceTextIncludes } from "../functions/_shared/source-text-match";
 import { buildProfile, exercises, prepareFrenchRequest } from "./international-french-fixture";
 import { ownerKey } from "./profile-builder-jobs-fixtures";
 import source from "./fixtures/international/written-maths.json";
@@ -71,6 +73,44 @@ it("advertises only the metadata an upload reader may supply", async () => {
   expect(system).toContain("Do not emit claims");
 });
 
+it("treats label spacing as typography without collapsing punctuation or changing numerical ratios", () => {
+  expect(sourceTextIncludes("DURACIÓN\u00a0: 90 minutos", "Duración: 90 minutos")).toBe(true);
+  expect(sourceTextIncludes("Durée : 4 heures", "Durée 4 heures")).toBe(false);
+  expect(sourceTextIncludes("2 : 1", "2: 1")).toBe(false);
+  expect(sourceTextIncludes("https ://example.edu", "https://example.edu")).toBe(false);
+});
+
+it.each(["French label spacing", "decimal page strings", "uppercase checksum"])(
+  "accepts %s without an extra read and preserves the source exercise rules",
+  async (variant) => {
+    const job = await simulateRead((e) => {
+      const assessment = e.documents[1];
+      if (variant === "French label spacing") {
+        const duration = e.claims.find((c) => c.field === "durationMinutes")!;
+        duration.quote = "Durée: 4 heures";
+        assessment.locations.find((l) => l.id === duration.locationId)!.text = "Dure\u0301e: 4\u202fheures";
+      }
+      if (variant === "decimal page strings") {
+        for (const doc of e.documents) {
+          for (const location of doc.locations) Object.assign(location, { page: String(location.page) });
+        }
+      }
+      if (variant === "uppercase checksum") assessment.checksum = assessment.checksum.toUpperCase();
+    });
+    await job.select();
+    const ready = await advanceSourceJob(job.owner, job.requestId, job.deps);
+    const { data } = job.memory.records.get(ownerKey(job.owner, job.requestId))!;
+    expect(ready.stage, data.extractionError).toBe("ready");
+    expect(job.model).toHaveBeenCalledTimes(1);
+    expect(data.evidence!.facts).toMatchObject({ marks: 20, durationMinutes: 240, topics: source.topics });
+    expect(verifiedExercises(data.evidence!)).toEqual(exercises);
+    for (const doc of data.evidence!.documents) {
+      expect(doc.checksum).toBe(data.documents.find((d) => d.id === doc.id)!.checksum);
+      expect(doc.locations.every((l) => Number.isInteger(l.page))).toBe(true);
+    }
+  },
+);
+
 it("can validate an older pending extraction locally before reserving a repair", async () => {
   const job = await simulateRead((e) => {
     e.documents.forEach((d) => d.role = "curriculum");
@@ -94,6 +134,12 @@ it.each([
   "foreign URL",
   "authority",
   "checksum",
+  "changed uppercase checksum",
+  "wrong page",
+  "partial page number",
+  "fractional page",
+  "changed duration",
+  "changed identity",
   "missing document",
   "curriculum marks",
   "invented claim",
@@ -111,6 +157,17 @@ it.each([
       if (issue === "foreign URL") assessment.url = "https://example.edu/other";
       if (issue === "authority") assessment.authority = "official_registered";
       if (issue === "checksum") assessment.checksum = "0".repeat(64);
+      if (issue === "changed uppercase checksum") assessment.checksum = "F".repeat(64);
+      if (issue === "wrong page") Object.assign(assessment.locations[0], { page: "2" });
+      if (issue === "partial page number") Object.assign(assessment.locations[0], { page: "1 page" });
+      if (issue === "fractional page") Object.assign(assessment.locations[0], { page: "1.0" });
+      if (issue === "changed duration") {
+        const duration = e.claims.find((c) => c.field === "durationMinutes")!;
+        duration.quote = "Durée: 5 heures";
+        assessment.locations.find((l) => l.id === duration.locationId)!.text = duration.quote;
+        e.facts.durationMinutes = 300;
+      }
+      if (issue === "changed identity") e.identity = { ...e.identity, component: "II. Épreuve orale de contrôle" };
       if (issue === "missing document") e.documents.shift();
       if (issue === "curriculum marks") {
         e.claims.push({ ...e.claims[0], field: "marks", documentId: curriculum.id });
@@ -127,7 +184,9 @@ it.each([
     const result = await advance();
     expect(result.stage).toBe("failed");
     expect(result.proposal).toBeUndefined();
-    expect(job.model.mock.calls.map((c) => c[3])).toEqual(["extraction", "extraction"]);
+    // Wrong pages and invented quotes cannot be repaired by replacing the passage.
+    const calls = ["wrong page", "changed duration"].includes(issue) ? 1 : 2;
+    expect(job.model.mock.calls.map((c) => c[3])).toEqual(Array(calls).fill("extraction"));
     if (["foreign URL", "authority", "checksum"].includes(issue)) {
       const record = job.memory.records.get(ownerKey(job.owner, job.requestId))!;
       const field = issue === "foreign URL" ? "url" : issue;

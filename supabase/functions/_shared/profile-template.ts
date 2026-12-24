@@ -45,6 +45,7 @@ const partSchema = z
     topic: label,
     marks: z.number().int().min(1).max(30),
     response: z.enum(["mcq_single", "short_answer", "long_form"]),
+    mcqStyle: z.literal("true_false").nullable().transform(value => value ?? undefined).optional(),
     demand: z.enum(["AO1", "AO2", "AO3"]),
     resource: z.enum(["none", "data_table", "graph", "diagram", "passage"]),
     passageCount: z.number().int().min(1).max(5).optional(),
@@ -206,6 +207,8 @@ export function validateTemplate(raw: unknown) {
         ids.add(part.id);
         if (!template.topics.includes(part.topic))
           throw Error("A part is outside the saved topic scope.");
+        if (part.mcqStyle && part.response !== "mcq_single")
+          throw Error("True/false requires a single-select response format.");
         if (part.response === "mcq_single" && part.marks !== 1)
           throw Error("Single-select MCQs require one mark.");
         if (part.resource === "diagram" || (part.resource === "passage" && !hasChoices))
@@ -260,6 +263,7 @@ export function compileTemplate(raw: unknown): PaperPlan {
         topic: p.topic,
         marks: p.marks,
         responseType: p.response,
+        ...(p.mcqStyle && { mcqStyle: p.mcqStyle }),
         demand: p.demand,
         resource: p.resource,
         ...(p.resource === "none" ? {} : { resourceId: p.id + "_resource" }),
@@ -304,7 +308,7 @@ export function templateInstructions(plan: PaperPlan, batch = plan.parts) {
     ? ` The whole printed question pool contains ${printedPlanMarks(plan)} marks. Students answer only the stated number of whole parent questions in each choice section: ${JSON.stringify(plan.choiceSections)}. Produce every planned alternative allocated to this batch with distinct content and equal demand. Keep parent question identities and do not add another choice inside an option.`
     : "";
   const language = profileLanguageInstructions(plan.profileIdentity);
-  return `${language ? language + "\n" : ""}USER-REVIEWED TEMPLATE. ${plan.exercises ? `The source requires ${plan.exercises.count} independent exercises worth ${plan.exercises.minMarks}–${plan.exercises.maxMarks} marks each. Each parent must stand alone. Do not reference another exercise. ${plan.exercises.languageMarks ? "Language quality is assessed once across the script within the total. Do not allocate it again in individual marking keys." : ""}` : "Layout is an Examly design, not an official fixed question count."} Whole assessment: ${plan.totalMarks}${choices ? " achievable" : ""} marks, ${plan.durationMinutes} minutes.${choices} Write ONLY these parts: ${JSON.stringify(batch)}. Return JSON question rows with exact question_number, root_question_number, parent_question_number, context, separate assessed task, question_text, topic_tag, marks, question_type, private correct_answer. Single-select MCQs need four distinct options and one matching key. Required tables/graphs need consistent chart_data. Never reveal private answers in public resources. ${assessmentRuleInstructions(batch)}`.trimEnd();
+  return `${language ? language + "\n" : ""}USER-REVIEWED TEMPLATE. ${plan.exercises ? `The source requires ${plan.exercises.count} independent exercises worth ${plan.exercises.minMarks}–${plan.exercises.maxMarks} marks each. Each parent must stand alone. Do not reference another exercise. ${plan.exercises.languageMarks ? "Language quality is assessed once across the script within the total. Use only subject content for scored parts. Never create a language question, subpart or language points in any individual marking key." : ""}` : "Layout is an Examly design, not an official fixed question count."} Whole assessment: ${plan.totalMarks}${choices ? " achievable" : ""} marks, ${plan.durationMinutes} minutes.${choices} Write ONLY these parts: ${JSON.stringify(batch)}. Return JSON question rows with exact question_number, root_question_number, parent_question_number, context, separate assessed task, question_text, topic_tag, marks, question_type, private correct_answer. Set question_type to the planned responseType, using mcq for mcq_single. Include exactly four distinct options and one matching key for regular MCQs. For mcqStyle=true_false use a complete true/false instruction with a testable statement, exactly two opposing true and false labels in the assessment language and one matching key. Required tables/graphs need consistent chart_data. Never reveal private answers in public resources. ${assessmentRuleInstructions(batch)}`.trimEnd();
 }
 export interface SavedTemplateContext {
   version: 1;

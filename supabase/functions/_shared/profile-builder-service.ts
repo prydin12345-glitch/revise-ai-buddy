@@ -29,13 +29,14 @@ import {
   parseOwnerDocument,
   PROPOSAL_SYSTEM,
   type ProfileEvidence,
-  modelEvidenceSchema,
 } from "./profile-evidence.ts";
 import { resolveRegisteredSource } from "./profile-source-registry.ts";
+import { normalizeSourceSpacing } from "./source-text-match.ts";
 import {
   bindUploadedDocument,
   completeOwnedAssessmentEvidence,
   uploadEvidenceSchema,
+  uploadReplySchema,
   UPLOAD_EXTRACTION_SYSTEM,
 } from "./profile-evidence-ingestion.ts";
 import { expandDetailedTopics } from "./profile-topic-details.ts";
@@ -351,7 +352,7 @@ export async function proposeProfile(
         parsed.pages,
       );
       if (coverConflict) throw Error(coverConflict);
-      evidence = modelEvidenceSchema.parse(
+      evidence = uploadReplySchema.parse(
         await model(UPLOAD_EXTRACTION_SYSTEM, {
           schema: z.toJSONSchema(uploadEvidenceSchema, { io: "input" }),
           identity: input.identity,
@@ -369,7 +370,7 @@ export async function proposeProfile(
         const actual = parsed.pages.find((p) => p.page === loc.page)?.text;
         if (
           !actual ||
-          !actual.replace(/\s+/g, " ").includes(loc.text.replace(/\s+/g, " "))
+          !normalizeSourceSpacing(actual).includes(normalizeSourceSpacing(loc.text))
         )
           throw Error("Uploaded evidence location is not in the document.");
       }
@@ -423,9 +424,9 @@ export async function proposeProfile(
         t.mode !== input.mode
       )
         throw Error("Draft changed requested identity/mode.");
+      if (evidence) validateEvidenceTemplate(t, evidence);
       compileTemplate(t);
       if (evidence) {
-        validateEvidenceTemplate(t, evidence);
         discloseWrittenResponseDefaults(t, evidence);
       }
       return balanceEssayTopics(t, assessmentRules, evidence);
@@ -515,11 +516,9 @@ export function prepareProfileSave(proposal: BuilderProposal, edited: unknown) {
         p.entry.qualification === "A-level" ? "level3" : "level2",
     };
   } else {
+    if (proposal.evidence) validateEvidenceTemplate(t, proposal.evidence);
     compileTemplate(t);
-    if (proposal.evidence) {
-      validateEvidenceTemplate(t, proposal.evidence);
-      discloseWrittenResponseDefaults(t, proposal.evidence);
-    }
+    if (proposal.evidence) discloseWrittenResponseDefaults(t, proposal.evidence);
     if (proposal.origin === "model_knowledge_ai" && t.mode === "full_mock")
       throw Error("An unverified profile cannot be an authentic full mock.");
     settings = settingsForTemplate(t);
