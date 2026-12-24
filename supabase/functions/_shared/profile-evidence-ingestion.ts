@@ -21,15 +21,19 @@ export const uploadEvidenceSchema = modelEvidenceSchema.extend({
 // Normalize representation only at the reader boundary. The persisted schema
 // and the subsequent checks against the actual bytes and page remain strict.
 const location = evidenceDocument.shape.locations.element;
+export function uploadReplyLocation(text = location.shape.text) {
+  return z.preprocess(value => {
+    if (!value || typeof value !== "object" || Array.isArray(value) || !("page" in value)) return value;
+    const { page } = value;
+    return typeof page === "string" && /^[1-9]\d{0,2}$/.test(page)
+      ? { ...value, page: Number(page) } : value;
+  }, location.extend({ text }));
+}
+
 export const uploadReplySchema = modelEvidenceSchema.extend({
   documents: z.array(evidenceDocument.extend({
     checksum: z.string().regex(/^[A-Fa-f0-9]{64}$/).toLowerCase(),
-    locations: z.array(location.extend({
-      page: z.union([
-        location.shape.page,
-        z.string().regex(/^[1-9]\d{0,2}$/).transform(Number).pipe(location.shape.page),
-      ]),
-    })).max(40),
+    locations: z.array(uploadReplyLocation()).max(40),
   })).min(1).max(5),
 });
 

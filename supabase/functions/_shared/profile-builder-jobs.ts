@@ -62,6 +62,7 @@ import {
   completeOwnedAssessmentEvidence,
   uploadEvidenceSchema,
   uploadReplySchema,
+  uploadReplyLocation,
   UPLOAD_EXTRACTION_SYSTEM,
 } from "./profile-evidence-ingestion.ts";
 import { foldSourceText, sourceTextIncludes } from "./source-text-match.ts";
@@ -1703,7 +1704,7 @@ const extractionSchema = z
   })
   .strict();
 const replyDocument = uploadReplySchema.shape.documents.element;
-const sourceLocationTextSchema = replyDocument.shape.locations.element.shape.text;
+const sourceLocationTextSchema = modelEvidenceSchema.shape.documents.element.shape.locations.element.shape.text;
 const sourceQuoteLimit = evidenceClaimSchema.shape.quote.maxLength!;
 const readingQuoteSchema = z.string().trim().min(1).max(MAX_EXTRACTED_TEXT);
 // Keep the requested format and persisted bounds. The reading boundary can
@@ -1711,9 +1712,7 @@ const readingQuoteSchema = z.string().trim().min(1).max(MAX_EXTRACTED_TEXT);
 const readingExtractionSchema = extractionSchema.extend({
   evidence: uploadReplySchema.extend({
     documents: z.array(replyDocument.extend({
-      locations: z.array(replyDocument.shape.locations.element.extend({
-        text: z.string().trim().min(1).max(MAX_EXTRACTED_TEXT),
-      })).max(40),
+      locations: z.array(uploadReplyLocation(z.string().trim().min(1).max(MAX_EXTRACTED_TEXT))).max(40),
     })).min(1).max(5),
     claims: z.array(evidenceClaimSchema.extend({ quote: readingQuoteSchema })).max(60),
   }),
