@@ -63,7 +63,7 @@ export function analyseGroupRepair(
   mode: RepairMode = targetNumbers.size ? 'task_only' : 'full_group',
   /** Server-only allowlist: trusted generic-plan resource=none parts with an invalid decorative circuit. */
   optionalResourceRemovals: Set<string> = new Set(),
-  policy: {physicsGeneration?:boolean} = {},
+  policy: {physicsGeneration?:boolean; binaryQuestions?: Set<string>} = {},
 ): RepairResult {
   const diagnostics: RepairDiagnostic[] = [];
   const replacements: Record<string, any> = {};
@@ -184,7 +184,7 @@ export function analyseGroupRepair(
         ...(removedDecoration ? {diagramConfig:null,chart_data:null,requires_resource:false} : {}) };
 
     }
-    const validation = validateQuestionCandidates([candidate], { scope, physicsGeneration:policy.physicsGeneration });
+    const validation = validateQuestionCandidates([candidate], { scope, physicsGeneration:policy.physicsGeneration, binaryRepair:policy.binaryQuestions?.has(number) });
     if (!validation.ok) {
       for (const defect of validation.defects) fail(defect.code, defect.detail, number);
       continue;

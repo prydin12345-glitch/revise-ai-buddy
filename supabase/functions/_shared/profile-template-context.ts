@@ -244,6 +244,8 @@ export function templateSnapshotPlan(raw: unknown) {
       t.calculator !== evidence.facts.calculator
     )
       throw Error("Frozen calculator rule changed.");
+    if (evidence.facts.formats.length && p.parts.some(part => !evidence.facts.formats.includes(part.responseType)))
+      throw Error("Frozen response format differs from the source.");
     if (evidence.facts.selection === "optional") {
       if (!evidence.choiceSections?.length || !evidence.writtenExtractSections || !evidence.compulsorySections)
         throw Error("Frozen source choice rules are missing.");

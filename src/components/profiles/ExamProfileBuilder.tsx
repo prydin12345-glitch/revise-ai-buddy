@@ -1965,16 +1965,21 @@ export function ExamProfileBuilder({
                                         </Field>
                                         <Field label="Response">
                                           {select(
-                                            part.response,
+                                            part.mcqStyle ?? part.response,
                                             (v) =>
                                               edit((t) => {
-                                                t.sections[si].groups[gi].parts[
-                                                  pi
-                                                ].response =
-                                                  v as typeof part.response;
+                                                const target = t.sections[si].groups[gi].parts[pi];
+                                                if (v === "true_false") {
+                                                  target.response = "mcq_single";
+                                                  target.mcqStyle = "true_false";
+                                                } else {
+                                                  target.response = v as typeof part.response;
+                                                  delete target.mcqStyle;
+                                                }
                                               }),
                                             [
                                               ["mcq_single", "Tick one box"],
+                                              ["true_false", "True or false"],
                                               ["short_answer", "Short answer"],
                                               [
                                                 "long_form",

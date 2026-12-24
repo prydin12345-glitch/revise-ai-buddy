@@ -138,7 +138,7 @@ export function buildQuestionRepairPrompt(input: RepairRequest): string {
     hasLocalResources ? 'Continuous observations need type line_chart with numeric datasets [{label,data:[{x,y}]}]. Never silently discard conflicting observations or invent point timestamps for interval summaries.' : '',
     hasLocalResources ? 'Captions must be neutral. Avoid [Graph showing ...] placeholders or answer-revealing descriptions.' : '',
     taskOnly ? 'For an MCQ, use the ORIGINAL choices when checking correct_answer; do not emit or change the choices.'
-      : 'For every MCQ row return an options array of exactly four distinct non-empty choices (plain text, no A./B. prefixes) plus a correct_answer that matches one of them exactly. Never omit or null the options.',
+      : 'For every MCQ row return an options array (plain text, no A./B. prefixes) with two opposing labels in the saved language for mcqStyle=true_false and exactly four distinct non-empty choices otherwise, plus a correct_answer that matches one of them exactly. Never omit or null the options.',
     input.physicsGeneration ? 'Use plain Unicode physics notation and units consistently; do not duplicate a stem in LaTeX.' : 'Put mathematics inside $...$.',
     biologyRepairInstructions(input.plan, new Set(plannedParts.map(part => part.questionNumber)), !taskOnly),
     taskOnly ? 'TASK-ONLY OUTPUT: the plan above is context, not an instruction to replace resources. Return {"parts":[...]} with question_number, task and correct_answer in each target entry.'
@@ -223,7 +223,10 @@ async function performQuestionRepair(input: RepairRequest, apiKey: string, reque
   if(expanded.diagnostics.length)return {ok:false,replacements:{},phase:'validation',diagnostics:expanded.diagnostics};
   const optionalResourceRemovals = new Set(input.plan && isGenericPlan(input.plan)
     ? plannedRepairParts(input).filter(part => part.resource === 'none').map(part => part.questionNumber) : []);
-  const result = analyseGroupRepair(input.group, expanded.rows, input.scope, requiredParts, input.targetNumbers, input.mode, optionalResourceRemovals, {physicsGeneration:input.physicsGeneration});
+  const result = analyseGroupRepair(input.group, expanded.rows, input.scope, requiredParts, input.targetNumbers, input.mode, optionalResourceRemovals, {
+    physicsGeneration: input.physicsGeneration,
+    binaryQuestions: new Set(plannedRepairParts(input).filter(p => p.mcqStyle === "true_false").map(p => p.questionNumber)),
+  });
   if (result.ok) {
     const proposed = input.group.map(row => ({...row, ...result.replacements[String(row.question_number)]}));
     const mathsIssues = isMathematicsSubject(input.scope.subject ?? input.subject) ? validateMathsContentIntegrity(proposed) : [];

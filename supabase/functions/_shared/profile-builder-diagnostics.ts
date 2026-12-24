@@ -32,6 +32,13 @@ export class SourceCallUncertainError extends Error {
   }
 }
 
+/** Safe messages built from verified numeric bounds or fixed rule text only. */
+export class AssessmentStructureError extends Error {
+  constructor(public field: "exerciseCount" | "exerciseMarks" | "selection" | "formats" | "languageMarks" | "marks" | "durationMinutes", message: string) {
+    super(message);
+  }
+}
+
 /** Controlled student-facing reasons, without rejected JSON, quotes or tokens. */
 export function sourceValidationRecord(
   error: unknown,
@@ -71,6 +78,10 @@ export function sourceValidationRecord(
       message: reasons[error.reason],
       detail };
   }
+  if (error instanceof AssessmentStructureError) {
+    const code = error.field === "selection" ? "unsupported_selection" : "contradictory_fact";
+    return { attempt: Math.max(1, Math.min(3, attempt)), stage, code, field: error.field, message: error.message, detail };
+  }
   const missing = detail.match(
     /Known source fact lacks a mandatory reference: (\w+)/,
   );
@@ -104,6 +115,14 @@ export function sourceValidationRecord(
     // reasons never echo rejected model output.
     message =
       "The topic list was not fully supported by the quoted syllabus text.";
+  } else if (/Single-select MCQs require one mark|True\/false requires/.test(detail)) {
+    code = "unsupported_fact";
+    field = "formats";
+    message = "Use one mark for each single-select or true/false item. Split a longer exercise into separate parts.";
+  } else if (/Selection count exceeds|Optional alternatives must|Section choice counts|Optional groups contradict/i.test(detail)) {
+    code = "unsupported_selection";
+    field = "selection";
+    message = "Match the required number of choices and give each alternative the same achievable marks.";
   } else if (/totals\/duration/i.test(detail)) {
     code = "contradictory_fact";
     message =

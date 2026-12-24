@@ -189,8 +189,9 @@ it("unknown source and contradictory evidence block paid generation", async () =
 it("keeps single-file uploads owner-supplied when the reader echoes a role and printed link", async () => {
   const evidence = await ownerEvidence();
   const url = "https://example.edu/assessment";
-  const text = syllabus + "\nSource: " + url;
-  evidence.documents[0].checksum = await checksum(text);
+  const text = syllabus + "\nRéférence\u202f: " + url;
+  evidence.documents[0].checksum = (await checksum(text)).toUpperCase();
+  Object.assign(evidence.documents[0].locations[0], { page: "1", text: syllabus + "\nRéférence: " + url });
   evidence.documents[0].url = url;
   evidence.documents[0].role = "curriculum";
   const r = rig([evidence, templateFixture()]);
@@ -199,7 +200,9 @@ it("keeps single-file uploads owner-supplied when the reader echoes a role and p
     upload: { contentType: "text/plain", base64: Buffer.from(text).toString("base64") },
   }), r.deps);
   expect(r.calls[0].payload.schema.properties.documents.items.properties).not.toHaveProperty("role");
-  expect(result.evidence!.documents[0]).toMatchObject({ url: null, authority: "owner_supplied" });
+  expect(result.evidence!.documents[0]).toMatchObject({
+    url: null, authority: "owner_supplied", checksum: await checksum(text), locations: [{ page: 1 }],
+  });
   expect(result.evidence!.documents[0]).not.toHaveProperty("role");
   expect(r.calls).toHaveLength(2);
 });
@@ -343,7 +346,7 @@ it("retains exercise constraints and discloses practice weighting on regeneratio
   const request = input({identity:draft.identity,mode:"full_mock",unverified:false,fromProposalId:crypto.randomUUID()});
   const result = await proposeProfile("owner",request,r.deps);
   expect(r.calls).toHaveLength(1);
-  expect(r.calls[0].payload).toMatchObject({verifiedExercises:exercises,writtenResponseDefaults:["short_answer","long_form"]});
+  expect(r.calls[0].payload).toMatchObject({verifiedExercises:exercises,writtenResponseDefaults:["short_answer","long_form","mcq_single"]});
   expect(result.template.warnings.join(" ")).toContain("2 of 20");
   const saved = prepareProfileSave(result,{...result.template,warnings:[]});
   expect(saved.context.template.warnings.join(" ")).toContain("2 of 20");

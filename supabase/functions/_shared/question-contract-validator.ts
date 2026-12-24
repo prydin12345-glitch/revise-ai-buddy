@@ -1,4 +1,4 @@
-import {hasTranslatedInstruction} from "./assessed-instruction.ts";
+import {hasContextualBinaryTask, hasDelimitedInstruction, hasTranslatedInstruction} from "./assessed-instruction.ts";
 import {isGenericPlan} from './profile-template.ts';
 import {repeatedConceptDefects} from './paper-repetition.ts';
 import {physicsResourceIssues} from './physics-resource-validation.ts';
@@ -24,6 +24,7 @@ import {isEdexcelAlevelBiologyB,pearsonAdditionalAssessedTask} from './edexcel-a
 // never needs a question mark.
 
 import { resolveQuestionResources, type ResourceQuestion } from './question-resources.ts';
+import { isTrueFalsePair } from "./single-choice-marking.ts";
 import { statementCombinationIssue, statementTableText } from './numbered-statements.ts';
 import { biologyContentIssue, isGcseBiology, type BiologyScope } from './gcse-biology-scope.ts';
 import { assembledModelText, canonicalMcqAnswer, mcqComparable, coerceMcqOptions, flattenAnswerKey, isMcqType, readAnswerKey, readQuestionTask } from './model-question-normalization.ts';
@@ -78,6 +79,7 @@ export interface CandidatePart extends ResourceQuestion {
   /** The explicit instruction for this scored part. */
   task?: string | null;
   question_text?: string | null;
+  question_latex?: string | null;
   marks?: number | null;
   options?: unknown;
   correct_answer?: unknown;
@@ -186,6 +188,7 @@ export function hasAssessedTask(raw: string | null | undefined): boolean {
   if (!raw) return false;
   const text = String(raw).toLowerCase().replace(/[^\S\r\n]+/g, " ").trim();
   if (!text) return false;
+  if (hasDelimitedInstruction(text)) return true;
 
   for (const clause of clauses(text)) {
     const c = clause.replace(/^[\s"'(\[|*\-–—]+/, "").trim();
@@ -298,6 +301,8 @@ export const referencesResource = (text: string): boolean =>
   /\b(the (table|graph|diagram) (above|below|shown))\b/i.test(text);
 
 export interface ValidateOptions {
+  /** Single-part repair validates options before the whole plan can be checked. */
+  binaryRepair?: boolean;
   /** Server-owned new-attempt policy, never inferred from a model's fields. */
   physicsGeneration?: boolean;
   physicsPlan?: PhysicsPaperPlan | null;
@@ -370,7 +375,8 @@ export function validateQuestionCandidates(
     // 1. Assessed task
     const taskText = readQuestionTask(part);
     const taskPresent = taskText
-      ? hasAssessedTask(taskText)
+      ? hasAssessedTask(taskText) ||
+        (type === "mcq" && isTrueFalsePair(coerceMcqOptions(part) ?? []) && hasContextualBinaryTask(taskText, part.context))
       : hasAssessedTask(displayed);
     const pearsonTask=options.scope&&isEdexcelAlevelBiologyB(options.scope)&&pearsonAdditionalAssessedTask(taskText||displayed);
     if (!taskPresent && !pearsonTask) {
@@ -383,7 +389,13 @@ export function validateQuestionCandidates(
       const statementIssue = statementCombinationIssue(`${displayed}\n${statementTableText(resources.table)}`, mcqOptions);
       if (statementIssue) push('invalid_statements', statementIssue);
     }
-    if (type === "mcq" && (!mcqOptions || mcqOptions.length < 3 || mcqOptions.some(o => !o.trim()) || new Set(mcqOptions.map(mcqComparable)).size !== mcqOptions.length)) {
+    const binary = options.plan
+      ? options.plan.parts.some(p => p.questionNumber === String(part.question_number) && p.mcqStyle === "true_false")
+      : options.binaryRepair;
+    if (type === "mcq" && binary) {
+      if (!mcqOptions || !isTrueFalsePair(mcqOptions))
+        push("invalid_options", "Supply one true and one false label in the same language.");
+    } else if (type === "mcq" && (!mcqOptions || mcqOptions.length < 3 || mcqOptions.some(o => !o.trim()) || new Set(mcqOptions.map(mcqComparable)).size !== mcqOptions.length)) {
       push("invalid_options", "Single-select MCQ needs at least 3 distinct non-empty options with unambiguous labels.");
     }
 

@@ -61,6 +61,8 @@ import {
   bindUploadedDocument,
   completeOwnedAssessmentEvidence,
   uploadEvidenceSchema,
+  uploadReplySchema,
+  uploadReplyLocation,
   UPLOAD_EXTRACTION_SYSTEM,
 } from "./profile-evidence-ingestion.ts";
 import { foldSourceText, sourceTextIncludes } from "./source-text-match.ts";
@@ -1701,18 +1703,16 @@ const extractionSchema = z
     identityClaims: z.array(identityClaimSchema).max(20),
   })
   .strict();
-const sourceLocationTextSchema =
-  modelEvidenceSchema.shape.documents.element.shape.locations.element.shape.text;
+const replyDocument = uploadReplySchema.shape.documents.element;
+const sourceLocationTextSchema = modelEvidenceSchema.shape.documents.element.shape.locations.element.shape.text;
 const sourceQuoteLimit = evidenceClaimSchema.shape.quote.maxLength!;
 const readingQuoteSchema = z.string().trim().min(1).max(MAX_EXTRACTED_TEXT);
 // Keep the requested format and persisted bounds. The reading boundary can
 // verify a longer literal copy before splitting it into bounded references.
 const readingExtractionSchema = extractionSchema.extend({
-  evidence: modelEvidenceSchema.extend({
-    documents: z.array(modelEvidenceSchema.shape.documents.element.extend({
-      locations: z.array(modelEvidenceSchema.shape.documents.element.shape.locations.element.extend({
-        text: z.string().trim().min(1).max(MAX_EXTRACTED_TEXT),
-      })).max(40),
+  evidence: uploadReplySchema.extend({
+    documents: z.array(replyDocument.extend({
+      locations: z.array(uploadReplyLocation(z.string().trim().min(1).max(MAX_EXTRACTED_TEXT))).max(40),
     })).min(1).max(5),
     claims: z.array(evidenceClaimSchema.extend({ quote: readingQuoteSchema })).max(60),
   }),
@@ -3355,8 +3355,8 @@ export async function advanceSourceJob(
         .find(key => template.identity[key] !== data.identity[key]);
       if (changed) throw new SourceIdentityValidationError(changed);
       if (template.mode !== data.mode) throw new SourceIdentityValidationError("mode");
-      compileTemplate(template);
       validateEvidenceTemplate(template, data.evidence);
+      compileTemplate(template);
       template = balanceEssayTopics(template, assessmentRules, data.evidence);
       discloseWrittenResponseDefaults(template, data.evidence);
       if (data.manualComponentCode?.status === "user_provided") {

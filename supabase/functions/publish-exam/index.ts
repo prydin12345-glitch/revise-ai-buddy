@@ -5,6 +5,7 @@ import { biologyScopeFromContext } from '../_shared/gcse-biology-scope.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { reconstructTransformationWrapper } from "../_shared/question-postprocessor.ts";
 import { normalisePlainNotation, dropRepeatedQuestionStem } from "../_shared/plain-notation.ts";
+import { isMcqType } from "../_shared/model-question-normalization.ts";
 
 // Table cells are shown as plain text, so leaked maths code must become Unicode.
 const tidyTableNotation = (dc: any) => {
@@ -166,7 +167,7 @@ serve(async (req) => {
         return 'long_form';
       }
 
-      if (normalized === 'multiple_choice' || normalized === 'multiple-choice') return 'mcq';
+      if (isMcqType(normalized)) return 'mcq';
       if (normalized === 'short' || normalized === 'brief') return 'short_answer';
 
       // Heuristic fallback: higher-mark questions are usually long-form

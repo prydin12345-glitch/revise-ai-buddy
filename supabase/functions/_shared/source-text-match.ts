@@ -1,3 +1,12 @@
+/** Ignore typographic space before a label colon, e.g. “Durée : 4 heures”.
+ * Keep the colon itself, numeric ratios and URL separators unchanged. */
+export function normalizeSourceSpacing(text: string, form: "NFC" | "NFKC" = "NFC"): string {
+  return text
+    .normalize(form)
+    .replace(/(\p{L})[ \t\u00a0\u202f]+:(?=\s|$)/gu, "$1:")
+    .replace(/\s+/g, " ");
+}
+
 /**
  * Punctuation-tolerant literal matching for source quotes.
  *
@@ -7,14 +16,11 @@
  * digits and word order must still match exactly.
  */
 export function foldSourceText(s: string): string {
-  return s
-    .normalize("NFKC")
-    .replace(/\u00ad/g, "")
+  return normalizeSourceSpacing(s.replace(/\u00ad/g, ""), "NFKC")
     .replace(/[\u2018\u2019\u201a\u201b\u2032\u0060\u00b4]/g, "'")
     .replace(/[\u201c\u201d\u201e\u201f\u2033]/g, '"')
     .replace(/[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, "-")
     .toLowerCase()
-    .replace(/\s+/g, " ")
     // "A- level", "A -level" and "A - level" are layout, not wording.
     .replace(/([a-z]) ?- ?([a-z])/g, "$1-$2")
     .trim();
