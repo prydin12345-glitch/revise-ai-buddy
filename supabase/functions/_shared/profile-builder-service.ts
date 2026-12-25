@@ -43,6 +43,8 @@ import { expandDetailedTopics } from "./profile-topic-details.ts";
 import { checkQuantityContexts, discardModelExerciseClaims, retainExerciseRules } from "./profile-assessment-facts.ts";
 import { hasSubpartChoice } from "./profile-source-choice.ts";
 import { discloseWrittenResponseDefaults, writtenDraftConstraints } from "./profile-written-assessment.ts";
+import { resolveCatalogueTier } from "./profile-catalogue-evidence.ts";
+import { applySelectedTierEvidence } from "./profile-tier-evidence.ts";
 const id = z.string().uuid();
 export const builderRequestSchema = z.discriminatedUnion("action", [
   z
@@ -377,6 +379,13 @@ export async function proposeProfile(
       discardModelExerciseClaims(evidence);
       if (parsed.pages.some(p => hasSubpartChoice(p.text)))
         throw Error("Choices between subparts cannot be represented as whole-question choices.");
+      // A source covering several tiers supports the selected one from its
+      // own literal text; the reader's pick among them decides nothing.
+      const selectedTier = input.identity.tier;
+      if ((selectedTier === "foundation" || selectedTier === "higher") && !resolveCatalogueTier(input.identity))
+        applySelectedTierEvidence(evidence, parsed.pages.map(page => ({
+          documentId: evidence!.documents[0].id, page: page.page, text: page.text,
+        })), { selected: selectedTier, component: input.identity.component });
       evidence = completeOwnedAssessmentEvidence(evidence);
       const supplied = [{documentId:evidence.documents[0].id, pages:parsed.pages}];
       checkQuantityContexts(evidence, supplied);

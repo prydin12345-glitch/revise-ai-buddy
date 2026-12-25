@@ -1,0 +1,182 @@
+{
+ "note": "Reader output retained from a failed Higher Paper 1 read of the public Pearson Edexcel GCSE Mathematics specification (1MA1, Issue 2). Public document text only.",
+ "chunkId": "upload-1-followup-1-chunk_1",
+ "reply": {
+  "evidence": {
+   "facts": {
+    "tier": "higher",
+    "marks": 80,
+    "topics": [
+     "Number",
+     "Algebra",
+     "Ratio, proportion and rates of change",
+     "Geometry and measures",
+     "Probability",
+     "Statistics"
+    ],
+    "formats": [],
+    "selection": "unknown",
+    "calculator": "not_allowed",
+    "durationMinutes": 90,
+    "mathsRequirement": null,
+    "practicalRequirement": null
+   },
+   "claims": [
+    {
+     "rule": "mandatory",
+     "field": "marks",
+     "quote": "80 marks available",
+     "documentId": "upload-1",
+     "locationId": "upload-1-followup-1-chunk_1_loc_p33"
+    },
+    {
+     "rule": "mandatory",
+     "field": "durationMinutes",
+     "quote": "1 hour and 30 minutes (both Foundation and Higher tier papers)",
+     "documentId": "upload-1",
+     "locationId": "upload-1-followup-1-chunk_1_loc_p33"
+    },
+    {
+     "rule": "mandatory",
+     "field": "calculator",
+     "quote": "No calculator is allowed",
+     "documentId": "upload-1",
+     "locationId": "upload-1-followup-1-chunk_1_loc_p33"
+    },
+    {
+     "rule": "mandatory",
+     "field": "topics",
+     "quote": "1.   Number",
+     "documentId": "upload-1",
+     "locationId": "upload-1-followup-1-chunk_1_loc_p33"
+    },
+    {
+     "rule": "mandatory",
+     "field": "topics",
+     "quote": "2.   Algebra",
+     "documentId": "upload-1",
+     "locationId": "upload-1-followup-1-chunk_1_loc_p33"
+    },
+    {
+     "rule": "mandatory",
+     "field": "topics",
+     "quote": "3.   Ratio, proportion and rates of change",
+     "documentId": "upload-1",
+     "locationId": "upload-1-followup-1-chunk_1_loc_p33"
+    },
+    {
+     "rule": "mandatory",
+     "field": "topics",
+     "quote": "4.   Geometry and measures",
+     "documentId": "upload-1",
+     "locationId": "upload-1-followup-1-chunk_1_loc_p33"
+    },
+    {
+     "rule": "mandatory",
+     "field": "topics",
+     "quote": "5.   Probability",
+     "documentId": "upload-1",
+     "locationId": "upload-1-followup-1-chunk_1_loc_p33"
+    },
+    {
+     "rule": "mandatory",
+     "field": "topics",
+     "quote": "6.   Statistics",
+     "documentId": "upload-1",
+     "locationId": "upload-1-followup-1-chunk_1_loc_p33"
+    }
+   ],
+   "version": 1,
+   "identity": {
+    "tier": "higher",
+    "stage": "Secondary",
+    "course": "1MA1",
+    "module": null,
+    "country": "GB",
+    "subject": "Maths GCSE",
+    "component": "1MA1/1H",
+    "institution": null,
+    "organisation": "Pearson Edexcel",
+    "qualification": "GCSE",
+    "outputLanguage": "en",
+    "sourceLanguage": "en",
+    "educationSystem": "UK",
+    "tierApplicability": "not_applicable",
+    "specificationVersion": "Issue 2"
+   },
+   "conflicts": [],
+   "documents": [
+    {
+     "id": "upload-1",
+     "url": null,
+     "kind": "specification",
+     "state": "active",
+     "title": "Pearson Edexcel Level 1/Level 2 GCSE (9 - 1) in Mathematics (1MA1) Specification",
+     "version": "Issue 2",
+     "checksum": "c30745f274663c5f910e3706ea836c6f7e95e0a00ff38eac860622232ed84f8b",
+     "authority": "owner_supplied",
+     "locations": [
+      {
+       "id": "upload-1-followup-1-chunk_1_loc_p1",
+       "page": 1,
+       "text": "GCSE (9-1)\nMathematics \nSpecification \nPearson Edexcel Level 1/Level 2 GCSE (9   -   1) in Mathematics (1MA1) \nFirst teaching from September 2015\nFirst certification from June 2017   Issue 2",
+       "section": "Title page"
+      },
+      {
+       "id": "upload-1-followup-1-chunk_1_loc_p33",
+       "page": 33,
+       "text": "Summary of table of assessment\nPaper 1   *Paper code: 1MA1/1F or 1MA1/1H \n●   Externally assessed\n●   Availability: May/June and November**\n●   First assessment: May/June 2017 \n33.33% of the\ntotal GCSE \nOverview of content\n1.   Number\n2.   Algebra\n3.   Ratio, proportion and rates of change\n4.   Geometry and measures\n5.   Probability\n6.   Statistics\nOverview of assessment\n●   Written examination papers with a range of question types\n●   No calculator is allowed\n●   1 hour and 30 minutes (both Foundation and Higher tier papers)\n●   80 marks available",
+       "section": "Assessment summary"
+      },
+      {
+       "id": "upload-1-followup-1-chunk_1_loc_p51",
+       "page": 51,
+       "text": "Subject codes   The subject code is used by centres to\nenter students for a qualification.\nCentres will need to use the entry\ncodes only when claiming students’\nqualifications.\nGCSE (9–1) – 1MA1\nPaper/component\ncode\nThese codes are provided for\nreference purposes. Students do not\nneed to be entered for individual\npapers/components.\nPaper 1:\n1MA1/1F or 1MA1/1H",
+       "section": "Appendix 2: Codes"
+      }
+     ],
+     "retrievedOn": "unknown",
+     "applicableCohort": "First teaching from September 2015 First certification from June 2017"
+    }
+   ],
+   "unresolved": []
+  },
+  "identityClaims": [
+   {
+    "rule": "mandatory",
+    "field": "course",
+    "quote": "Pearson Edexcel Level 1/Level 2 GCSE (9   -   1) in Mathematics (1MA1)",
+    "documentId": "upload-1",
+    "locationId": "upload-1-followup-1-chunk_1_loc_p1"
+   },
+   {
+    "rule": "mandatory",
+    "field": "specificationVersion",
+    "quote": "Issue 2",
+    "documentId": "upload-1",
+    "locationId": "upload-1-followup-1-chunk_1_loc_p1"
+   },
+   {
+    "rule": "mandatory",
+    "field": "component",
+    "quote": "Paper 1   *Paper code: 1MA1/1F or 1MA1/1H",
+    "documentId": "upload-1",
+    "locationId": "upload-1-followup-1-chunk_1_loc_p33"
+   },
+   {
+    "rule": "mandatory",
+    "field": "tier",
+    "quote": "Paper 1   *Paper code: 1MA1/1F or 1MA1/1H",
+    "documentId": "upload-1",
+    "locationId": "upload-1-followup-1-chunk_1_loc_p33"
+   },
+   {
+    "rule": "mandatory",
+    "field": "component",
+    "quote": "Paper 1:\n1MA1/1F or 1MA1/1H",
+    "documentId": "upload-1",
+    "locationId": "upload-1-followup-1-chunk_1_loc_p51"
+   }
+  ]
+ }
+}

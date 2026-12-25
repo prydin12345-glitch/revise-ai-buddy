@@ -17,3 +17,4 @@
 - Codes that differ only in a final letter (e.g. Foundation/Higher) are entry variants of one paper: each is its own selectable assessment and they share one source block; sibling papers and other courses stay ambiguous.
 - Catalogue lookups try a subject name without its qualification, board or tier words (`_shared/subject-name-forms.ts`) on client and server alike; the saved subject name is never rewritten.
 - Deleting a profile closes its finished build receipt (`state` leaves `complete` when `result` is cleared) and keeps the usage record; the completion check constraint stays, and the deletion test mirrors that constraint.
+- A selected Foundation or Higher tier is confirmed by the server from literal text on the pages the reader was given (`_shared/profile-tier-evidence.ts`), never from the reader repeating it; a paper tied to the other tier is a conflict raised before any reading call, because a multi-tier specification made live reads fail on the tier.

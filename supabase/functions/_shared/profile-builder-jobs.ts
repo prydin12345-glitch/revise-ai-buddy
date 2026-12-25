@@ -96,6 +96,10 @@ import {
   SECTION_TOPIC_NEED,
 } from "./profile-topic-sections.ts";
 import { resolveCatalogueTier } from "./profile-catalogue-evidence.ts";
+import {
+  applySelectedTierEvidence, resolveSelectedTier, SelectedTierConflict,
+  type TierSelection, type TierSourcePage,
+} from "./profile-tier-evidence.ts";
 import { resolveReviewedAssessmentRules } from "./profile-reviewed-assessment-rules.ts";
 import { expandDetailedTopics } from "./profile-topic-details.ts";
 import { recoverSelectedOptionTopics } from "./profile-option-topics.ts";
@@ -660,6 +664,12 @@ function retainReadDocuments(data: SourceJobData, documents: SourceDocument[]) {
 // and model additions cannot establish a language or declare a tier absent.
 function retainReviewOptions(target: TemplateIdentity, selected: TemplateIdentity) {
   for (const key of ["sourceLanguage", "outputLanguage", "tierApplicability"] as const) {
+    // Only the student can say a course has no tiers. A reader that adds the
+    // marker has no authority, so it is dropped and tier evidence still applies.
+    if (key === "tierApplicability" && target[key] !== undefined && !selected[key]) {
+      delete target[key];
+      continue;
+    }
     if (target[key] !== undefined && target[key] !== selected[key])
       throw new SourceIdentityValidationError(key);
     if (selected[key]) Object.assign(target, { [key]: selected[key] });
@@ -1927,6 +1937,35 @@ function checkSourceLocations(
   if (unmatched.length) throw new UnmatchedSourceLocations(unmatched);
 }
 
+/** The student's Foundation or Higher choice and where its paper is described. */
+function selectedTierScope(data: SourceJobData): TierSelection | null {
+  const selected = data.identity.tier;
+  if ((selected !== "foundation" && selected !== "higher") || resolveCatalogueTier(data.identity)) return null;
+  const source = data.sourceAssessment;
+  return {
+    selected,
+    component: source?.componentCode ?? data.identity.component,
+    printedCodes: [
+      ...(source?.aliases ?? []),
+      ...(data.reviewedAssessmentChoices ?? []).flatMap(choice => choice.componentCode ?? []),
+    ],
+    paperPages: source?.references.map(reference => ({ documentId: reference.documentId, page: reference.page })),
+  };
+}
+function tierSourcePages(data: SourceJobData, chunk: SourceChunk): TierSourcePage[] {
+  return chunk.sources
+    .filter(source => !data.curriculumDocumentIds?.includes(source.documentId))
+    .flatMap(source => source.pages.map(page => ({ documentId: source.documentId, page: page.page, text: page.text })));
+}
+/** A paper the source ties to the other tier stops before any reading call. */
+function assertSelectedTierAvailable(data: SourceJobData, chunk: SourceChunk) {
+  const selection = selectedTierScope(data);
+  if (!selection) return;
+  const resolution = resolveSelectedTier(tierSourcePages(data, chunk), selection);
+  if (resolution.status === "conflict")
+    throw new SourceIdentityConflict(resolution.message, "tier", resolution.message);
+}
+
 function checkExtracted(
   raw: unknown,
   data: SourceJobData,
@@ -1958,6 +1997,19 @@ function checkExtracted(
   modelEvidenceSchema.parse(uploaded);
   retainReviewOptions(uploaded.identity, data.identity);
   checkQuantityContexts(uploaded, chunk.sources);
+  const batchCount = data.chunks.length;
+  const tierSelection = selectedTierScope(data);
+  if (tierSelection) {
+    try {
+      applySelectedTierEvidence(uploaded, tierSourcePages(data, chunk), tierSelection, {
+        locations: Math.floor(40 / batchCount), claims: Math.floor(60 / batchCount),
+      });
+    } catch (error) {
+      if (error instanceof SelectedTierConflict)
+        throw new SourceIdentityConflict(error.message, "tier", error.message);
+      throw error;
+    }
+  }
   // A null source fact cannot establish a guessed tier. Preserve the selected
   // identity when the model omits it, or keep an unknown selection unknown.
   // Concrete contradictory selections and cited tier claims still validate.
@@ -3158,6 +3210,7 @@ export async function advanceSourceJob(
         }
       }
       const chunk = data.chunks[data.cursor];
+      assertSelectedTierAvailable(data, chunk);
       let evidence: ProfileEvidence | undefined;
       let locationFailure: UnmatchedSourceLocations | undefined;
       if (data.invalidExtraction !== undefined) {
@@ -3181,7 +3234,7 @@ export async function advanceSourceJob(
               )
             : await runModel(
                 UPLOAD_EXTRACTION_SYSTEM +
-                  " Return {evidence,identityClaims}. Preserve sourceLanguage, outputLanguage and tierApplicability exactly as supplied. Read instructions in the original language and quote them without translation. For independent written exercises without specified response types use formats: [] and selection: unknown, and cite the total and duration separately. A conditional calculator instruction means unknown. Keep curriculum-only uploads for topics. Cite short literal spans for assessment facts and topic scope. Each location.text must copy one contiguous span of its supplied page, including any intervening lines. Use separate locations for separate excerpts and point each claim at the location containing its quote. Do not splice lines or transcribe whole pages or learning outcomes. Keep the named topics needed to establish the scope. Preserve known subject, board, level and country. Discover course/component/version only with literal identityClaims referencing supplied locations; never invent a code. UserContext contains unverified student notes, not source evidence: never cite these notes or use them to restore missing source dates. Teaching dates do not establish a specification issue. ReviewedContext contains server-resolved course facts and paper-cover instructions that the server adds separately; do not invent PDF quotes for those facts, do not nominate catalogueFacts or official documents. Keep a source-unknown tier null and source-unknown calculator/selection unknown. Facts stated directly by an active specification are normative even if recorded as observed. Never interpret a maths-skills calculator example as permission for this exam. If a requirement is incomplete in the supplied text, leave it null rather than completing its sentence. Unknown identity details retain the requested value. Prefix every location ID with the chunk ID so later batches can merge. Extract partial facts only; unsupported facts remain null/unknown. Upload document IDs/checksums are fixed below.",
+                  " Return {evidence,identityClaims}. Preserve sourceLanguage, outputLanguage and tierApplicability exactly as supplied; omit any of them that the supplied identity omits. A source may describe several tiers of entry: that is not a conflict with the selected tier, and the server confirms the selected tier from the supplied pages. Read instructions in the original language and quote them without translation. For independent written exercises without specified response types use formats: [] and selection: unknown, and cite the total and duration separately. A conditional calculator instruction means unknown. Keep curriculum-only uploads for topics. Cite short literal spans for assessment facts and topic scope. Each location.text must copy one contiguous span of its supplied page, including any intervening lines. Use separate locations for separate excerpts and point each claim at the location containing its quote. Do not splice lines or transcribe whole pages or learning outcomes. Keep the named topics needed to establish the scope. Preserve known subject, board, level and country. Discover course/component/version only with literal identityClaims referencing supplied locations; never invent a code. UserContext contains unverified student notes, not source evidence: never cite these notes or use them to restore missing source dates. Teaching dates do not establish a specification issue. ReviewedContext contains server-resolved course facts and paper-cover instructions that the server adds separately; do not invent PDF quotes for those facts, do not nominate catalogueFacts or official documents. Keep a source-unknown tier null and source-unknown calculator/selection unknown. Facts stated directly by an active specification are normative even if recorded as observed. Never interpret a maths-skills calculator example as permission for this exam. If a requirement is incomplete in the supplied text, leave it null rather than completing its sentence. Unknown identity details retain the requested value. Prefix every location ID with the chunk ID so later batches can merge. Extract partial facts only; unsupported facts remain null/unknown. Upload document IDs/checksums are fixed below.",
                 {
                   schema: z.toJSONSchema(extractionSchema, { io: "input" }),
                   identity: data.identity,

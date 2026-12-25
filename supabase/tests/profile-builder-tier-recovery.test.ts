@@ -115,7 +115,11 @@ it.each([null, "not_tiered"] as const)("uses a quote-verified tier when model id
 it("keeps a real cited tier contradiction blocked", async () => {
   const r = await setup("higher", null, "short_practice", "foundation");
   await advanceSourceJob(owner, r.requestId, r.deps);
-  const failed = await advanceSourceJob(owner, r.requestId, r.deps);
-  expect(failed.stage).toBe("failed");
-  expect(failed.proposal).toBeUndefined();
+  const blocked = await advanceSourceJob(owner, r.requestId, r.deps);
+  // The source names the other tier for this paper, so the build stops with
+  // a question before any reading call is spent.
+  expect(blocked.stage).toBe("needs_details");
+  expect(blocked.needs.join(" ")).toMatch(/Foundation tier only, but Higher tier is selected/);
+  expect(blocked.proposal).toBeUndefined();
+  expect(r.model).not.toHaveBeenCalled();
 });
