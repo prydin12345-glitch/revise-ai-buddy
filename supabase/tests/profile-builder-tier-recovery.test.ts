@@ -123,3 +123,15 @@ it("keeps a real cited tier contradiction blocked", async () => {
   expect(blocked.proposal).toBeUndefined();
   expect(r.model).not.toHaveBeenCalled();
 });
+
+it("keeps the selected tier the source confirms when the reader and the draft both name another", async () => {
+  const r = await setup("higher", "foundation", "short_practice", "higher");
+  const ready = await advanceSourceJob(owner, r.requestId, r.deps);
+  expect(ready.stage, JSON.stringify(ready)).toBe("ready");
+  expect(ready.identity?.tier).toBe("higher");
+  await confirmSourceJob(owner, r.requestId, { identity: ready.identity!, mode: ready.mode }, r.deps);
+  const complete = await advanceSourceJob(owner, r.requestId, r.deps);
+  expect(complete.stage, JSON.stringify(complete)).toBe("complete");
+  expect(complete.proposal?.template.identity.tier).toBe("higher");
+  expect(r.model).toHaveBeenCalledTimes(2);
+});

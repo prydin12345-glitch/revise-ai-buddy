@@ -168,3 +168,35 @@ describe("tiers are resolved from literal source text for any board", () => {
     expect(both).toContain(e.documents[0].locations.at(-1).text);
   });
 });
+
+describe("the single-upload path follows the same rule", () => {
+  it("confirms the selected tier from a source that covers both tiers, whatever the reader adds", async () => {
+    const { proposeProfile, builderRequestSchema } = await import("../functions/_shared/profile-builder-service");
+    const { checksum } = await import("../functions/_shared/profile-template");
+    const { ownerEvidence, templateFixture, syllabus } = await import("./profile-builder-fixtures");
+    const text = syllabus.replace("This assessment is untiered.", "Two tiers are available: Foundation and Higher.");
+    const identity = { ...templateFixture().identity, tier: "higher" as const };
+    const evidence = await ownerEvidence() as any;
+    evidence.identity = { ...identity, tier: "foundation", tierApplicability: "not_applicable" };
+    evidence.documents[0].checksum = await checksum(text);
+    evidence.documents[0].locations[0].text = text;
+    evidence.facts.tier = "higher";
+    evidence.claims = evidence.claims.filter((claim: any) => claim.field !== "tier");
+    const template = templateFixture(); template.identity = identity;
+    const replies: unknown[] = [evidence, template], requests = new Map<string, any>();
+    const deps: any = {
+      claim: async (owner: string, key: string, hash: string) => requests.has(owner + key) ? requests.get(owner + key) : (requests.set(owner + key, { state: "claimed", hash }), { state: "claimed" }),
+      reserve: async () => {}, beginCall: async () => {}, usage: async () => {}, finish: async () => {},
+      model: async () => ({ value: replies.shift(), promptTokens: 1, completionTokens: 1 }),
+    };
+    const result = await proposeProfile("owner", builderRequestSchema.parse({ action: "propose", requestId: crypto.randomUUID(), identity,
+      mode: "short_practice", unverified: false, upload: { contentType: "text/plain", base64: Buffer.from(text).toString("base64") } }), deps);
+    expect(result.evidence!.identity.tier).toBe("higher");
+    expect(result.evidence!.identity).not.toHaveProperty("tierApplicability");
+    expect(result.evidence!.facts.tier).toBe("higher");
+    const quotes = result.evidence!.claims.filter(claim => claim.field === "tier").map(claim => claim.quote);
+    expect(quotes).toHaveLength(1);
+    expect(quotes[0]).toMatch(/tiers are available: Foundation and Higher/);
+    expect(text).toContain(quotes[0]);
+  });
+});

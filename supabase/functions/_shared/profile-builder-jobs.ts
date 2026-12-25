@@ -2001,9 +2001,18 @@ function checkExtracted(
   const tierSelection = selectedTierScope(data);
   if (tierSelection) {
     try {
-      applySelectedTierEvidence(uploaded, tierSourcePages(data, chunk), tierSelection, {
+      const inBatch = applySelectedTierEvidence(uploaded, tierSourcePages(data, chunk), tierSelection, {
         locations: Math.floor(40 / batchCount), claims: Math.floor(60 / batchCount),
       });
+      // Another batch of the same read holds the passage for the selected
+      // tier. This batch then states no tier, so the batches cannot disagree
+      // over which of the source's tiers a page happens to mention.
+      if (inBatch.status === "absent" && batchCount > 1 &&
+          resolveSelectedTier(data.chunks.flatMap(batch => tierSourcePages(data, batch)), tierSelection).status === "supported") {
+        uploaded.claims = uploaded.claims.filter(claim => claim.field !== "tier");
+        uploaded.facts.tier = null;
+        uploaded.identity.tier = data.identity.tier;
+      }
     } catch (error) {
       if (error instanceof SelectedTierConflict)
         throw new SourceIdentityConflict(error.message, "tier", error.message);
@@ -3394,7 +3403,9 @@ export async function advanceSourceJob(
       // remains unknown; omission of an already confirmed tier is not a change.
       if (data.identity.tier === null && data.evidence.facts.tier === null)
         template.identity.tier = null;
-      else if (template.identity.tier === null)
+      // A tier the source already confirmed for this selection stays as
+      // selected; the draft's own pick among a source's tiers decides nothing.
+      else if (template.identity.tier === null || data.evidence.facts.tier === data.identity.tier)
         template.identity.tier = data.identity.tier;
       if (data.identity.tier === null && data.evidence.facts.tier === null && !tierNotApplicable(data.identity))
         template.warnings = [...new Set([...template.warnings,

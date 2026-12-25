@@ -362,6 +362,11 @@ export async function proposeProfile(
           pages: parsed.pages,
         }),
       );
+      // The tier choice and "no tiers" marker belong to the student. A
+      // reader cannot add the marker or pick another of the source's tiers.
+      if (!input.identity.tierApplicability) delete evidence.identity.tierApplicability;
+      if (input.identity.tier === "foundation" || input.identity.tier === "higher")
+        evidence.identity.tier = input.identity.tier;
       if (
         canonical(evidence.identity) !== canonical(input.identity) ||
         evidence.documents.length !== 1
