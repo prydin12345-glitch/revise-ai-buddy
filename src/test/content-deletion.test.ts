@@ -40,11 +40,16 @@ beforeAll(async () => {
     CREATE TABLE subject_subtopics(user_id uuid,subject text);
     CREATE TABLE notifications(user_id uuid,action_data jsonb,metadata jsonb,link_url text);
     CREATE TABLE ai_tutor_sessions(user_id uuid,selected_exam_id text,selected_set_id text);
-    CREATE TABLE profile_builder_requests(user_id uuid,request_id uuid,saved_profile_id uuid REFERENCES subject_exam_profiles ON DELETE SET NULL,result jsonb);
-    CREATE TABLE profile_builder_jobs(user_id uuid,request_id uuid,checkpoint jsonb);
+    CREATE TABLE profile_builder_requests(user_id uuid,request_id uuid,saved_profile_id uuid REFERENCES subject_exam_profiles ON DELETE SET NULL,result jsonb,
+      state text NOT NULL CHECK(state IN ('running','complete','failed')) DEFAULT 'running',call_intents integer NOT NULL DEFAULT 0,provider_usage jsonb NOT NULL DEFAULT '[]',finished_at timestamptz,
+      CONSTRAINT profile_builder_requests_check CHECK((state='complete' AND result IS NOT NULL) OR (state<>'complete' AND result IS NULL)));
+    CREATE TABLE profile_builder_jobs(user_id uuid,request_id uuid,checkpoint jsonb,
+      stage text NOT NULL DEFAULT 'complete' CHECK(stage IN ('reading','identifying','ready','drafting','complete','needs_details','failed')),
+      revision integer NOT NULL DEFAULT 0,lease_token uuid,lease_until timestamptz,call_started boolean NOT NULL DEFAULT false);
   `);
   await db.exec(readFileSync('drizzle/migrations/0008_confirmed_subject_profile_deletion.sql', 'utf8'));
   await db.exec(readFileSync('drizzle/migrations/0009_deleted_subject_assigned_response_cleanup.sql', 'utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261225153000_profile_deletion_closes_build_receipts.sql', 'utf8'));
 });
 afterAll(async () => { await db.close(); });
 async function seed() {
@@ -68,8 +73,8 @@ async function seed() {
     INSERT INTO subject_master_topics VALUES ('${owner}','Physics');
     INSERT INTO user_custom_topics VALUES ('${owner}','Physics');
     INSERT INTO subject_subtopics VALUES ('${owner}','Physics'), (NULL,'Physics'), ('${other}','Physics');
-    INSERT INTO profile_builder_requests VALUES ('${owner}','${profile}','${profile}','{"saved":true}');
-    INSERT INTO profile_builder_jobs VALUES ('${owner}','${profile}','{"topic":"old"}');
+    INSERT INTO profile_builder_requests(user_id,request_id,saved_profile_id,result,state,call_intents,provider_usage) VALUES ('${owner}','${profile}','${profile}','{"saved":true}','complete',2,'[{"promptTokens":5}]');
+    INSERT INTO profile_builder_jobs(user_id,request_id,checkpoint) VALUES ('${owner}','${profile}','{"topic":"old"}');
   `);
 }
 async function remove(kind: string, id: string, name: string) { return db.query('SELECT delete_subject_or_profile($1,$2,$3,true) AS result', [kind,id,name]); }
@@ -79,13 +84,17 @@ it('deletes subject work, answers, topics and stats without deleting shared topi
   for (const table of ['exam_questions','student_answers','exam_submissions','practice_questions','practice_question_answers','practice_set_progress','revision_tasks','session_feedback','weekly_subject_stats','subject_master_topics','user_custom_topics']) expect(await count(table), table).toBe(0);
   expect(await count('user_subjects')).toBe(1); expect(await count('subject_exam_profiles')).toBe(1); expect(await count('exams')).toBe(1); expect(await count('subject_subtopics')).toBe(2);
   expect(await count('pending_content_file_deletions')).toBe(1);
-  expect((await db.query('SELECT result,saved_profile_id FROM profile_builder_requests')).rows[0]).toEqual({result:null,saved_profile_id:null});
-  expect((await db.query('SELECT checkpoint FROM profile_builder_jobs')).rows[0]).toEqual({checkpoint:{}});
+  // A finished AI build used to block deletion: its result was cleared while it still counted as complete.
+  expect((await db.query('SELECT result,saved_profile_id,state,call_intents,provider_usage FROM profile_builder_requests')).rows[0])
+    .toEqual({result:null,saved_profile_id:null,state:'failed',call_intents:2,provider_usage:[{promptTokens:5}]});
+  const job = (await db.query<{checkpoint:any;stage:string}>('SELECT checkpoint,stage FROM profile_builder_jobs')).rows[0];
+  expect(job.stage).toBe('failed'); expect(JSON.stringify(job.checkpoint)).not.toContain('old'); expect(job.checkpoint.needs[0]).toMatch(/deleted/);
   expect((await db.query('SELECT completed_minutes,blocks_completed FROM daily_goals')).rows[0]).toEqual({completed_minutes:15,blocks_completed:2});
   expect((await db.query('SELECT current_streak,longest_streak FROM user_streaks')).rows[0]).toEqual({current_streak:0,longest_streak:0});
 });
 it('profile deletion removes linked work while preserving the subject and other profiles', async () => {
   await seed(); await remove('profile',profile,'Paper 2');
+  expect((await db.query('SELECT state,result FROM profile_builder_requests')).rows[0]).toEqual({state:'failed',result:null});
   expect(await count('user_subjects')).toBe(2); expect(await count('subject_exam_profiles')).toBe(1); expect(await count('exams')).toBe(1); expect(await count('practice_question_sets')).toBe(0); expect(await count('subject_master_topics')).toBe(1);
 });
 it('rejects wrong names without any deletion', async () => { await seed(); await expect(remove('subject',subject,'physics')).rejects.toThrow('exact name'); expect(await count('exams')).toBe(2); expect(await count('pending_content_file_deletions')).toBe(0); });
@@ -108,4 +117,15 @@ it('removes only the deleting student’s response history on an assigned paper'
   expect((await db.query('SELECT user_id FROM question_response_results')).rows).toEqual([{user_id:other}]);
   expect((await db.query('SELECT user_id FROM question_response_drafts')).rows).toEqual([{user_id:other}]);
   expect(await count('exams')).toBe(1);
+});
+
+it('leaves unfinished and unrelated build records untouched and keeps the completion rule', async () => {
+  await seed();
+  await db.exec(`INSERT INTO profile_builder_requests(user_id,request_id,saved_profile_id,result,state) VALUES
+    ('${owner}','80000000-0000-0000-0000-000000000001',NULL,NULL,'running'),
+    ('${other}','80000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002','{"saved":true}','complete');`);
+  await remove('subject',subject,'Physics');
+  expect((await db.query(`SELECT state,result FROM profile_builder_requests WHERE request_id<>'${profile}' ORDER BY request_id`)).rows)
+    .toEqual([{state:'running',result:null},{state:'complete',result:{saved:true}}]);
+  await expect(db.exec(`UPDATE profile_builder_requests SET result=NULL WHERE user_id='${other}'`)).rejects.toThrow(/profile_builder_requests_check/);
 });

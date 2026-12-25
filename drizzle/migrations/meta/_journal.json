@@ -113,6 +113,13 @@
       "when": 1798054891040,
       "tag": "0015_apply_pr84_pending",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798212499227,
+      "tag": "0016_profile_deletion_closes_build_receipts",
+      "breakpoints": true
     }
   ]
 }

@@ -101,6 +101,7 @@ import {
   builderSelectedCourse,
   builderPapers,
   builderNeedsTier,
+  builderOffersTier,
   resolveBuilderChoice,
   builderAssessmentLabel,
   BUILDER_BOARDS,
@@ -687,6 +688,14 @@ export function ExamProfileBuilder({
         builderSelectedCourse(next)?.tierMode === "untiered"
       )
         next.tier = "not_tiered";
+      // Changing level clears the tier; a tier already chosen for this subject
+      // comes back when the new level still offers one.
+      else if (
+        key === "qualification" && !next.tier &&
+        (assessmentTier === "foundation" || assessmentTier === "higher") &&
+        builderOffersTier(next)
+      )
+        next.tier = assessmentTier;
       if ((key === "institution" || key === "module") && !value)
         delete next[key];
       return next;
@@ -1774,7 +1783,7 @@ export function ExamProfileBuilder({
         )}
     </>
   );
-  const tierField = needsTier && (
+  const tierField = builderOffersTier(identity) && (
     <Field label="Tier">
       {select(identity.tier ?? "", value => changeIdentity("tier", value || null), [
         ["", "Resolve from syllabus"], ["foundation", "Foundation"], ["higher", "Higher"],

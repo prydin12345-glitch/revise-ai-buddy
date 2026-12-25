@@ -1,4 +1,5 @@
 import type { TemplateIdentity } from "./profile-template.ts";
+import { subjectNameForms } from "./subject-name-forms.ts";
 
 /** Reviewed assessment identity/evidence, not approval of an Examly paper layout. */
 export interface ReviewedAssessmentCourse {
@@ -73,7 +74,7 @@ export function reviewedAssessmentCourses(
       identity.qualification === entry.qualification &&
       normalise(identity.organisation ?? "") ===
         normalise(entry.organisation) &&
-      entry.subjectAliases.includes(normalise(identity.subject ?? "")),
+      subjectNameForms(identity.subject).some((subject) => entry.subjectAliases.includes(subject)),
   );
 }
 

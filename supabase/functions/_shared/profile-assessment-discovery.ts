@@ -4,6 +4,7 @@ import {
   INDEXED_DOCUMENT_LIMITS,
   parseAssessmentOptionHeading,
   scopeDocumentQualification,
+  distinctPaperCodes,
   type AssessmentScopeResolution,
 } from "./profile-document-index.ts";
 
@@ -143,6 +144,28 @@ function codeNear(
   return {};
 }
 
+const codeListLine =
+  /^(?:\*?\s*(?:paper|unit|component|assessment)\s+code\s*:\s*)?[A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2}(?:\s*(?:,|;|\bor\b|\band\b)\s*[A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2})+$/i;
+/**
+ * One paper can be entered under several codes that differ only in a final
+ * letter, such as Foundation and Higher (1MA1/1F or 1MA1/1H). Each literal
+ * code is a separate choice for the same heading; nothing is inferred.
+ */
+function variantCodes(lines: string[], index: number): { codes: string[]; line: string } | undefined {
+  const read = (line: string) => [...new Set([...line.matchAll(new RegExp(explicitComponentCode.source, "g"))].map(match => match[1].toUpperCase()))];
+  const own = read(lines[index]);
+  if (own.length > 1) return distinctPaperCodes(own) === 1 ? { codes: own, line: lines[index] } : undefined;
+  if (own.length) return undefined;
+  for (let next = index + 1; next <= Math.min(index + 2, lines.length - 1); next++) {
+    const line = lines[next].trim();
+    if (!line) continue;
+    if (!codeListLine.test(line)) return undefined;
+    const codes = read(line);
+    return distinctPaperCodes(codes) === 1 ? { codes, line: lines[next] } : undefined;
+  }
+  return undefined;
+}
+
 function coverReference(lines: string[]) {
   const header = lines.slice(0, 40).map((text, index) => ({ text: text.trim(), index })).filter(line => line.text);
   const headings = header.filter(({ text }) => numberedHeading.test(text) || labelledAssessment.test(text));
@@ -172,6 +195,8 @@ function coverReference(lines: string[]) {
 
 function cleanHeadingTail(tail: string): string {
   const withoutCode = tail
+    // "*Paper code: 1MA1/1F or 1MA1/1H" is a code label, never a title.
+    .replace(/\*?\s*(?:paper|unit|component|assessment)\s+(?:code|reference)\s*:\s*[A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2}(?:\s*(?:,|;|\bor\b|\band\b)\s*[A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2})*\s*$/i, "")
     .replace(/\(\s*\*?\s*(?:paper|unit|component|assessment)\s+(?:code|reference)\s*:\s*[A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2}\s*\)\s*$/i, "")
     .replace(explicitComponentCode, "")
     .replace(/\(\s*\)/g, "");
@@ -290,6 +315,22 @@ function collectPage(
       if (!near.code && covering)
         references.push(...covering.lines.map(text => literalReference(document, page, text)));
       const code = near.code ?? covering?.code;
+      const variants = variantCodes(lines, index);
+      if (variants) {
+        const variantReferences = [literalReference(document, page, original)];
+        if (variants.line.trim() !== original)
+          variantReferences.push(literalReference(document, page, variants.line));
+        for (const variant of variants.codes)
+          found.push({
+            kind,
+            base,
+            label: extraTitle ? `${base} — ${extraTitle}` : base,
+            componentCode: variant,
+            aliases: [`${base}${cleanedTail ? ` — ${cleanedTail}` : ""}`],
+            references: [...variantReferences],
+          });
+        continue;
+      }
       found.push({
         kind,
         base,
@@ -917,9 +958,19 @@ export async function discoverSourceAssessments(
     );
     ambiguity.set(alias, keys);
   }
+  // Entry variants of one paper (Foundation/Higher codes under one literal
+  // heading) are distinct, selectable choices, not conflicting versions.
+  const entryVariants = (alias: string) => {
+    const items = collapsed.filter(assessment =>
+      normaliseAssessmentAlias(assessment.base ?? assessment.label) === alias);
+    return items.every(item => item.componentCode) &&
+      distinctPaperCodes(items.map(item => item.componentCode!)) === 1 &&
+      new Set(items.map(item =>
+        `${item.qualification ?? ""}:${item.edition ?? ""}:${item.courseCode ?? ""}:${normaliseAssessmentAlias(item.label)}`)).size === 1;
+  };
   const ambiguous =
     qualificationAmbiguity ||
-    [...ambiguity.values()].some((keys) => keys.size > 1);
+    [...ambiguity.entries()].some(([alias, keys]) => keys.size > 1 && !entryVariants(alias));
   if (ambiguous)
     warnings.push(
       "The sources list more than one version or component for the same assessment name. Check the matching course and source before choosing.",

@@ -4,6 +4,7 @@ import {
   canonicalCourseId,
   type CourseCapability,
 } from "../../supabase/functions/_shared/assessment-tier";
+import { subjectNameForms } from "../../supabase/functions/_shared/subject-name-forms";
 import { biologyPaperOptions } from "../../supabase/functions/_shared/biology-course-packs";
 import { approvalCatalogue } from "../../supabase/functions/_shared/preset-approval";
 import { templateFromPreset } from "../../supabase/functions/_shared/profile-builder-service";
@@ -157,7 +158,7 @@ export function builderCourses(i: TemplateIdentity): BuilderCourse[] {
   });
   const reviewed = REVIEWED_ASSESSMENT_COURSES.filter(
     (course) =>
-      course.subjectAliases.includes(norm(i.subject)) &&
+      subjectNameForms(i.subject).some((subject) => course.subjectAliases.includes(subject)) &&
       norm(course.organisation) === norm(i.organisation) &&
       course.qualification === i.qualification &&
       (!i.country || ["GB", "UK", "United Kingdom"].includes(i.country)),
@@ -306,8 +307,19 @@ export function builderNeedsTier(i: TemplateIdentity): boolean {
     return course.tierMode !== "untiered" && course.tiers.includes("higher");
   return (
     i.qualification === "GCSE" &&
-    /^(physics|chemistry|biology|maths|mathematics)$/i.test(i.subject.trim())
+    subjectNameForms(i.subject).some((subject) =>
+      /^(physics|chemistry|biology|maths|mathematics)$/.test(subject))
   );
+}
+/**
+ * Whether to offer a Foundation/Higher choice at all. Any GCSE-style course
+ * can be tiered, and a custom subject name says nothing either way, so the
+ * choice stays available and optional unless the course is known untiered.
+ */
+export function builderOffersTier(i: TemplateIdentity): boolean {
+  if (builderNeedsTier(i)) return true;
+  if (builderSelectedCourse(i)?.tierMode === "untiered" || i.tier === "not_tiered") return false;
+  return /^(?:i?gcse)\b/i.test(i.qualification.trim());
 }
 export function resolveBuilderChoice(
   i: TemplateIdentity,

@@ -13,3 +13,7 @@
 - Missing or mismatched MCQ answers set the saved review flag and an answer-specific reason; logging alone is insufficient, and the existing blocking answerability gate remains unchanged.
 - Batched exam generation saves every accepted batch to `exam_generation_checkpoints` at once, and one worker run takes only a slice of the request time before a signed hand-over to a fresh worker; call and time ceilings carry across runs, because the platform stops a worker at about 400 seconds and unsaved batches were lost.
 - `ExamInProgress` treats every visit as a sitting unless the link carries `mode=preview`; owners must not need an extra step to answer their own paper.
+- A source counts as a combined AS/A-level specification only from a title, running header or assessment table; a sentence or list item that mentions other qualifications never scopes it, because a progression note blocked a GCSE specification.
+- Codes that differ only in a final letter (e.g. Foundation/Higher) are entry variants of one paper: each is its own selectable assessment and they share one source block; sibling papers and other courses stay ambiguous.
+- Catalogue lookups try a subject name without its qualification, board or tier words (`_shared/subject-name-forms.ts`) on client and server alike; the saved subject name is never rewritten.
+- Deleting a profile closes its finished build receipt (`state` leaves `complete` when `result` is cleared) and keeps the usage record; the completion check constraint stays, and the deletion test mirrors that constraint.

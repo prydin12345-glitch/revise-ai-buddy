@@ -1,4 +1,5 @@
 import type { TemplateIdentity } from "./profile-template.ts";
+import { subjectNameForms } from "./subject-name-forms.ts";
 
 /** UI assessment identities only. These records do not approve a paper layout,
  * provide curriculum facts for AI drafting, or enable a course adapter. */
@@ -181,7 +182,7 @@ export function assessmentMetadataCourses(identity: Partial<TemplateIdentity>) {
     (course) =>
       ["GB", "UK", "United Kingdom"].includes(identity.country ?? "") &&
       (!identity.stage || identity.stage === "Secondary") &&
-      [course.subject, ...(course.subjectAliases ?? [])].some(subject => subject.toLowerCase() === identity.subject?.trim().toLowerCase()) &&
+      [course.subject, ...(course.subjectAliases ?? [])].some(subject => subjectNameForms(identity.subject).includes(subject.toLowerCase())) &&
       course.board.toLowerCase() ===
         identity.organisation?.trim().toLowerCase().replace(/^edexcel$/, "pearson edexcel") &&
       course.qualification === identity.qualification,

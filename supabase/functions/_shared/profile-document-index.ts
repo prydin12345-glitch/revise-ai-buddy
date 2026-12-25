@@ -8,7 +8,7 @@ import { timedSourceHeading } from "./profile-source-headings.ts";
  * Private page text belongs only in the owned preparation receipt. Only an
  * explicitly reviewed public source pack may enter a shared catalogue.
  */
-export const DOCUMENT_INDEX_VERSION = 12;
+export const DOCUMENT_INDEX_VERSION = 13;
 export const INDEXED_DOCUMENT_LIMITS = {
   maxBytes: 3_000_000,
   maxPages: 240,
@@ -194,6 +194,62 @@ function qualificationColumnAnchors(texts: string[]) {
   return unsafe;
 }
 
+const combinedQualificationPhrase =
+  /\b(?:AS\s*(?:and|&|\/|\|)\s*A[\s\u2010-\u2015-]*level|A[\s\u2010-\u2015-]*level\s*(?:and|&|\/|\|)\s*AS)\b/i;
+const proseWord =
+  /\b(?:at|to|of|for|from|into|towards|with|by|after|before|beyond|their|its|this|these|those|the|an?|is|are|was|were|will|should|must|may|can|also|which|that|who|students?|candidates?|learners?|pupils?|stud(?:y|ies|ying)|progress(?:es|ion)?|prepares?|leads?|continu\w+)\b/;
+const assessmentEvidence =
+  /\b(?:paper|unit|component)\s*\d+\b|\b\d+\s*marks?\b/i;
+
+/**
+ * A combined AS/A-level source names both qualifications in a title, a
+ * running header or an assessment table. A sentence that merely mentions
+ * them, such as a progression note in another qualification's
+ * specification, identifies nothing about the source and must not scope it.
+ */
+function combinedTitleLine(lines: string[], index: number): boolean {
+  const line = lines[index].trim();
+  const match = line.match(combinedQualificationPhrase);
+  if (!match || line.length > 120) return false;
+  // List items and sentences are content, not the source's own title.
+  if (/^[\u2022\u25cf\u25cb\u25aa\u2023*\u2013\u2014-]\s/.test(line)) return false;
+  const before = line.slice(0, match.index),
+    after = line.slice(match.index! + match[0].length);
+  if (proseWord.test(before) || proseWord.test(after)) return false;
+  if (/[,;:]\s+[a-z]/.test(after) || /[.!?]\s*$/.test(after)) return false;
+  // A wrapped sentence can leave the phrase at the start of a line.
+  let previous = "";
+  for (let i = index - 1; i >= 0 && !previous; i--) previous = lines[i].trim();
+  if (
+    index > 0 &&
+    lines[index - 1].trim() &&
+    /\b(?:at|to|of|for|from|into|towards|with|beyond|the|and|or)$/.test(previous)
+  )
+    return false;
+  return true;
+}
+function hasCombinedQualificationTitle(texts: string[]): boolean {
+  if (
+    texts.some((text) =>
+      /^\s*(?:AS[ \t]+A[ \t\u2010-\u2015-]*level|A[ \t\u2010-\u2015-]*level[ \t]+AS)\s*$/m.test(
+        text,
+      ),
+    )
+  )
+    return true;
+  const titled: number[] = [];
+  let supported = false;
+  texts.forEach((text, page) => {
+    const lines = text.split("\n");
+    if (!lines.some((_, index) => combinedTitleLine(lines, index))) return;
+    titled.push(page);
+    // A cover or title page, or a page that itself sets out assessments.
+    if (page < 2 || assessmentEvidence.test(text)) supported = true;
+  });
+  // A running header repeats; an incidental mention does not.
+  return supported || titled.length > 1;
+}
+
 /**
  * Scopes only explicit qualification headings. Fragments remain contiguous
  * literal spans at their original physical pages, including shared-page
@@ -237,15 +293,7 @@ function scopeQualificationHeadings(
     });
     add(text.length);
   });
-  const combinedTitle = texts.some(
-    (text) =>
-      /\b(?:AS\s*(?:and|&|\/|\|)\s*A[\s\u2010-\u2015-]*level|A[\s\u2010-\u2015-]*level\s*(?:and|&|\/|\|)\s*AS)\b/i.test(
-        text,
-      ) ||
-      /^\s*(?:AS[ \t]+A[ \t\u2010-\u2015-]*level|A[ \t\u2010-\u2015-]*level[ \t]+AS)\s*$/m.test(
-        text,
-      ),
-  );
+  const combinedTitle = hasCombinedQualificationTitle(texts);
   const qualificationMismatch = !!(requested && qualifications.size && !qualifications.has(requested));
   let reason: string | undefined;
   if ((qualifications.size > 1 || combinedTitle) && !requested)
@@ -296,6 +344,20 @@ function scopeQualificationHeadings(
 }
 
 const literalComponentCode = /\b([A-Za-z0-9]{3,12})\/\d{1,3}[A-Za-z]{0,2}\b/g;
+/**
+ * Entry variants of one paper share its course and paper number and differ
+ * only in a trailing letter, such as the Foundation and Higher codes 1MA1/1F
+ * and 1MA1/1H. They name one assessment block, not sibling papers.
+ */
+export function distinctPaperCodes(codes: Iterable<string>): number {
+  const unique = [...new Set([...codes].map((code) => code.toLowerCase()))];
+  if (unique.length < 2) return unique.length;
+  const lettered = unique.every((code) => /\/\d{1,3}[a-z]{1,2}$/.test(code));
+  if (!lettered) return unique.length;
+  return new Set(unique.map((code) => code.replace(/[a-z]{1,2}$/, ""))).size;
+}
+const componentCodeList =
+  /^[A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2}(?:\s*(?:,|;|\/|\bor\b|\band\b)\s*[A-Za-z0-9]{3,12}\/\d{1,3}[A-Za-z]{0,2})+$/i;
 const assessmentRow =
   /^(?:(?:AS(?:[- ]level)?|A[\s\u2010-\u2015-]*level)\s+)?(?:paper|unit|component)\s*(?:no\.?\s*)?[A-Za-z]?\d|^(?:assessment|examination|exam|test|component|unit)(?:\s+(?:title|name))?\s*[:\u2013\u2014-]/i;
 const exactCourseCode = (value?: string) => {
@@ -545,6 +607,14 @@ function courseBlocks(texts: string[], requested: string) {
             );
             if (code) {
               codes.add(code[1].toLowerCase());
+              break;
+            }
+            // Tiered or alternative entries print several codes for one row,
+            // such as "1MA1/1F or 1MA1/1H". The row is anchored only when the
+            // whole line is that list; mixed courses stay ambiguous below.
+            if (componentCodeList.test(following)) {
+              for (const match of following.matchAll(literalComponentCode))
+                codes.add(match[1].toLowerCase());
               break;
             }
             if (following && (!/^[\p{L}][\p{L}\p{N}\s,&'’/()\u2010-\u2015-]{1,140}$/u.test(following) ||
@@ -1374,7 +1444,7 @@ export function indexDocumentPages(
         }
         const nearby = following.join("\n");
         const codes = [...nearby.matchAll(componentCodePattern)].map((match) => match[0].toLowerCase());
-        const ambiguous = identifiers.size > 1 || new Set(codes).size > 1;
+        const ambiguous = identifiers.size > 1 || distinctPaperCodes(codes) > 1;
         const codeConflict = positiveCodes.size > 0 && codes.length > 0 && !codes.some((code) => positiveCodes.has(code));
         let parentRules = false;
         if (optionParent && numbered && identifiers.has(optionParent)) {

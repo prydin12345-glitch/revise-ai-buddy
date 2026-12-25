@@ -4,6 +4,7 @@
 
 export type AssessmentTier = "foundation" | "higher" | "not_tiered";
 import type { CurriculumIdentity } from './curriculum-identity.ts';
+import { subjectNameForms } from './subject-name-forms.ts';
 
 export const ASSESSMENT_TIER_VALUES: AssessmentTier[] = [
   "foundation",
@@ -114,19 +115,7 @@ export const COURSE_CAPABILITIES: CourseCapability[] = [
 
 const norm = (v?: string | null) => (v ?? "").trim().toLowerCase();
 
-const DECORATION = /\b(aqa|pearson|edexcel|cambridge|ocr|wjec|eduqas|wales|gcse|igcse|a[-\s]?level|7402|9bi0|9bn0|h420|h422|ks4|j247|j257|1bi0|3400qs|unit\s*\d+|paper\s*\d+|higher|foundation|tier|hl|sl)\b/g;
-
-const subjectForms = (value?: string | null): string[] => {
-  const base = norm(value);
-  if (!base) return [];
-  const stripped = base
-    .replace(DECORATION, " ")
-    .replace(/\(\s*\)|\[\s*\]/g, " ")
-    .replace(/[–—-]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return stripped && stripped !== base ? [base, stripped] : [base];
-};
+const subjectForms = subjectNameForms;
 
 export interface CourseLookup {
   subject?: string | null;

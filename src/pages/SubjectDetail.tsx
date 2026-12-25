@@ -311,6 +311,7 @@ const SubjectDetail = () => {
           subjectName={subject.subject_name}
           subjectColor={subject.subject_color}
           examBoard={subject.exam_board}
+          subjectId={subject.id}
           initialBuilder
           availableTopics={topicNames}
           onSave={handleSaveProfile}

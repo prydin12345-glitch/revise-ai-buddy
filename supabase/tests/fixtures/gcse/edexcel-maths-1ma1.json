@@ -1,0 +1,13 @@
+{
+  "source": "https://qualifications.pearson.com/content/dam/pdf/GCSE/mathematics/2015/specification-and-sample-assesment/gcse-maths-2015-specification.pdf",
+  "note": "Short literal excerpts of the public Pearson Edexcel GCSE (9-1) Mathematics specification (1MA1, Issue 2), kept at their physical PDF page numbers. Set EDEXCEL_GCSE_PAGES to a JSON array of all 54 extracted pages to run the same checks against the whole document.",
+  "pageCount": 54,
+  "pages": {
+    "1": "GCSE (9-1)\nMathematics \nSpecification \nPearson Edexcel Level 1/Level 2 GCSE (9   -   1) in Mathematics (1MA1) \nFirst teaching from September 2015\nFirst certification from June 2017   Issue 2",
+    "33": "Pearson Edexcel Level 1/Level 2 GCSE (9 - 1) in Mathematics\nSpecification – Issue 2 – June 2015   © Pearson Education Limited 2015\nAssessment summary \nThe Pearson Edexcel Level 1/Level 2 GCSE (9 to 1) in Mathematics is a tiered\nqualification. There are two tiers:\n●   Foundation tier - grades 1 to 5 available\n●   Higher tier grades – 4 to 9 available (grade 3 allowed).\nPaper 1   *Paper code: 1MA1/1F or 1MA1/1H \nOverview of content\n1.   Number\n2.   Algebra\n3.   Ratio, proportion and rates of change\n4.   Geometry and measures\n5.   Probability\n6.   Statistics\nOverview of assessment\n●   Written examination papers with a range of question types\n●   No calculator is allowed\n●   1 hour and 30 minutes (both Foundation and Higher tier papers)\n●   80 marks available",
+    "34": "Pearson Edexcel Level 1/Level 2 GCSE (9–1) in Mathematics\nPaper 2   *Paper code: 1MA1/2F or 1MA1/2H \n●   Calculator allowed\n●   1 hour and 30 minutes (both Foundation and Higher tier papers)\n●   80 marks available",
+    "35": "Pearson Edexcel Level 1/Level 2 GCSE (9 - 1) in Mathematics\nPaper 3   *Paper code: 1MA1/3F or 1MA1/3H \n●   Calculator allowed\n●   1 hour and 30 minutes (both Foundation and Higher tier papers)\n●   80 marks available",
+    "46": "Pearson Edexcel Level 1/Level 2 GCSE (9–1) in Mathematics\nProgression from GCSE \nThis qualification prepares students for progression to\nfurther study of mathematics at AS and A level, and also to",
+    "51": "Pearson Edexcel Level 1/Level 2 GCSE (9 - 1) in Mathematics\nAppendix 2: Codes\nPaper/component\nPaper 1:\n1MA1/1F or 1MA1/1H\nPaper 2:\n1MA1/2F or 1MA1/2H\nPaper 3:\n1MA1/3F or 1MA1/3H "
+  }
+}
