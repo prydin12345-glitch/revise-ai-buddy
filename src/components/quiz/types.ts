@@ -7,6 +7,7 @@ import type {
   BearingsMarkingResult,
   BestFitLine,
 } from "@/components/graph";
+import { protectProgrammingContent, splitProgrammingContent } from "@/lib/programming-content";
 
 export interface PracticeQuestion {
   id: string;
@@ -122,9 +123,19 @@ export function getAnswerBoxHeight(marks: number, isMath: boolean): string {
   return 'min-h-[400px]';
 }
 
+/** An expression such as A.append(x) may be the start of a program. */
+export function scrubOptionText(text: string): string {
+  if (splitProgrammingContent(text)[0].kind === 'code') return text;
+  return text.replace(/^[A-Da-d][.)]\s*/, '').trim();
+}
+
 /** Strip inline MCQ options from question text for student view */
 export const stripInlineMCQOptions = (text: string, questionType: string): string => {
   if (questionType !== 'mcq') return text;
+  return protectProgrammingContent(text, stripOptionsFromProse);
+};
+
+function stripOptionsFromProse(text: string): string {
   
   let cleanedText = text;
   const lineOptionsPattern = /(?:\n|^)\s*A[).]\s+[\s\S]*$/i;
@@ -137,7 +148,7 @@ export const stripInlineMCQOptions = (text: string, questionType: string): strin
   }
   
   return cleanedText;
-};
+}
 
 export const formatTime = (seconds: number) => {
   const hrs = Math.floor(seconds / 3600);

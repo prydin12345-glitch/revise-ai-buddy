@@ -66,3 +66,15 @@ it('refuses persistence errors and unconfirmed writes rather than reporting read
 it.each([{question_text:'Explain why cells require glucose.'},{question_text:'Calculate the mean.',correct_answer:'Award one method mark for working and one for the final value.'}])('keeps written reasoning/method credit out of final-number-only inputs: %j',async patch=>{
  const p=proposal('fields');await expect(generateResponseFormats([{...question,...patch}],context,async()=>p)).rejects.toThrow('written field with a rubric');
 });
+
+it('keeps the original input without retrying if an interactive label reveals a different answer',async()=>{
+ const other={...question,id:'other',question_number:'2',question_text:'Calculate the total output.',marks:1,correct_answer:'37'};
+ const p=proposal('choice');
+ if(p.definition.kind!=='choice')throw new Error('Missing choice fixture');
+ p.definition.options[0].label='The answer to question 2 is 37.';
+ const call=vi.fn(async()=>p);
+ const result=await generateResponseFormats([other,question],context,call);
+ expect(result.rows).toEqual([other,question]);
+ expect(result.report.join(' ')).toContain('avoid disclosing');
+ expect(call).toHaveBeenCalledTimes(1);
+});

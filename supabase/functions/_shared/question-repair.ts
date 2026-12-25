@@ -1,3 +1,4 @@
+import { questionPresentation } from "./question-presentation.ts";
 import {readLimitedBody} from './profile-document-io.ts';
 import {usageTokens,type AiCallRecord} from './ai-call-budget.ts';
 import { isGenericPlan } from './profile-template.ts';
@@ -110,6 +111,7 @@ export function buildQuestionRepairPrompt(input: RepairRequest): string {
     `Subject: ${input.subject}. Board: ${input.scope.examBoard ?? 'unchanged'}. Qualification: ${input.scope.educationalLevel ?? 'unchanged'}.`,
     biologyScopeInstructions(input.scope),
     mathsIntegrityInstructions(input.scope.subject ?? input.subject),
+    questionPresentation,
     'Blocking defects: ' + input.defects,
     input.coveredTasks ?? '',
     input.sharedStimulus ?? '',

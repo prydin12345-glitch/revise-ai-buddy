@@ -1,4 +1,6 @@
-import { useState, useEffect } from 'react';
+import { Fragment } from 'react';
+import { CodeBlock } from '@/components/CodeBlock';
+import { proseOnly, splitProgrammingContent } from '@/lib/programming-content';
 import { InlineMath } from 'react-katex';
 import 'katex/dist/katex.min.css';
 
@@ -45,6 +47,7 @@ const normalizeBlankFormat = (content: string): string => {
 
 // Check if content has fill-in-the-blank placeholders
 export const hasFillInBlanks = (content: string): boolean => {
+  content = proseOnly(content);
   // Check for existing [ BLANK ] placeholders
   if (new RegExp(BLANK_PATTERN.source, BLANK_PATTERN.flags).test(content)) return true;
   
@@ -62,9 +65,8 @@ export const hasFillInBlanks = (content: string): boolean => {
 
 // Count the number of blanks in content
 export const countBlanks = (content: string): number => {
-  const normalized = normalizeBlankFormat(content);
-  const matches = normalized.match(BLANK_PATTERN);
-  return matches ? matches.length : 0;
+  return splitProgrammingContent(content).reduce((count, part) => part.kind === 'code'
+    ? count : count + (normalizeBlankFormat(part.text).match(BLANK_PATTERN)?.length ?? 0), 0);
 };
 
 export function FillInBlankRenderer({
@@ -75,16 +77,13 @@ export function FillInBlankRenderer({
   readOnly = false,
   subjectColor = '#6366f1'
 }: FillInBlankRendererProps) {
-  // Normalize the content to use standardized [ BLANK ] format
-  const normalizedContent = normalizeBlankFormat(content);
-  
-  // Split content by blanks and math expressions
-  const renderContent = () => {
-    let blankIndex = 0;
+  // Only blanks in prose get an input and count towards the saved answer IDs.
+  let blankIndex = 0;
+  const renderContent = (plain: string) => {
     
     // First, split by [ BLANK ] placeholders
-    const parts = normalizedContent.split(BLANK_PATTERN);
-    const blanksCount = countBlanks(normalizedContent);
+    const parts = normalizeBlankFormat(plain).split(BLANK_PATTERN);
+    const blanksCount = parts.length - 1;
     
     const elements: React.ReactNode[] = [];
     
@@ -165,7 +164,9 @@ export function FillInBlankRenderer({
   return (
     <div className="prose prose-sm max-w-none leading-relaxed">
       <div className="text-base leading-7">
-        {renderContent()}
+        {splitProgrammingContent(content).map((part, index) => part.kind === 'code'
+          ? <CodeBlock key={index} {...part} />
+          : <Fragment key={index}>{renderContent(part.text)}</Fragment>)}
       </div>
     </div>
   );

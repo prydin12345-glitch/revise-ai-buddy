@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { ArrowLeft, Loader2, Clock, CheckCircle, XCircle, User, Flag } from "lucide-react";
 import { format } from "date-fns";
 import { MathRenderer } from "@/components/MathRenderer";
+import { TextWithCode } from "@/components/CodeBlock";
 import { AssessmentPhysicsFigure } from "@/components/physics/AssessmentPhysicsFigure";
 import { CircuitFigurePanel } from "@/components/circuit";
 import { getCircuitConfig } from "@/components/circuit/getCircuitConfig";
@@ -307,7 +308,7 @@ const StudentExamReview = () => {
                     <p className="text-sm font-medium text-muted-foreground mb-1">Student's Answer</p>
                     <div className="p-3 rounded-md bg-muted/50 border">
                       <p className="text-sm whitespace-pre-wrap">
-                        {answer?.answerText || <span className="italic text-muted-foreground">No answer provided</span>}
+                        {answer?.answerText ? <TextWithCode text={answer.answerText} /> : <span className="italic text-muted-foreground">No answer provided</span>}
                       </p>
                     </div>
                   </div>}
@@ -317,7 +318,7 @@ const StudentExamReview = () => {
                     <div>
                       <p className="text-sm font-medium text-muted-foreground mb-1">Correct Answer</p>
                       <div className="p-3 rounded-md bg-green-500/10 border border-green-500/20">
-                        <p className="text-sm">{question.correctAnswer}</p>
+                        <p className="text-sm"><TextWithCode text={question.correctAnswer} /></p>
                       </div>
                     </div>
                   )}

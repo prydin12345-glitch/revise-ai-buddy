@@ -4,6 +4,7 @@
 // here from the Questions tab and back.
 
 import { MapFigure } from "./MapFigure";
+import { TextWithCode } from "@/components/CodeBlock";
 import { parsePublicGuidedStimulus } from "../../../supabase/functions/_shared/guided-stimulus";
 
 interface InsertPanelProps {
@@ -148,7 +149,7 @@ export function InsertPanel({ figures, subjectColor }: InsertPanelProps) {
               </div>
               <div className="space-y-3">
                 {fig.paragraphs.map((para: string, pi: number) => (
-                  <p key={pi} className="text-sm leading-relaxed font-serif">{para}</p>
+                  <p key={pi} className="text-sm leading-relaxed font-serif"><TextWithCode text={para} /></p>
                 ))}
               </div>
               <p className="text-[10px] text-muted-foreground mt-3 italic text-right">Illustrative source (fictional, AI-original)</p>
@@ -169,7 +170,7 @@ export function InsertPanel({ figures, subjectColor }: InsertPanelProps) {
             <div className="rounded-xl border border-border bg-card p-5">
               <div className="border-l-2 border-primary/40 pl-4 space-y-3">
                 {fig.paragraphs.map((para: string, pi: number) => (
-                  <p key={pi} className="break-words text-sm leading-relaxed font-serif">{fig.numberParagraphs && <strong className="mr-2">{pi + 1}</strong>}{para}</p>
+                  <p key={pi} className="break-words text-sm leading-relaxed font-serif">{fig.numberParagraphs && <strong className="mr-2">{pi + 1}</strong>}<TextWithCode text={para} /></p>
                 ))}
               </div>
               <p className="text-[11px] text-muted-foreground mt-3 italic text-right">— {fig.sourceLine}</p>
@@ -181,7 +182,7 @@ export function InsertPanel({ figures, subjectColor }: InsertPanelProps) {
                 <thead>
                   <tr className="border-b border-border">
                     {fig.columns.map((col: string) => (
-                      <th key={col} scope="col" className="text-left font-semibold px-3 py-2">{col}</th>
+                      <th key={col} scope="col" className="text-left font-semibold px-3 py-2"><TextWithCode text={col} /></th>
                     ))}
                   </tr>
                 </thead>
@@ -189,7 +190,7 @@ export function InsertPanel({ figures, subjectColor }: InsertPanelProps) {
                   {fig.rows.map((row: any[], ri: number) => (
                     <tr key={ri} className={ri % 2 ? "bg-muted/30" : ""}>
                       {row.map((cell, ci) => (
-                        <td key={ci} className={`px-3 py-1.5 ${typeof cell === "number" ? "tabular-nums text-right" : ""}`}>{cell}</td>
+                        <td key={ci} className={`px-3 py-1.5 ${typeof cell === "number" ? "tabular-nums text-right" : ""}`}>{typeof cell === "string" ? <TextWithCode text={cell} /> : cell}</td>
                       ))}
                     </tr>
                   ))}

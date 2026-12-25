@@ -65,6 +65,7 @@ function setup(owned: boolean, output: Record<string, unknown>, choice = false, 
       profile_template: { version: 1, plan, context: { resolved_by: 'server', origin: 'model_knowledge_ai', template } },
     },
   };
+  const neighbours: unknown[] = [];
   const writes: unknown[] = [];
   const calls: any[] = [];
   const client = {
@@ -77,6 +78,10 @@ function setup(owned: boolean, output: Record<string, unknown>, choice = false, 
         select() { return this; },
         eq(column: string, value: string) { filters.set(column, value); return this; },
         update(value: unknown) { update = value; return this; },
+        then(resolve: (value: unknown) => unknown) {
+          expect(filters.get('exam_id')).toBe(draft.exam_id);
+          return resolve({ data: [draft, ...neighbours], error: null });
+        },
         async maybeSingle() {
           if (table === 'exams') return { data: filters.get('user_id') === exam.owner ? exam : null };
           if (!update) return { data: draft };
@@ -101,7 +106,7 @@ function setup(owned: boolean, output: Record<string, unknown>, choice = false, 
     method: 'POST', headers: { Authorization: 'Bearer test' },
     body: JSON.stringify({ questionId: draft.id, originalText: 'Client text should stay out of the prompt.' }),
   })) as Promise<Response>;
-  return { run, calls, writes, draft, exam };
+  return { run, calls, writes, draft, exam, neighbours };
 }
 
 const good = {
@@ -189,4 +194,17 @@ it('checks verified spans on a compulsory essay replacement even without a choic
     expect(calls[0].messages[1].content).toContain('at least 30 years');
     expect(writes).toHaveLength(status === 200 ? 1 : 0);
   }
+});
+
+it('checks a replacement against other groups before saving, without another model call', async () => {
+  const {run, calls, writes, neighbours} = setup(true, {
+    question_text: 'The answer to Q2 is 37. Describe two methods for measuring river depth.',
+    correct_answer: 'Use a depth gauge and a graduated pole.',
+  }, true);
+  neighbours.push({ id: 'other', question_number: '2', marks: 1, question_text: 'Calculate the mean flow.', correct_answer: '37' });
+  const response = await run();
+  expect(response.status).toBe(422);
+  expect(await response.text()).toContain('give away');
+  expect(calls).toHaveLength(1);
+  expect(writes).toHaveLength(0);
 });

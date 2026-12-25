@@ -1,3 +1,4 @@
+import {answerDisclosureDefects} from './question-disclosure.ts';
 import {parseVisualResource} from './biology-visual-public.ts';
 import {visualQuestion} from './biology-visual-assessment.ts';
 import {paperPlanForAttempt} from './course-selection.ts';
@@ -28,6 +29,12 @@ export function generatedResponse(row: any): GeneratedResponse | null {
 export function legacyResponseCandidate(row: any): any {
   const response=generatedResponse(row);
   return response ? {...row,correct_answer:response.original_answer} : row;
+}
+
+/** Supply visible labels only for paper checks. Never write these extra fields. */
+export function responseValidationCandidate(row: any) {
+  const response=generatedResponse(row);
+  return response ? {...row,correct_answer:response.original_answer,responsePublicText:publicText(response.definition)} : row;
 }
 
 /** Only already validated text/table stimuli can accompany this pilot. No invented substitute figures. */
@@ -98,7 +105,7 @@ export function validateGeneratedResponses(rows:any[],context:any):void {
   }
 }
 
-const SCHEMA = `Return {"definition":...,"key":...}, or {"skip":"a short reason"} when this task cannot be represented without changing its assessed knowledge/demand, inputs or marks.
+const SCHEMA = `Keep all private results out of visible labels and cloze text, including answers to related tasks. Return {"definition":...,"key":...}, or {"skip":"a short reason"} when this task cannot be represented without changing its assessed knowledge/demand, inputs or marks.
 Keep the original question text, scenario, values, topic, expected science and total marks. Do not invent new scientific demands or remove a request for explanation/working. Definitions are PUBLIC, keys PRIVATE. Never put answers, feedback, prefilled cells or marking hints in a public field.
 Definition base: {version:1,revision:"r1",resourceIds:[the supplied resource IDs],kind:...}.
 choice: options:[{id,label}],minSelections:N,maxSelections:N. Exact tick count; all required selections earn the unit, otherwise zero. Only use for a task whose original key requires the complete set; otherwise skip.
@@ -134,7 +141,21 @@ export async function generateResponseFormats(rows:any[],context:any,call:Respon
     for(let attempt=0;attempt<2;attempt++) {
       const raw:any=await call(prompt+(error?'\nPrevious proposal was rejected: '+error+'. Return a complete corrected object or explicit skip.':''));
       if(raw && Object.keys(raw).length===1 && typeof raw.skip==='string' && raw.skip.trim()) {report.push(`Q${row.question_number}: kept original input (model reported this task is unsuitable)`);accepted=true;break;}
-      try {const response=validateProposal(row,raw,context);row.correct_answer=JSON.stringify(response);report.push(`Q${row.question_number}: ${response.definition.kind} accepted`);accepted=true;break;}
+      try {
+        const response=validateProposal(row,raw,context);
+        const proposed = {...row, responsePublicText:publicText(response.definition)};
+        const defects = answerDisclosureDefects(rows.map(r => r.question_number === row.question_number ? proposed : r));
+        if (defects.some(issue => issue.partId === String(row.id ?? row.question_number))) {
+          // The original input passed the paper checks. Keep it instead of
+          // spending another call on an optional interactive enhancement.
+          report.push(`Q${row.question_number}: kept original input to avoid disclosing another answer`);
+        } else {
+          row.correct_answer=JSON.stringify(response);
+          report.push(`Q${row.question_number}: ${response.definition.kind} accepted`);
+        }
+        accepted=true;
+        break;
+      }
       catch(e){error=(e as Error).message;report.push(`Q${row.question_number}: proposal ${attempt+1} rejected: ${error}`);}
     }
     if(!accepted)throw new Error(`Interactive response rejected for Q${row.question_number}: ${error}. No malformed input was saved.`);

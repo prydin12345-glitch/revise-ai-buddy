@@ -3,6 +3,7 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import katex from 'katex';
 import DOMPurify from 'dompurify';
+import { protectProgrammingContent, proseOnly } from '@/lib/programming-content';
 
 interface TableCell {
   rowIndex: number;
@@ -505,6 +506,7 @@ function convertTableLinesToHtml(lines: string[]): string {
 // Helper to detect if content has an interactive table (table with empty cells)
 // Checks both HTML format AND markdown format
 export function hasInteractiveTable(content: string): boolean {
+  content = proseOnly(content);
   // Check for HTML table format
   if (content.includes('<table class="exam-table">')) {
     const emptyTdPattern = /<td>\s*<\/td>/gi;
@@ -525,6 +527,7 @@ export function hasInteractiveTable(content: string): boolean {
 
 // Extract table HTML from content (converts markdown to HTML if needed)
 export function extractTableHtml(content: string): string | null {
+  content = proseOnly(content);
   // First try HTML format
   const htmlTableMatch = content.match(/<table class="exam-table">[\s\S]*?<\/table>/i);
   if (htmlTableMatch) {
@@ -544,6 +547,10 @@ export function extractTableHtml(content: string): string | null {
 
 // Remove table from content for separate rendering
 export function removeTableFromContent(content: string): string {
+  return protectProgrammingContent(content, removeTableFromProse);
+}
+
+function removeTableFromProse(content: string): string {
   // Remove HTML table format
   let cleaned = content.replace(/<table class="exam-table">[\s\S]*?<\/table>/gi, '').trim();
   

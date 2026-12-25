@@ -1,6 +1,8 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { BookOpen } from "lucide-react";
+import { CodeBlock } from "@/components/CodeBlock";
+import { splitProgrammingContent } from "@/lib/programming-content";
 import type { ResourceItem } from "@/components/practice/ResourcePackUploader";
 
 interface ResourceViewerModalProps {
@@ -15,7 +17,7 @@ interface ResourceViewerModalProps {
  * Splits on sentence boundaries to create proper paragraph chunks of ~3-5 sentences.
  * Line numbers increment by 5 to mimic real exam papers.
  */
-const formatTextWithLineNumbers = (text: string): { lineNumber: number; content: string }[] => {
+const formatParagraphs = (text: string): string[] => {
   if (!text) return [];
   
   // Clean up the text - normalize whitespace
@@ -26,8 +28,7 @@ const formatTextWithLineNumbers = (text: string): { lineNumber: number; content:
   
   if (sentences.length === 0) return [];
   
-  const formattedParagraphs: { lineNumber: number; content: string }[] = [];
-  let lineCounter = 1;
+  const formattedParagraphs: string[] = [];
   
   // Group sentences into paragraphs of 3-4 sentences each
   const SENTENCES_PER_PARAGRAPH = 3;
@@ -36,13 +37,7 @@ const formatTextWithLineNumbers = (text: string): { lineNumber: number; content:
     const paragraphSentences = sentences.slice(i, i + SENTENCES_PER_PARAGRAPH);
     const paragraphText = paragraphSentences.join(' ');
     
-    formattedParagraphs.push({
-      lineNumber: lineCounter,
-      content: paragraphText.trim()
-    });
-    
-    // Increment line counter by 5 for exam-style numbering
-    lineCounter += 5;
+    formattedParagraphs.push(paragraphText.trim());
   }
   
   return formattedParagraphs;
@@ -51,7 +46,9 @@ const formatTextWithLineNumbers = (text: string): { lineNumber: number; content:
 export const ResourceViewerModal = ({ open, onClose, item, subjectColor = "#3B82F6" }: ResourceViewerModalProps) => {
   if (!item) return null;
 
-  const formattedParagraphs = formatTextWithLineNumbers(item.content_text || "");
+  const formattedParagraphs = splitProgrammingContent(item.content_text || "").flatMap(part =>
+    part.kind === "code" ? [part] : formatParagraphs(part.text).map(text => ({ ...part, text }))
+  );
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
@@ -85,14 +82,13 @@ export const ResourceViewerModal = ({ open, onClose, item, subjectColor = "#3B82
                     {/* Line Number Column */}
                     <div className="w-8 flex-shrink-0 text-right pt-0.5">
                       <span className="text-xs text-muted-foreground font-mono">
-                        {para.lineNumber}
+                        {1 + 5 * index}
                       </span>
                     </div>
                     {/* Paragraph Content */}
-                    <div className="flex-1">
-                      <p className="text-sm leading-relaxed text-foreground">
-                        {para.content}
-                      </p>
+                    <div className="min-w-0 flex-1">
+                      {para.kind === "code" ? <CodeBlock {...para} /> :
+                        <p className="text-sm leading-relaxed text-foreground">{para.text}</p>}
                     </div>
                   </div>
                 ))}

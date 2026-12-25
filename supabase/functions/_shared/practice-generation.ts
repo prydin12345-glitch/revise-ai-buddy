@@ -1,3 +1,6 @@
+import { questionPresentation } from "./question-presentation.ts";
+import { answerDisclosureDefects } from "./question-disclosure.ts";
+import { damagedProgram, proseOnly } from "./programming-content.ts";
 import { profileLanguageInstructions, useCurriculumStyle } from "./profile-language.ts";
 import { generateResponseFormats, responseProposalCaller, commitGeneratedResponses } from './response-generation.ts';
 import { responseFormatsEnabled } from './response-format-policy.ts';
@@ -132,6 +135,10 @@ export async function generateQuestionsInBackground(
     const physicsPracticeResult = (rows: any[]) => validateQuestionCandidates(rows, {
       physicsGeneration: true, scope: scopePhysics,
     });
+    const presentationIssue = (rows: any[], inserts?: unknown) => {
+      if (rows.some(row => damagedProgram(row.question_text ?? ""))) return "A program has missing line breaks or an incomplete code block.";
+      return answerDisclosureDefects(rows, inserts)[0]?.detail;
+    };
     const assertPhysicsPractice = (rows: any[]) => {
       if (!physicsGeneration) return;
       const result = physicsPracticeResult(rows);
@@ -226,7 +233,7 @@ export async function generateQuestionsInBackground(
         .gt('expires_at', new Date().toISOString())
         .single();
 
-      if (cached && isCacheEntryCompatible(cached as any, cacheParams) &&
+      if (cached && isCacheEntryCompatible(cached as any, cacheParams) && Array.isArray(cached.questions) && !presentationIssue(cached.questions) &&
           (!physicsGeneration || physicsPracticeResult(cached.questions as any[]).ok)) {
         assertBiologyPractice(cached.questions as any[], generationContext, setData.subtopics ?? []);
         console.log(`Cache HIT slot ${variationSlot} for key ${cacheKey} — skipping AI call`);
@@ -395,6 +402,7 @@ export async function generateQuestionsInBackground(
 
     // RESOURCE PACK SUPPORT - Extract and fetch linked resources if any
     let resourcePackContext = '';
+    let packItems: unknown[] = [];
     let hasResourcePack = false;
     
     if (setData.resource_pack_id && setData.resource_mode !== 'none') {
@@ -598,6 +606,7 @@ Extract all resources found. If the document appears to be a question paper rath
               console.warn('Failed to fetch resource items:', itemsError);
             } else if (resourceItems && resourceItems.length > 0) {
               hasResourcePack = true;
+              packItems = resourceItems;
               
               // Extract key entities (character names, places, etc.) from resources for validation
               const allResourceText = resourceItems.map((r: any) => r.content_text || '').join(' ');
@@ -1463,7 +1472,7 @@ ${resourcePackContext}
 ${NOTATION_RULES}
 
 CRITICAL OUTPUT RULES:
-1) Do not output markdown code fences.
+1) No markdown wrappers. Code fences belong only inside string fields for programming content.
 2) Do not output JSON as raw text in chat content. You will return data via the provided function call only.
 ${visualQuestionInstructions}
 ${NUCLEAR_EQUATION_COMPLETION_INSTRUCTIONS}
@@ -2106,7 +2115,7 @@ ${notesSection}`;
 
       const walk = (v: unknown, path: string) => {
         if (typeof v === 'string') {
-          if (v.includes('```')) issues.push({ path, issue: 'contains markdown fence' });
+          if (v.includes('```') && proseOnly(v).includes('```')) issues.push({ path, issue: 'contains markdown fence' });
           return;
         }
         if (Array.isArray(v)) {
@@ -2252,11 +2261,11 @@ ${difficulty === 'hard'
   ? 'Questions must be single-step recall or basic application, 1-2 marks each.'
   : 'Questions must be 2-4 step calculations or explanations, 2-4 marks each.'}
 
-Return valid JSON via the tool only. No markdown, no code blocks, no preamble.
+Return valid JSON via the tool only. No outer markdown wrapper or preamble.
 `.trim();
 
     const callAi = async (attempt: 0 | 1 | 2) => {
-      const sys = (attempt === 0 ? baseSystemPrompt : `${baseSystemPrompt} ${strictRetryPrompt}`) + "\n" + coursePracticeInstructions;
+      const sys = (attempt === 0 ? baseSystemPrompt : `${baseSystemPrompt} ${strictRetryPrompt}`) + "\n" + coursePracticeInstructions + "\n" + questionPresentation;
 
       // Reliability fallback chain (tuned for heavy diagram-config prompts like physics):
       // - Attempt 1: Gemini Flash with generous timeout (handles 15-question diagram batches)
@@ -2532,7 +2541,7 @@ Return valid JSON via the tool only. No markdown, no code blocks, no preamble.
         }
       }
 
-      // Enforce: no LaTeX/backslashes/non-ASCII in ANY string fields
+      // Reject stray response fences without rejecting a complete program in a field.
       const violations = findStringViolations({ ...parsed.data, questions: normalizedQuestions });
       if (violations.length) {
         console.error('String violations found:', violations.slice(0, 50));
@@ -3052,7 +3061,7 @@ Generate questions that are meaningfully different from all of the above.`;
         // Question-local versioned resources have already passed their own
         // contract; they are not references to the optional insert booklet.
         if (physicsGeneration) return true;
-        const text = String(q.question_text || '');
+        const text = proseOnly(String(q.question_text || ''));
         const refs = [...text.matchAll(/Figure\s+(\d+)/gi)].map((m) => m[1]);
         if (refs.length === 0) {
           if (PHANTOM_RE.test(text)) {
@@ -3118,7 +3127,7 @@ Generate questions that are meaningfully different from all of the above.`;
         };
       }
       
-      const questionTextRaw = q.question_text || '';
+      const questionTextRaw = proseOnly(q.question_text || '');
       const questionText = questionTextRaw.toLowerCase();
       
       // =====================================================================
@@ -4860,6 +4869,8 @@ Generate questions that are meaningfully different from all of the above.`;
     // Validate the actual saved representation after splitting, graph helpers
     // and leak cleanup, so later rewrites cannot bypass the initial AI gate.
     assertPhysicsPractice(questionsToInsert);
+    const issue = presentationIssue(questionsToInsert, [...practiceInsertFigures, ...packItems]);
+    if (issue) throw new Error(issue);
     if(interactiveResponses) {
       const converted=await generateResponseFormats(questionsToInsert,generationContext,responseProposalCaller(LOVABLE_API_KEY));
       console.log('[response-formats]',converted.report.join('; '));

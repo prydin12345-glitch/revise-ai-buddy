@@ -1,3 +1,5 @@
+import { TextWithCode } from '@/components/CodeBlock';
+import { containsCode } from '@/lib/programming-content';
 import { useId } from 'react';
 import { parseResponseDefinition, parseResponseEnvelope, isResponseNumberDraft, type ResponseDefinition, type ResponseEnvelope, type InputField } from '@/lib/response-contract';
 import { emptyResponse } from '@/lib/response-marking';
@@ -35,7 +37,7 @@ export function ResponseInput({ questionId, definition, value, onChange, disable
           <input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={checked}
             disabled={disabled || (!checked && d.maxSelections > 1 && selected.length >= d.maxSelections)}
             onChange={() => change({...response,value:{selectedIds:checked ? selected.filter(id => id !== option.id) : d.maxSelections === 1 ? [option.id] : [...selected,option.id]}})} />
-          <span>{option.label}</span>
+          <span className="min-w-0"><TextWithCode text={option.label} /></span>
         </label>;
       })}
       <p id={`${htmlId}-count`} role="status" className="text-sm text-muted-foreground">{selected.length} of {d.maxSelections} selected</p>
@@ -45,12 +47,12 @@ export function ResponseInput({ questionId, definition, value, onChange, disable
     <legend className="mb-2 font-medium">Tick the correct cells in each row.</legend>
     <p className="text-sm text-muted-foreground">{d.minPerRow === d.maxPerRow ? `Select ${d.maxPerRow} per row.` : `Select up to ${d.maxPerRow} per row.`}{d.minPerRow === 0 ? ' Use “None” if no cells apply to a row.' : ''}</p>
     <div className="overflow-x-auto rounded-md border border-border" tabIndex={0} role="region" aria-label="Answer grid">
-      <table className="w-full border-collapse text-sm"><thead><tr><th scope="col" className="p-3 text-left">Property</th>{d.columns.map(column => <th scope="col" key={column.id} className="min-w-24 border-l border-border p-3">{column.label}</th>)}</tr></thead>
+      <table className="w-full border-collapse text-sm"><thead><tr><th scope="col" className="p-3 text-left">Property</th>{d.columns.map(column => <th scope="col" key={column.id} className="min-w-24 border-l border-border p-3"><TextWithCode text={column.label} /></th>)}</tr></thead>
         <tbody>{d.rows.map(row => {
           const selected = response.value.rows[row.id] ?? [];
           const update = (ids: string[]) => change({...response,value:{rows:{...response.value.rows,[row.id]:ids}}});
           return <tr key={row.id} className="border-t border-border"><th scope="row" className="min-w-36 p-3 text-left font-medium">
-            {row.label}{d.minPerRow === 0 && <button type="button" aria-label={`No selections: ${row.label}`} aria-pressed={row.id in response.value.rows && !selected.length} disabled={disabled} onClick={() => update([])} className="ml-2 min-h-11 rounded border border-border px-2 text-xs font-normal aria-pressed:bg-accent">None</button>}
+            <TextWithCode text={row.label} />{d.minPerRow === 0 && <button type="button" aria-label={`No selections: ${row.label}`} aria-pressed={row.id in response.value.rows && !selected.length} disabled={disabled} onClick={() => update([])} className="ml-2 min-h-11 rounded border border-border px-2 text-xs font-normal aria-pressed:bg-accent">None</button>}
           </th>{d.columns.map(column => {
             const checked = selected.includes(column.id);
             return <td key={column.id} className="border-l border-border text-center"><label className="flex min-h-12 min-w-12 items-center justify-center p-2">
@@ -65,11 +67,30 @@ export function ResponseInput({ questionId, definition, value, onChange, disable
       const fieldValue = response.value.fields[field.id] ?? '';
       const update = (next: string) => change({...response,value:{fields:{...response.value.fields,[field.id]:next}}});
       const props = { id:`${htmlId}-${field.id}`, 'aria-label':field.label, 'aria-required':field.required, disabled, value:fieldValue, className:`${inputClass} ${inline ? 'mx-1 my-1 inline-block max-w-full align-baseline' : 'block w-full'}` };
-      return field.input === 'select' ? <select {...props} onChange={e => update(e.target.value)}><option value="">Choose…</option>{field.options!.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select>
-        : <input {...props} type="text" inputMode={field.input === 'number' ? 'decimal' : 'text'} maxLength={5000} size={inline ? 12 : undefined} onChange={e => {if(field.input !== 'number' || isResponseNumberDraft(e.target.value))update(e.target.value);}} />;
+      if (field.input === 'select') {
+        // Native options collapse newlines. Keep the stable IDs and let the
+        // student read the complete labelled alternatives next to the list.
+        const options = field.options!;
+        const multiline = options.some(option => containsCode(option.label));
+        const description = multiline ? props.id + '-options' : undefined;
+        return <>
+          {multiline && <span id={description} className="block space-y-2">
+            {options.map((option, index) => <span key={option.id} className="block">
+              <strong>Option {index + 1}</strong> <TextWithCode text={option.label} />
+            </span>)}
+          </span>}
+          <select {...props} aria-describedby={description} onChange={e => update(e.target.value)}>
+            <option value="">Choose…</option>
+            {options.map((option, index) => <option key={option.id} value={option.id}>
+              {multiline ? `Option ${index + 1}` : option.label}
+            </option>)}
+          </select>
+        </>;
+      }
+      return <input {...props} type="text" inputMode={field.input === 'number' ? 'decimal' : 'text'} maxLength={5000} size={inline ? 12 : undefined} onChange={e => {if(field.input !== 'number' || isResponseNumberDraft(e.target.value))update(e.target.value);}} />;
     };
-    return d.kind === 'cloze' ? <div className="whitespace-pre-wrap text-base leading-loose" aria-label="Complete the paragraph">{d.segments.map((segment,index) => 'text' in segment ? <span key={index}>{segment.text}</span> : <span key={segment.blankId}>{fieldInput(d.fields.find(field => field.id === segment.blankId)!,true)}</span>)}</div>
-      : <div className="space-y-4">{d.fields.map(field => <div key={field.id}><label className="mb-1 block font-medium" htmlFor={`${htmlId}-${field.id}`}>{field.label}</label>{fieldInput(field,false)}</div>)}</div>;
+    return d.kind === 'cloze' ? <div className="whitespace-pre-wrap text-base leading-loose" aria-label="Complete the paragraph">{d.segments.map((segment,index) => 'text' in segment ? <span key={index}><TextWithCode text={segment.text} /></span> : <span key={segment.blankId}>{fieldInput(d.fields.find(field => field.id === segment.blankId)!,true)}</span>)}</div>
+      : <div className="space-y-4">{d.fields.map(field => <div key={field.id}><label className="mb-1 block font-medium" htmlFor={`${htmlId}-${field.id}`}><TextWithCode text={field.label} /></label>{fieldInput(field,false)}</div>)}</div>;
   }
   throw new Error('Unsupported response input');
 }

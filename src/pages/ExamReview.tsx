@@ -1,3 +1,4 @@
+import { scrubOptionText } from "@/components/quiz/types";
 import { PaperLanguageResult, type LanguageResult } from "@/components/exams/PaperLanguageResult";
 import {releasedMcqKeyIndex} from '@/lib/mcq-review-key';
 import {OcrUnifiedPaperLabel} from '@/components/exams/OcrUnifiedPaperLabel';
@@ -83,11 +84,6 @@ interface Submission {
   total_marks: number;
   time_taken_seconds: number;
   status?: string;
-}
-
-// ── Helper: strip leading letter prefixes from option text ──────────────────
-function scrubOptionText(text: string): string {
-  return text.replace(/^[A-Da-d][.)]\s*/, '').trim();
 }
 
 // ── Helper: resolve MCQ letter to full option text ──────────────────────────
@@ -832,7 +828,7 @@ const ExamReview = () => {
                         return (
                           <div key={idx} className={optClass}>
                             <span className="font-semibold shrink-0 w-6">{label})</span>
-                            <span className="flex-1"><MathRenderer content={optText} hasMath={!!question.has_math} inline /></span>
+                            <span className="min-w-0 flex-1"><MathRenderer content={optText} hasMath={!!question.has_math} inline /></span>
                             {showMarking && studentSelected && !isCorrectOpt && (
                               <XCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
                             )}

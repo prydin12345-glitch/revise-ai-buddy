@@ -1,4 +1,5 @@
 import { assembleQuestionText, coerceMcqOptions, hasAssessedTask, normalizeRepairPart, validateQuestionCandidates, referencesResource } from './question-contract-validator.ts';
+import { protectProgrammingContent, proseOnly } from './programming-content.ts';
 import { resolveQuestionResources, isResourceChart } from './question-resources.ts';
 import type { BiologyScope } from './gcse-biology-scope.ts';
 import { canonicalMcqAnswer, isMcqType, readQuestionTask } from './model-question-normalization.ts';
@@ -42,7 +43,7 @@ const readRepairTask = (part: any, originalText = '', mode: RepairMode = 'task_o
   // no separate task field. Take the final paragraph that is itself a genuine
   // assessed instruction; background-only text still fails the gate.
   if (mode === 'full_group' && text) {
-    const paragraphs = text.split(/\n\s*\n|\n/).map((p: string) => p.trim()).filter(Boolean);
+    const paragraphs = proseOnly(text).split(/\n\s*\n|\n/).map((p: string) => p.trim()).filter(Boolean);
     for (let i = paragraphs.length - 1; i >= 0; i--) {
       if (hasAssessedTask(paragraphs[i])) return paragraphs[i];
     }
@@ -120,10 +121,10 @@ export function analyseGroupRepair(
     let candidate: any;
     if (mode === 'task_only') {
       const originalText = rowText;
-      const flat = (value: string) => value.replace(/\s+/g, ' ').trim();
+      const flat = (value: string) => protectProgrammingContent(value, s => s.replace(/\s+/g, ' ').trim());
       const contextChanged = typeof part.context === 'string' && part.context.trim() && flat(part.context) !== flat(originalText);
       const textChanged = typeof part.question_text === 'string' && part.question_text.trim()
-        && ![flat(originalText), flat(`${originalText} ${task}`)].includes(flat(part.question_text));
+        && ![flat(originalText), flat(`${originalText}\n\n${task}`)].includes(flat(part.question_text));
       const resourceChanged = ['diagram_config', 'chart_data', 'diagramConfig', 'table_data'].some(field =>
         part[field] !== undefined && part[field] !== null && stable(part[field]) !== stable(row[field]));
       const emitsChoices = ['options', 'choices', 'answer_options', 'mcq_options', 'answers'].some(field => part[field] != null);

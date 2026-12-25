@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
+import { protectProgrammingContent, proseOnly } from '@/lib/programming-content';
 
 // Enhanced TableGridData with support for both toggle and input cells
 export interface TableGridColumn {
@@ -66,6 +67,7 @@ interface TableGridQuestionProps {
 
 // Parse markdown table to TableGridData
 export function parseMarkdownToTableGrid(content: string): TableGridData | null {
+  content = proseOnly(content);
   const lines = content.split('\n').filter(line => line.trim());
   
   // Find markdown table lines (lines with |)
@@ -175,6 +177,10 @@ export function isTickXTable(content: string): boolean {
 
 // Extract the text portion before the table
 export function extractTextBeforeTable(content: string): string {
+  return protectProgrammingContent(content, extractProseBeforeTable);
+}
+
+function extractProseBeforeTable(content: string): string {
   const lines = content.split('\n');
   const nonTableLines: string[] = [];
   

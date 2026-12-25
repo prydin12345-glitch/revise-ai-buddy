@@ -4,6 +4,8 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import DOMPurify from 'dompurify';
 import { normalizeMathText } from '@/lib/math-text';
+import { splitProgrammingContent } from '@/lib/programming-content';
+import { CodeBlock } from '@/components/CodeBlock';
 import { resolveQuestionResources, type ResourceQuestion } from '@/lib/question-resources';
 
 interface MathRendererProps {
@@ -279,9 +281,23 @@ export function MathRenderer({ content, latex, hasMath, question, className = ""
     </div>;
   }
   // Ensure content is always a string using robust coercion
-  const safeContent = normalizeMathText(question
+  const raw = question
     ? resolveQuestionResources({ ...question, question_text: ensureString(content) }).text
-    : ensureString(content));
+    : ensureString(content);
+  const chunks = splitProgrammingContent(raw);
+  if (chunks.some(chunk => chunk.kind === 'code')) {
+    const Wrapper = inline ? 'span' : 'div';
+    return <Wrapper className={`min-w-0 max-w-full ${className}`}>
+      {chunks.map((chunk, index) => chunk.kind === 'code'
+        ? <CodeBlock key={index} {...chunk} inline={inline} />
+        : chunk.text.trim() && <FormattedText key={index} content={chunk.text} inline={inline} />)}
+    </Wrapper>;
+  }
+  return <FormattedText content={raw} latex={latex} hasMath={hasMath} className={className} inline={inline} />;
+}
+
+function FormattedText({ content, latex, hasMath, className = "", inline }: MathRendererProps) {
+  const safeContent = normalizeMathText(content);
   // First remove any standalone "Marks: n" lines
   const contentWithoutMarks = removeMarksLine(safeContent);
   

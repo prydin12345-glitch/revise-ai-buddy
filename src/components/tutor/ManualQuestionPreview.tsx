@@ -30,11 +30,11 @@ export function ManualQuestionPreview({
     <div className="space-y-4">
       {/* Question header */}
       <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3 flex-1">
+        <div className="flex min-w-0 items-start gap-3 flex-1">
           <span className="flex-shrink-0 flex items-center justify-center h-7 w-7 rounded-full bg-primary/15 text-primary text-sm font-bold">
             {questionNumber}
           </span>
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <MathRenderer content={questionText} hasMath={/\$[^$]+\$/.test(questionText)} />
           </div>
         </div>

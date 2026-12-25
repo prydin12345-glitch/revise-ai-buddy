@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { containsCode } from "@/lib/programming-content";
+import { MathRenderer } from "@/components/MathRenderer";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
@@ -305,12 +307,13 @@ export default function EditExam() {
                         </TableCell>
                         <TableCell>
                           {isPublished ? (
-                            <p className="text-sm line-clamp-2">{question.question_text}</p>
+                            containsCode(question.question_text) ? <MathRenderer content={question.question_text} /> :
+                              <p className="text-sm line-clamp-2">{question.question_text}</p>
                           ) : (
                             <Textarea
                               value={question.question_text}
                               onChange={(e) => handleUpdateQuestion(question.id, "question_text", e.target.value)}
-                              className="min-h-[60px] text-sm"
+                              className={containsCode(question.question_text) ? 'font-mono [tab-size:4] text-sm' : 'min-h-[60px] text-sm'}
                             />
                           )}
                         </TableCell>

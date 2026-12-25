@@ -42,6 +42,7 @@ import type { ResourcePack, ResourceItem } from "@/components/practice/ResourceP
 import { ResourceViewerModal } from "@/components/exam/ResourceViewerModal";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { QuestionOptionsMenu } from "@/components/quiz/QuestionOptionsMenu";
+import { scrubOptionText, stripInlineMCQOptions } from "@/components/quiz/types";
 import { MathRenderer, ensureString } from "@/components/MathRenderer";
 import { QuizQuestionErrorBoundary } from "@/components/quiz/QuizQuestionErrorBoundary";
 import { MathInsertKeypad } from "@/components/quiz/MathInsertKeypad";
@@ -123,32 +124,6 @@ function getAnswerBoxHeight(marks: number, isMath: boolean, mobile = false): str
   if (marks <= 7) return 'min-h-[300px]';
   return 'min-h-[400px]';
 }
-
-// Strip inline MCQ options (A), B), C), D)) from question text for student view
-// This prevents duplication when the UI also renders interactive option buttons
-const stripInlineMCQOptions = (text: string, questionType: string): string => {
-  if (questionType !== 'mcq') return text;
-  
-  let cleanedText = text;
-  
-  // Pattern 1: Options on separate lines starting with A) or A.
-  // Matches from the first standalone A) or A. option line to end
-  const lineOptionsPattern = /(?:\n|^)\s*A[).]\s+[\s\S]*$/i;
-  
-  // Pattern 2: Options all inline (A) ... B) ... C) ... D) ...)
-  const inlineOptionsPattern = /\s+A[).]\s+.+?\s+B[).]\s+.+?\s+C[).]\s+.+?\s+D[).]\s+.+$/i;
-  
-  // Try inline pattern first (more specific)
-  if (inlineOptionsPattern.test(cleanedText)) {
-    cleanedText = cleanedText.replace(inlineOptionsPattern, '').trim();
-  } 
-  // Then try line-by-line pattern
-  else if (lineOptionsPattern.test(cleanedText)) {
-    cleanedText = cleanedText.replace(lineOptionsPattern, '').trim();
-  }
-  
-  return cleanedText;
-};
 
 interface Question extends ResponseQuestionView {
   id: string;
@@ -2711,10 +2686,10 @@ const ExamInProgress = () => {
                                 } : undefined}
                               >
                                 <RadioGroupItem value={optionLetter} id={`${question.id}-${idx}`} />
-                                <Label htmlFor={`${question.id}-${idx}`} className="flex-1 cursor-pointer text-base sm:text-lg">
+                                <Label htmlFor={`${question.id}-${idx}`} className="min-w-0 flex-1 cursor-pointer text-base sm:text-lg">
                                   <span className="font-medium mr-2">{optionLetter})</span>
                                   <MathRenderer 
-                                    content={option.replace(/^[A-Da-d][.)]\s*/, '')} 
+                                    content={scrubOptionText(option)}
                                     hasMath={question.has_math}
                                     inline={true}
                                   />

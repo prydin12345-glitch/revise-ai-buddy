@@ -1,3 +1,5 @@
+import { programmingBlocks } from './programming-content.ts';
+
 /**
  * Post-processing utilities for generated practice questions.
  * Handles question type remapping, validation, and table grid fixes.
@@ -144,13 +146,18 @@ export function splitMultiPartQuestions(questions: any[]): any[] {
       // answer to part (a)" inside part (c) don't break detection.
       // The sequence may start at (a) or (b) — the AI sometimes keeps part (a)
       // implicit in the stem and only marks later parts.
+      // Function calls such as f(a) and f(b) are not question boundaries.
+      const blocks = programmingBlocks(text);
       let markers: Array<{ letter: string; index: number }> = [];
       for (const startLi of [0, 1]) {
         const found: Array<{ letter: string; index: number }> = [];
         let searchFrom = 0;
         for (let li = startLi; li < 8; li++) {
           const letter = String.fromCharCode(97 + li); // a, b, c...
-          const idx = text.indexOf(`(${letter})`, searchFrom);
+          let idx = text.indexOf(`(${letter})`, searchFrom);
+          for (const {start, end} of blocks) {
+            if (idx >= start && idx < end) idx = text.indexOf(`(${letter})`, end);
+          }
           if (idx === -1) break;
           found.push({ letter, index: idx });
           searchFrom = idx + 3;
