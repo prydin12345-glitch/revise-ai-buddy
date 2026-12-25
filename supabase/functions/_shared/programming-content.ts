@@ -10,7 +10,7 @@ const fence = /^[ \t]*(`{3,}|~{3,})[ \t]*([\w.+#-]*)[ \t]*$/;
 // Legacy plain text. Prefer missing a snippet to interpreting a derivation,
 // indented paragraph, or bullet list as code. Require multiple lines plus a
 // block header or executable statements, not indentation or '=' on its own.
-const blockStart = /^(?:(?:async\s+)?(?:def|fn|func|function|class|procedure|subroutine)\s+[\w$]+[^=]*[:{]|(?:for |if |while |switch ?).+[:{]|[\w$ .:*<>]+\([^)]*\)\s*\{|(?:const|let|var)\s+\w+\s*=.*\{)\s*(?:#.*|\/\/.*)?$/i;
+const blockStart = /^(?:(?:async\s+)?(?:def|fn|func|function|class|procedure|subroutine)\s+[\w$]+(?:\s*\(.*\))?\s*[:{]|for\s+\w+\s+in\s+.+:|(?:if|while)\s+(?:\w+|.+[<>=!].+):|[\w$ .:*<>]+\([^)]*\)\s*\{|(?:const|let|var)\s+\w+\s*=.*\{)\s*(?:#.*|\/\/.*)?$/i;
 const statement = /^(?:(?:import|from|return|yield|const|let|var|print|output|input|end(?:if|for|while|function)?|else|elif|except)\b|(?:[\w$.]+\s*\(|[\w$.]+\s*(?:=|<-|:=|←))|[{}]|#|\/\/)/;
 const signal = /^(?:import |from \S+ import |(?:const|let|var) \w+\s*=|(?:print|console\.log|printf|println|input)\(|[\w.]+\(.*\);|(?:OUTPUT|INPUT)\s+)/;
 

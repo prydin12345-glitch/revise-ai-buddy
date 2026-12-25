@@ -70,13 +70,14 @@ function resultOf(row: CandidatePart): Result | undefined {
 
 // Keep column/series names beside values. Never scan arbitrary JSON, hidden
 // solutions, layout coordinates, point IDs, or marking metadata as public text.
-function resourceText(source: unknown, out: string[], level = 0) {
+type PublicStatement = { text: string; measurement?: boolean };
+function resourceText(source: unknown, out: PublicStatement[], level = 0) {
   if (level > 9 || source == null) return;
   if (typeof source === "string") {
     if (!level && /^\s*[[{]/.test(source)) {
       try { resourceText(JSON.parse(source), out, level+1); return; } catch { /* plain text */ }
     }
-    out.push(source);
+    out.push({ text: source });
     if (level < 5 && /<table|\|/i.test(source)) {
       for (const {table} of embeddedTables(source)) resourceText(table, out, level+1);
     }
@@ -87,15 +88,15 @@ function resourceText(source: unknown, out: string[], level = 0) {
     const headers = item.headers ?? item.columns;
     if (Array.isArray(headers) && Array.isArray(item.rows)) {
       for (const row of item.rows) if (Array.isArray(row)) {
-        row.forEach((value,i) => out.push(`${headers[i] ?? ""} = ${value}${i ? " " + row[0] : ""}`));
-        if (row.length === 2) out.push(`${row[0]} = ${row[1]}`);
+        row.forEach((value,i) => out.push({ text: `${headers[i] ?? ""} = ${value}`, measurement: true }));
+        if (row.length === 2) out.push({ text: `${row[0]} = ${row[1]}`, measurement: true });
       }
     }
     if (typeof item.label === "string") {
       const values = Array.isArray(item.data) ? item.data : [item.value];
       for (const val of values) {
         const n = val?.y ?? val;
-        if (typeof n === "number" || typeof n === "string") out.push(`${item.label} = ${n}`);
+        if (typeof n === "number" || typeof n === "string") out.push({ text: `${item.label} = ${n}`, measurement: true });
       }
     }
     for (const field of ["label","labels","text","title","caption","description","annotations","elements","nodes","edges","points",
@@ -117,7 +118,8 @@ function namesPart(prefix: string, n: string, sibling: boolean) {
   });
 }
 
-function reveals(result: Result, visible: string, n: string, sibling: boolean) {
+function reveals(result: Result, surface: PublicStatement, n: string, sibling: boolean) {
+  const visible = surface.text;
   const { task, numeric, value, symbols } = result;
   const hits = numeric ? [...visible.matchAll(quantities)].filter(m => number(m[0]) === value)
     : [...visible.matchAll(new RegExp(`(?<![\\p{L}])${value}(?![\\p{L}])`, "gu"))];
@@ -127,6 +129,9 @@ function reveals(result: Result, visible: string, n: string, sibling: boolean) {
     const named = namesPart(prefix, n, sibling);
     if (named && (reference.test(prefix) || assigned.test(prefix))) return true;
     if (!assigned.test(prefix) || readingTask.test(task)) continue;
+    // A table cell or plotted point can be exactly what the student must
+    // read. Only infer disclosure from raw data for a computed target.
+    if (surface.measurement && !/\b(?:calcul\w*|compute|determin\w*|derive|work out|find|deduir\w*|hallar|deducir)\b/.test(task)) continue;
     const label = prefix.replace(assigned, "").split(/[,;]\s+/).at(-1)!.trim();
     // In "estimate the cost of 7 items" the number counts the items,
     // even when the preceding instruction also references a result of 7.
@@ -156,18 +161,18 @@ function reveals(result: Result, visible: string, n: string, sibling: boolean) {
   return false;
 }
 
-type Surface = { index: number; text: string; location: string };
+type Surface = PublicStatement & { index: number; location: string };
 const group = (row: CandidatePart) => String(row.root_question_number ?? row.parent_question_number ??
   String(row.question_number ?? "").match(/^Q?(\d+)/i)?.[1] ?? "");
 
 export function answerDisclosureDefects(rows: CandidatePart[], shared?: unknown): QuestionDefect[] {
   const surfaces: Surface[] = [];
   const add = (index: number, location: string, values: unknown[]) => {
-    const strings: string[] = [];
+    const strings: PublicStatement[] = [];
     for (const value of values) resourceText(value, strings);
-    for (const s of strings) {
-      const text = normalize(proseOnly(s));
-      if (text) surfaces.push({index, text, location});
+    for (const statement of strings) {
+      const text = normalize(proseOnly(statement.text));
+      if (text) surfaces.push({...statement, index, text, location});
     }
   };
   rows.forEach((r, i) => {
@@ -183,7 +188,7 @@ export function answerDisclosureDefects(rows: CandidatePart[], shared?: unknown)
     for (const surface of surfaces) {
       const j = surface.index;
       if (j === i && surface.location === "question") continue;
-      if (!reveals(result, surface.text, n, j >= 0 && !!group(row) && group(row) === group(rows[j]))) continue;
+      if (!reveals(result, surface, n, j >= 0 && !!group(row) && group(row) === group(rows[j]))) continue;
       // Rewrite the offending group. A frozen insert cannot be rewritten, so
       // choose a task which is not already solved by the supplied material.
       const target = j < 0 ? i : j;

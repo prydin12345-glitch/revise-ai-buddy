@@ -128,3 +128,11 @@ it('distinguishes readings from results, and does not mistake a new quantity aft
     diagram_config:{datasets:[{label:'Stock',data:[{x:0,y:180},{x:1,y:80},{x:2,y:260}]}]}};
   expect(answerDisclosureDefects([stock])).toEqual([]);
 });
+
+it('accepts an MCQ that needs a measurement and still stops an explicit key for it', () => {
+  const reading = { ...first, question_type:'mcq', question_text:'Which volume was measured at 10 s?',
+    options:['1 mL','2 mL','3 mL','4 mL'], correct_answer:'2 mL',
+    diagram_config:{headers:['Time','Volume'],rows:[[0,0],[10,2],[20,4]]} };
+  expect(answerDisclosureDefects([reading])).toEqual([]);
+  expect(answerDisclosureDefects([reading], [{caption:'Answer to Q3(a) = 2 mL'}])).toHaveLength(1);
+});

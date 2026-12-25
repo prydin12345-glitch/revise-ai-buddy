@@ -120,6 +120,10 @@ it("requests existing repair for unmistakably broken programs without guessing m
 it("does not turn adjacent expressions and indented prose into a program", () => {
   const text = "Given the function f(x)\nf(x) = x^2\ng(x) = x + 3\n\n    Explain its domain.";
   expect(splitProgrammingContent(text)).toEqual([{kind:"text",text}]);
+  const intro = "For a function defined by:\nf(x) = x^2\n    calculate f(3).";
+  expect(splitProgrammingContent(intro)).toEqual([{kind:"text",text:intro}]);
+  const program = "def transform(x, power=2):\n    return x**power";
+  expect(splitProgrammingContent(program)).toMatchObject([{kind:"code",text:program}]);
 });
 
 it("accepts a program inside the practice tool JSON on the first attempt and keeps plot() as code", async () => {
