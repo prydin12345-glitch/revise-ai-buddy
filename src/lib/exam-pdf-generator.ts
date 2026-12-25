@@ -3,7 +3,7 @@ import {isGenericPlan} from '../../supabase/functions/_shared/profile-template';
 import {coerceMcqOptions,mcqComparable} from '../../supabase/functions/_shared/model-question-normalization';
 import {needsCircuitTopology} from '../../supabase/functions/_shared/physics-resource-validation';
 import {drawResponsePDF} from './response-pdf';
-import {responseKeyLines, type ResponseQuestionView} from './response-view';
+import {responseFragment, responseKeyLines, type ResponseQuestionView} from './response-view';
 import {OCR_ALEVEL_BIOLOGY_ID} from '@/lib/assessment-tier';
 import {readBiologyEssay,isBiologyEssayResource,formatBiologyEssayKey} from '@/lib/biology-essay';
 import { gatewaySectionHeading, biologyResponseNotice, biologyPaperDisplay, ocrUnifiedPaperLabel, edexcelBiologyBPaperLabel } from "@/lib/biology-paper-display";
@@ -17,6 +17,8 @@ import { isBiologyDiagram, savedBiologyDiagram } from '@/lib/biology-assessment-
 import { resolveAssessmentPhysicsFigure, rawPhysicsFigure } from '@/lib/physics-assessment-figure';
 import { isPhysicsDiagramType } from '../../supabase/functions/_shared/physics-diagram-contract';
 import { readPublicGuidedStimulus } from '../../supabase/functions/_shared/guided-stimulus';
+import { protectProgrammingContent, proseOnly } from './programming-content';
+import { drawPDFLine, wrapPDFContent } from './pdf-programming';
 import { normalisePlainNotation } from '../../supabase/functions/_shared/plain-notation';
 import { drawPDFNotation, measurePDFNotation, wrapPDFNotation } from './pdf-notation';
 import type { PlanChoiceSection } from '../../supabase/functions/_shared/paper-contract-types';
@@ -340,24 +342,42 @@ function parseEmbeddedMCQOptions(questionText: string): { cleanText: string; opt
   return options.length >= 3 ? { cleanText, options } : { cleanText: questionText, options: [] };
 }
 
+// Pipes, lettered labels and punctuation are literal inside programs. Run
+// legacy embedded table and option extraction on the prose segments only.
+function parseQuestionBody(value: string) {
+  let table: ReturnType<typeof extractEmbeddedTable> | undefined;
+  let options: ReturnType<typeof parseEmbeddedMCQOptions>['options'] = [];
+  const text = protectProgrammingContent(value, prose => {
+    const extracted = table ? undefined : extractEmbeddedTable(prose);
+    if (extracted?.tableData) table = extracted;
+    const body = extracted?.cleanText ?? prose;
+    if (options.length) return body;
+    const parsed = parseEmbeddedMCQOptions(body);
+    options = parsed.options;
+    return parsed.cleanText;
+  });
+  return { text, table, options };
+}
+
 // ============= Normalize MCQ options =============
 type NormalizedMCQOption = { label: string; text: string };
 function normalizeMCQOptions(rawOptions: unknown): NormalizedMCQOption[] {
   if (!rawOptions) return [];
+  const trimOption = (value: string) => protectProgrammingContent(value, s => s.trim());
   const labels = ["A", "B", "C", "D", "E"];
   if (Array.isArray(rawOptions)) {
     if (rawOptions.every(o => typeof o === "string")) {
-      return (rawOptions as string[]).map((text, idx) => ({ label: labels[idx] ?? String.fromCharCode(65 + idx), text: String(text ?? "").trim() })).filter(o => o.text.length > 0);
+      return (rawOptions as string[]).map((text, idx) => ({ label: labels[idx] ?? String.fromCharCode(65 + idx), text: trimOption(text) })).filter(o => o.text.length > 0);
     }
     if (rawOptions.every(o => typeof o === "object" && o !== null)) {
-      return (rawOptions as any[]).map(o => ({ label: String(o?.label ?? o?.option ?? "").trim(), text: String(o?.text ?? o?.value ?? o?.statement ?? "").trim() })).filter(o => o.label.length > 0 && o.text.length > 0);
+      return (rawOptions as any[]).map(o => ({ label: String(o?.label ?? o?.option ?? "").trim(), text: trimOption(String(o?.text ?? o?.value ?? o?.statement ?? "")) })).filter(o => o.label.length > 0 && o.text.length > 0);
     }
     return [];
   }
   if (typeof rawOptions === "object") {
     const obj = rawOptions as Record<string, unknown>;
     const out: NormalizedMCQOption[] = [];
-    for (const label of labels) { const v = obj[label]; if (typeof v === "string" && v.trim()) out.push({ label, text: v.trim() }); }
+    for (const label of labels) { const v = obj[label]; if (typeof v === "string" && v.trim()) out.push({ label, text: trimOption(v) }); }
     return out;
   }
   return [];
@@ -924,7 +944,7 @@ export async function generateExamPDF(
     }
     if (rows.length === 0) return y;
 
-    rows = rows.map(row => row.map(cell => inBooklet ? cell.replace(/[\r\n]+/g, ' ') : cleanLatexForPDF(cell)));
+    const cleanCell = (value: string) => inBooklet ? value.replace(/[\r\n]+/g, ' ') : cleanLatexForPDF(value);
 
     const maxCols = Math.max(...rows.map(r => r.length));
     const minimumRowHeight = 12;
@@ -937,7 +957,7 @@ export async function generateExamPDF(
       for (const [index, row] of rows.entries()) {
         doc.setFont('helvetica', index === 0 ? 'bold' : 'normal');
         doc.setFontSize(fontSize);
-        const text = row[j] ?? '';
+        const text = cleanCell(row[j] ?? '');
         const width = inBooklet ? measurePDFNotation(doc, text) : measureMathText(doc, text, fontSize);
         maxW = Math.max(maxW, width + cellPadding * 2);
       }
@@ -960,8 +980,14 @@ export async function generateExamPDF(
 
     if (caption) {
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10); setColor(COLORS.primary);
-      for (const line of wrapMathText(doc, cleanLatexForPDF(caption), maxTW, 10)) {
-        renderMathText(doc, line, x, currentY, 10, COLORS.primary); currentY += LINE_HEIGHT;
+      const lines = wrapPDFContent(doc, caption, maxTW, prose => wrapMathText(doc, cleanLatexForPDF(prose), maxTW, 10));
+      for (const line of lines) {
+        if (currentY > A4_HEIGHT - FOOTER_HEIGHT - 15) {
+          addNewPage(); drawPageHeader(); currentY = yPosition;
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(10); setColor(COLORS.primary);
+        }
+        drawPDFLine(doc, line, x, currentY, prose => renderMathText(doc, prose, x, currentY, 10, COLORS.primary));
+        currentY += LINE_HEIGHT;
       }
       currentY += 4;
     }
@@ -969,9 +995,12 @@ export async function generateExamPDF(
     const measureRow = (row: string[], isHeader: boolean) => {
       doc.setFont('helvetica', isHeader ? 'bold' : 'normal');
       doc.setFontSize(fontSize);
-      const cellLines = colWidths.map((width, j) => inBooklet
-        ? wrapPDFNotation(doc, row[j] ?? '', width - cellPadding * 2)
-        : wrapMathText(doc, row[j] ?? '', width - cellPadding * 2, fontSize));
+      const cellLines = colWidths.map((width, j) => {
+        const inner = width - cellPadding * 2;
+        return wrapPDFContent(doc, row[j] ?? '', inner, prose => inBooklet
+          ? wrapPDFNotation(doc, cleanCell(prose), inner)
+          : wrapMathText(doc, cleanCell(prose), inner, fontSize));
+      });
       return { cellLines, rowHeight: Math.max(minimumRowHeight, ...cellLines.map(lines => lines.length * rowLineHeight + 2 * cellPadding)) };
     };
     const drawRow = ({ cellLines, rowHeight }: ReturnType<typeof measureRow>, isHeader: boolean) => {
@@ -988,10 +1017,9 @@ export async function generateExamPDF(
         doc.setFontSize(fontSize);
         cellLines[j].forEach((line, index) => {
           const baseline = rowY + cellPadding + 3 + index * rowLineHeight;
-          if (inBooklet) {
-            setColor(COLORS.primary);
-            drawPDFNotation(doc, line, cellX + cellPadding, baseline);
-          } else renderMathText(doc, line, cellX + cellPadding, baseline, fontSize, COLORS.primary);
+          setColor(COLORS.primary);
+          drawPDFLine(doc, line, cellX + cellPadding, baseline, inBooklet ? undefined :
+            text => renderMathText(doc, text, cellX + cellPadding, baseline, fontSize, COLORS.primary));
         });
         cellX += cw;
       }
@@ -1082,13 +1110,21 @@ export async function generateExamPDF(
   };
 
   // ============= Render question text lines =============
-  const renderQuestionLines = (text: string, x: number, startY: number, maxWidth: number): number => {
-    const lines = wrapMathText(doc, text, maxWidth, 10);
+  const renderQuestionLines = (text: string, x: number, startY: number, maxWidth: number, blankMarks?: number): number => {
+    doc.setFontSize(10);
+    const lines = wrapPDFContent(doc, text, maxWidth, prose => {
+      const cleaned = cleanLatexForPDF(prose);
+      return blankMarks !== undefined && hasFillInBlanks(cleaned) ? [cleaned] : wrapMathText(doc, cleaned, maxWidth, 10);
+    });
     let curY = startY;
     for (const line of lines) {
       if (curY > A4_HEIGHT - FOOTER_HEIGHT - 15) { addNewPage(); drawPageHeader(); curY = yPosition; }
-      doc.setFont("helvetica", "normal");
-      renderMathText(doc, line || '', x, curY, 10, COLORS.primary);
+      if (blankMarks !== undefined && typeof line === 'string' && hasFillInBlanks(line)) {
+        curY = renderTextWithBlanks(line, x, curY, maxWidth, blankMarks);
+        continue;
+      }
+      doc.setFont("helvetica", "normal"); doc.setFontSize(10); setColor(COLORS.primary);
+      drawPDFLine(doc, line, x, curY, prose => renderMathText(doc, prose, x, curY, 10, COLORS.primary));
       curY += LINE_HEIGHT;
     }
     return curY;
@@ -1100,12 +1136,12 @@ export async function generateExamPDF(
     const print = (text: string, size = 10, style = 'normal') => {
       doc.setFont('helvetica', style);
       doc.setFontSize(size);
-      for (const line of wrapPDFNotation(doc, text, CONTENT_WIDTH)) {
+      for (const line of wrapPDFContent(doc, text, CONTENT_WIDTH)) {
         if (getRemainingSpace() < LINE_HEIGHT + 4) nextPage();
         doc.setFont('helvetica', style);
         doc.setFontSize(size);
         setColor(COLORS.primary);
-        drawPDFNotation(doc, line, MARGIN, yPosition);
+        drawPDFLine(doc, line, MARGIN, yPosition);
         yPosition += LINE_HEIGHT;
       }
     };
@@ -1137,18 +1173,6 @@ export async function generateExamPDF(
 
   // ============= Fill-in-blank rendering =============
   const renderTextWithBlanks = (text: string, startX: number, startY: number, maxWidth: number, marks?: number): number => {
-    if (!text || !hasFillInBlanks(text)) {
-      const lines = wrapMathText(doc, text || '', maxWidth, 10);
-      let y = startY;
-      for (const line of lines) {
-        if (y > A4_HEIGHT - FOOTER_HEIGHT - 15) { addNewPage(); drawPageHeader(); y = yPosition; }
-        doc.setFont("helvetica", "normal");
-        renderMathText(doc, line || '', startX, y, 10, COLORS.primary);
-        y += LINE_HEIGHT;
-      }
-      return y;
-    }
-
     const BLANK_W = 30, BLANK_H = 6;
     const BLANK_REGEX = /\[\s*BLANK\s*\]/gi;
     const parts = text.split(BLANK_REGEX);
@@ -1193,7 +1217,7 @@ export async function generateExamPDF(
       const resourceHeight=tableHeight+(includeDiagrams&&first.diagramConfig?130:0);
       const needed=25+stemHeight+optionHeight+resourceHeight+24;
       if(getRemainingSpace()<Math.min(needed,A4_HEIGHT-FOOTER_HEIGHT-HEADER_Y-8)) {addNewPage();drawPageHeader();}
-    }else if(first?.table_data || extractEmbeddedTable(first?.question_text ?? '').tableData)ensureSpace(140);
+    }else if(first?.table_data || extractEmbeddedTable(proseOnly(first?.question_text ?? '')).tableData)ensureSpace(140);
     const firstNumber = group.questions[0]?.question_number ?? '';
     const choice = choiceSections.find(section => section.parentIds[0] === String(group.mainNumber));
     const heading = gatewaySectionHeading(examData.generation_context, firstNumber, previousPaperQuestion);
@@ -1235,7 +1259,7 @@ export async function generateExamPDF(
       yPosition = renderQuestionLines(`Reading passage: ${reading.title}`, MARGIN + 5, yPosition, CONTENT_WIDTH - 10);
       doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
       for (let p = 0; p < reading.paragraphs.length; p++) {
-        yPosition = renderQuestionLines(`${p + 1}. ${cleanLatexForPDF(reading.paragraphs[p])}`, MARGIN + 5, yPosition, CONTENT_WIDTH - 10);
+        yPosition = renderQuestionLines(`${p + 1}. ${responseFragment(reading.paragraphs[p])}`, MARGIN + 5, yPosition, CONTENT_WIDTH - 10);
         yPosition += 2;
       }
       yPosition += 5;
@@ -1247,10 +1271,9 @@ export async function generateExamPDF(
       const isSubQ = parsed.sub !== '';
       const responseNotice = biologyResponseNotice(examData.generation_context, question.question_number);
 
-      const tableExtract = extractEmbeddedTable(question.question_text);
-      let cleanedText = cleanLatexForPDF(tableExtract.cleanText);
+      const { text, table, options: embeddedOptions } = parseQuestionBody(question.question_text);
 
-      if (i > 0) ensureSpace(question.table_data || tableExtract.tableData ? 140 : 40);
+      if (i > 0) ensureSpace(question.table_data || table?.tableData ? 140 : 40);
       if (getRemainingSpace() < 40) {
         addNewPage(); drawPageHeader();
         doc.setFontSize(10); doc.setFont("helvetica", "italic"); setColor(COLORS.muted);
@@ -1279,7 +1302,7 @@ export async function generateExamPDF(
       }
 
       if (question.response_definition) {
-        yPosition = renderQuestionLines(cleanLatexForPDF(question.question_text),textIndent,yPosition,baseTextWidth-5)+4;
+        yPosition = renderQuestionLines(question.question_text,textIndent,yPosition,baseTextWidth-5)+4;
         await drawQuestionDiagram(question);
         yPosition = drawResponsePDF(doc,question,{
           x:textIndent,y:yPosition,width:baseTextWidth-5,bottom:A4_HEIGHT-FOOTER_HEIGHT-5,
@@ -1290,7 +1313,6 @@ export async function generateExamPDF(
 
       // MCQ options
       let mcqOptions = normalizeMCQOptions(question.options);
-      const parsedMCQ = parseEmbeddedMCQOptions(tableExtract.cleanText);
       const isOcrAlevelMcq = display?.plan.courseId === OCR_ALEVEL_BIOLOGY_ID && question.question_type === 'mcq';
       const authoritativeChoices = isOcrAlevelMcq || (isGenericPlan(display?.plan) && question.question_type === 'mcq');
       const binary = authoritativeChoices && display?.plan.parts.find(p =>
@@ -1302,33 +1324,27 @@ export async function generateExamPDF(
           throw new Error(`Q${question.question_number}: ${binary ? "true/false" : "four distinct"} saved choices are required for export.`);
         mcqOptions = savedChoices.map((text,index) => ({label:String.fromCharCode(65+index),text}));
       }
-      if (parsedMCQ.options.length >= 3) {
+      if (embeddedOptions.length >= 3) {
         // Export must preserve the exact saved A-D order used for marking.
-        if(authoritativeChoices && JSON.stringify(parsedMCQ.options.map(o=>mcqComparable(o.text)))!==JSON.stringify(mcqOptions.map(o=>mcqComparable(o.text))))throw new Error(`Q${question.question_number}: inline and saved choices disagree; export stopped.`);
-        cleanedText = cleanLatexForPDF(parsedMCQ.cleanText);
-        if(!authoritativeChoices)mcqOptions = parsedMCQ.options;
+        if(authoritativeChoices && JSON.stringify(embeddedOptions.map(o=>mcqComparable(o.text)))!==JSON.stringify(mcqOptions.map(o=>mcqComparable(o.text))))throw new Error(`Q${question.question_number}: inline and saved choices disagree; export stopped.`);
+        if(!authoritativeChoices)mcqOptions = embeddedOptions;
       }
       const isMCQ = binary || mcqOptions.length >= 3;
 
       // Table data
-      if (tableExtract.tableData) yPosition = renderTable(tableExtract.tableData, textIndent, yPosition, tableExtract.tableCaption);
+      if (table?.tableData) yPosition = renderTable(table.tableData, textIndent, yPosition, table.tableCaption);
       if (question.table_data) yPosition = renderTable(question.table_data, textIndent, yPosition, question.table_caption);
 
       // Question text
-      const isFillInBlank = hasFillInBlanks(cleanedText);
       const textWidth = baseTextWidth - 5;
-
-      if (isFillInBlank) {
-        yPosition = renderTextWithBlanks(cleanedText, textIndent, yPosition, textWidth, question.marks);
-      } else {
-        yPosition = renderQuestionLines(cleanedText, textIndent, yPosition, textWidth);
-        yPosition += 3;
-      }
+      const isFillInBlank = hasFillInBlanks(cleanLatexForPDF(proseOnly(text)));
+      yPosition = renderQuestionLines(text, textIndent, yPosition, textWidth, isFillInBlank ? question.marks : undefined);
+      if (!isFillInBlank) yPosition += 3;
 
       const essay = readBiologyEssay(question).essay;
       if (essay) {
         for (const [index, title] of essay.titles.entries()) {
-          yPosition = renderQuestionLines(`${index === 0 ? 'EITHER' : 'OR'} - Title ${title.id}: ${cleanLatexForPDF(title.title)}`, textIndent, yPosition, textWidth) + 3;
+          yPosition = renderQuestionLines(`${index === 0 ? 'EITHER' : 'OR'} - Title ${title.id}: ${title.title}`, textIndent, yPosition, textWidth) + 3;
         }
         yPosition = renderQuestionLines('Write ONE essay. Indicate your chosen title: A / B', textIndent, yPosition, textWidth) + 3;
       }
@@ -1359,18 +1375,16 @@ export async function generateExamPDF(
         yPosition += 2;
         for (const opt of mcqOptions) {
           if (!opt) continue;
-          if (yPosition > A4_HEIGHT - FOOTER_HEIGHT - 10) { addNewPage(); drawPageHeader(); }
+          if (yPosition > A4_HEIGHT - FOOTER_HEIGHT - 15) { addNewPage(); drawPageHeader(); }
           const letter = String(opt.label).trim().replace(/[^A-E]/gi, '').toUpperCase();
-          const optText = cleanLatexForPDF(String(opt.text));
+          const optText = String(opt.text);
           if (!letter || !optText.trim()) continue;
 
           doc.setFont("helvetica", "bold"); doc.setFontSize(10); setColor(COLORS.primary);
           doc.text(`${letter})`, textIndent + 3, yPosition);
 
           doc.setFont("helvetica", "normal");
-          const optLines = wrapMathText(doc, optText, baseTextWidth - 18, 10);
-          optLines.forEach((line: string, idx: number) => { renderMathText(doc, line || '', textIndent + 12, yPosition + idx * LINE_HEIGHT, 10, COLORS.primary); });
-          yPosition += Math.max(optLines.length, 1) * LINE_HEIGHT + 4;
+          yPosition = renderQuestionLines(optText, textIndent + 12, yPosition, baseTextWidth - 18) + 4;
         }
         yPosition += 2;
         if(isOcrAlevelMcq && getRemainingSpace()<20){addNewPage();drawPageHeader();}
@@ -1387,7 +1401,7 @@ export async function generateExamPDF(
           yPosition += 6;
 
           doc.setFont("helvetica", "normal");
-          yPosition = renderQuestionLines(cleanLatexForPDF(sub.text || ''), textIndent + 10, yPosition, baseTextWidth - 15);
+          yPosition = renderQuestionLines(sub.text || '', textIndent + 10, yPosition, baseTextWidth - 15);
           yPosition += 4;
 
           if (includeWorkingSpace) {
@@ -1450,7 +1464,7 @@ export async function generateExamPDF(
         doc.text(`${question.question_number}.`,MARGIN,yPosition);
         doc.setFont('helvetica','normal');
         for (const line of responseKeyLines(question.response_definition,question.response_key)) {
-          yPosition=renderQuestionLines(cleanLatexForPDF(line),MARGIN+15,yPosition,CONTENT_WIDTH-20)+3;
+          yPosition=renderQuestionLines(line,MARGIN+15,yPosition,CONTENT_WIDTH-20)+3;
         }
         yPosition+=5;
         continue;
@@ -1468,7 +1482,7 @@ export async function generateExamPDF(
       const paragraphs = readBiologyEssay(question).essay ? answerText.split(/\n+/) : [answerText];
       for (const paragraph of paragraphs) {
         if (!paragraph.trim()) continue;
-        yPosition = renderQuestionLines(cleanLatexForPDF(paragraph), MARGIN + 15, yPosition, CONTENT_WIDTH - 20) + 2;
+        yPosition = renderQuestionLines(paragraph, MARGIN + 15, yPosition, CONTENT_WIDTH - 20) + 2;
       }
       yPosition += 2;
     }

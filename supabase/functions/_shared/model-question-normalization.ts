@@ -1,9 +1,10 @@
 import {essayKeyObject} from './biology-essay-marking.ts';
 import {physicsCalculationPrivateKey, readPhysicsCalculationKey} from './physics-calculation-integrity.ts';
 import { declaredStatementText } from './numbered-statements.ts';
+import { programmingBlocks, protectProgrammingContent, splitProgrammingContent } from './programming-content.ts';
 // Model-output adapters only. No AI calls, invented answers or relaxed gates.
 // Generation and repair must preserve the same content before validating it.
-const text = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
+const text = (value: unknown): string => typeof value === 'string' ? protectProgrammingContent(value, s => s.trim()) : '';
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
@@ -25,7 +26,21 @@ export function assembledModelText(raw: unknown): string {
     if (task && stem.endsWith(task)) return `${stem.slice(0, -task.length).trim()}\n\n${statements}\n\n${task}`.trim();
     return `${stem}\n\n${statements}`.trim();
   };
-  if (context && task) return includeStatements(context.endsWith(task) ? context : `${context}\n\n${task}`);
+  if (context && task) {
+    const joined = context.endsWith(task) ? context : `${context}\n\n${task}`;
+    // The complete stem may be the only copy with the program or its layout.
+    // Keep it only when the surrounding context and instruction still agree.
+    if (displayed !== joined && displayed.includes('\n') && !programmingBlocks(joined).length) {
+      const parts = splitProgrammingContent(displayed);
+      if (parts.some(p => p.kind === 'code')) {
+        const words = (s: string) => s.replace(/\s+/g, ' ').trim();
+        const prose = parts.filter(p => p.kind === 'text').map(p => p.text).join(' ');
+        if ([prose, parts.map(p => p.text).join(' ')].some(s => words(s) === words(joined)))
+          return includeStatements(displayed);
+      }
+    }
+    return includeStatements(joined);
+  }
   // Some responses supply context and a complete question_text, but no task field.
   // Preserve that complete stem so the gate can inspect the actual instruction.
   if (displayed && ((task && displayed.includes(task)) || (context && displayed.startsWith(context)))) return includeStatements(displayed);
@@ -37,7 +52,7 @@ const optionLabel = (value: unknown): string | null => {
   return match ? match[1].toUpperCase() : null;
 };
 const optionText = (value: unknown): string | null => {
-  if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
+  if (typeof value === 'string' || typeof value === 'number') return text(String(value));
   const item = record(value);
   for (const key of ['text', 'value', 'answer', 'option', 'label']) {
     if (typeof item[key] === 'string' || typeof item[key] === 'number') return optionText(item[key]);
@@ -96,7 +111,7 @@ export function flattenAnswerKey(value: unknown): string {
   const essay=essayKeyObject(value);if(essay)return JSON.stringify(essay);
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (typeof value === 'string') {
-    const trimmed = value.trim();
+    const trimmed = text(value);
     if (/^[\[{]/.test(trimmed)) {
       try { return flattenAnswerKey(JSON.parse(trimmed)); } catch { /* ordinary marking text */ }
     }
@@ -164,6 +179,13 @@ export function isMcqType(value: unknown): boolean {
 /** Presentation equivalence only: preserve mathematical symbol and SI-unit case.
  * This deliberately does not simplify algebra or convert numerical units. */
 export function mcqComparable(value: string): string {
+  // Indentation, case and operators can be the distinguishing features of
+  // two valid program options. Ignore the fence label and line-ending style.
+  if (value.includes('\n')) {
+    const parts = splitProgrammingContent(value);
+    if (parts.some(p => p.kind === 'code')) return JSON.stringify(parts.map(p =>
+      p.kind === 'code' ? ['code', p.text.replace(/\r\n/g, '\n')] : ['text', mcqComparable(p.text.trim())]));
+  }
   const superscripts: Record<string, string> = { '⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9','⁻':'-','⁺':'+' };
   let result = value
     .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+/g, run => '^' + [...run].map(char => superscripts[char]).join(''))

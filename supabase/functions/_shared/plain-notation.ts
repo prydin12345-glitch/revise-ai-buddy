@@ -1,3 +1,5 @@
+import { protectProgrammingContent, proseOnly } from './programming-content.ts';
+
 // Turns maths code that leaked into plain text (outside $...$ math) into
 // readable Unicode: "p + \pi^- \rightarrow \Lambda^0 + K^0" -> "p + π⁻ → Λ⁰ + K⁰",
 // "0.40\ Ω" -> "0.40 Ω", "m^2" -> "m²", "s^-1" -> "s⁻¹", "30^°" -> "30°".
@@ -66,8 +68,7 @@ const normaliseSegment = (seg: string): string => {
   return out;
 };
 
-export function normalisePlainNotation(text: string): string {
-  if (typeof text !== 'string' || !text) return text;
+function normaliseProse(text: string): string {
   if (!/[\\^]|_\{/.test(text)) return text;
   return text
     .split(MATH_SEGMENT)
@@ -75,16 +76,21 @@ export function normalisePlainNotation(text: string): string {
     .join('');
 }
 
+export function normalisePlainNotation(text: string): string {
+  if (typeof text !== 'string' || !text) return text;
+  return protectProgrammingContent(text, normaliseProse);
+}
+
 /** Keep the mathematics in questions and answer keys. The feedback sanitizer
  * intentionally strips LaTeX and is lossy on assessed content. */
 export function sanitiseQuestionText(text: string): string {
-  return normalisePlainNotation(text).trim();
+  return protectProgrammingContent(text, plain => normaliseProse(plain).trim());
 }
 
 /** True when plain text (outside math delimiters) still contains maths code. */
 export function hasLeakedMathCode(text: string): boolean {
   if (typeof text !== 'string') return false;
-  return text
+  return proseOnly(text)
     .split(MATH_SEGMENT)
     .some((seg, i) => i % 2 === 0 && /\\(?!frac|dfrac|sqrt|vec|overrightarrow|begin|end)[A-Za-z]+|\\[,; ]/.test(seg));
 }
@@ -98,6 +104,10 @@ const words = (s: string) => new Set(s.toLowerCase().match(/[a-z0-9']+/g) ?? [])
  */
 export function dropRepeatedQuestionStem(text: string): string {
   if (typeof text !== 'string') return text;
+  return protectProgrammingContent(text, dropRepeatedProse);
+}
+
+function dropRepeatedProse(text: string): string {
   const paras = text.split(/\n\s*\n/);
   if (paras.length < 2) return text;
   const last = paras[paras.length - 1].trim();

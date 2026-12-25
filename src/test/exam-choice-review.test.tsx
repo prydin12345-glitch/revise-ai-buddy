@@ -59,6 +59,22 @@ it('labels the abandoned Q3 draft and excludes it from all marking indicators an
   expect(screen.queryByText('Retained coastal draft')).not.toBeInTheDocument();
 });
 
+it('shows the exact multiline program when reviewing a marked question', async () => {
+  const first = review.questions[0];
+  const original = first.question_text;
+  const source = ['fn square(x: i32) -> i32 {', '    x * x', '}'].join('\n');
+  try {
+    first.question_text = ['Trace the function.', '```rust', source, '```'].join('\n');
+    const { container } = render(<MemoryRouter initialEntries={['/exam/paper/review']}><Routes>
+      <Route path="/exam/:examId/review" element={<ExamReview />} />
+    </Routes></MemoryRouter>);
+    await screen.findByText('Trace the function.');
+    expect(container.querySelector('pre code')?.textContent).toBe(source);
+  } finally {
+    first.question_text = original;
+  }
+});
+
 it('still labels unselected options when grades are hidden', async () => {
   review.scoresHidden = true;
   render(<MemoryRouter initialEntries={['/exam/paper/review']}><Routes>

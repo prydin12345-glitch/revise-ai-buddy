@@ -1,3 +1,5 @@
+import { protectProgrammingContent } from './programming-content.ts';
+
 /**
  * Strip LaTeX notation from AI-generated feedback so it renders as
  * plain readable text in the UI rather than escaped source.
@@ -21,7 +23,10 @@ const toSubscript = (s: string): string =>
 
 export const sanitiseFeedback = (text: string | null | undefined): string => {
   if (!text) return text ?? '';
+  return protectProgrammingContent(text, sanitiseProse);
+};
 
+const sanitiseProse = (text: string): string => {
   // ── Physics shorthand notation (run BEFORE LaTeX brace removal) ──────────
   text = text
     // ── Powers of ten (run first so coefficient × 10^N matches before generic ^) ──

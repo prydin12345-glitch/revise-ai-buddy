@@ -17,6 +17,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { MathRenderer } from "@/components/MathRenderer";
+import { containsCode } from "@/lib/programming-content";
+import { TextWithCode } from "@/components/CodeBlock";
 import { InsertPanel } from "@/components/insert/InsertPanel";
 import { parsePublicGuidedStimulus, type GuidedStimulus } from "../../supabase/functions/_shared/guided-stimulus";
 
@@ -465,12 +467,13 @@ export default function ReviewQuestions() {
               {editingId === draft.id ? (
                 <div className="space-y-4">
                   <div>
-                    <Label>Question Text</Label>
+                    <Label htmlFor="edit-question-text">Question Text</Label>
                     <Textarea
+                      id="edit-question-text"
                       value={editForm.question_text || ''}
                       onChange={(e) => setEditForm({ ...editForm, question_text: e.target.value })}
                       rows={4}
-                      className="mt-1"
+                      className={containsCode(editForm.question_text || '') ? 'mt-1 font-mono [tab-size:4]' : 'mt-1'}
                     />
                   </div>
 
@@ -589,7 +592,7 @@ export default function ReviewQuestions() {
                           <p className="text-xs text-muted-foreground mb-2">
                             Original (with image reference):
                           </p>
-                          <p className="text-sm">{draft.original_question_text}</p>
+                          <p className="text-sm"><TextWithCode text={draft.original_question_text} /></p>
                         </Card>
                       </CollapsibleContent>
                     </Collapsible>

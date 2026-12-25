@@ -29,6 +29,8 @@
  *   }
  */
  
+import { protectProgrammingContent, proseOnly } from './programming-content.ts';
+
 export interface LeakReport {
   totalLeaksFixed: number;
   actions: string[];
@@ -168,17 +170,18 @@ const TEXT_LEAK_PATTERNS: RegExp[] = [
 function fixTextLeak(q: any, report: LeakReport): void {
   const text = q.question_text;
   if (typeof text !== 'string' || text.length === 0) return;
-  if (SHOW_THAT_PATTERN.test(text)) return; // legitimate
- 
-  let cleaned = text;
-  for (const pattern of TEXT_LEAK_PATTERNS) {
-    cleaned = cleaned.replace(pattern, '');
-  }
+  if (SHOW_THAT_PATTERN.test(proseOnly(text))) return; // legitimate
+
+  const cleaned = protectProgrammingContent(text, plain => {
+    let result = plain;
+    for (const pattern of TEXT_LEAK_PATTERNS) result = result.replace(pattern, '');
+    return result === plain ? plain : result.replace(/[ \t]{2,}/g, ' ').trim();
+  });
  
   if (cleaned !== text) {
     report.totalLeaksFixed++;
     report.actions.push(`Q${q.question_number}: stripped answer reveal from question text`);
-    q.question_text = cleaned.replace(/[ \t]{2,}/g, ' ').trim();
+    q.question_text = cleaned;
   }
 }
  

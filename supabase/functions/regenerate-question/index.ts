@@ -1,3 +1,6 @@
+import { questionPresentation } from "../_shared/question-presentation.ts";
+import { answerDisclosureDefects } from "../_shared/question-disclosure.ts";
+import { damagedProgram } from "../_shared/programming-content.ts";
 import { profileLanguageInstructions } from "../_shared/profile-language.ts";
 import { withAIQuota } from '../_shared/ai-request-guard.ts';
 import { paperPlanForAttempt } from '../_shared/course-selection.ts';
@@ -75,6 +78,20 @@ serve(withAIQuota('regenerate-question', async (req) => {
     const maths = isMathematicsSubject(scope.subject);
     if (plan?.choiceSections?.length && ['published', 'archived'].includes(exam.status))
       return jsonError('Create a fresh exam before changing this choice paper.', 409);
+    // Regeneration changes one task in an otherwise fixed paper. Check the
+    // replacement in both directions against its saved neighbours and inserts.
+    const { data: paper, error: paperError } = await supabase.from('exam_question_drafts')
+      .select('*').eq('exam_id', draft.exam_id);
+    if (paperError || !paper?.some(row => row.id === draft.id))
+      return jsonError('The saved paper could not be checked.', 409);
+    const disclosesResult = (replacement: typeof draft) => {
+      const proposed = paper.map(row => row.id === draft.id ? replacement : row);
+      const issues = answerDisclosureDefects(proposed, exam.insert_figures);
+      if (!issues.length) return false;
+      const existing = answerDisclosureDefects(paper, exam.insert_figures);
+      return issues.some(issue => issue.partId === draft.id ||
+        !existing.some(d => d.partId === issue.partId && d.detail === issue.detail));
+    };
     if (plan && isGenericPlan(plan)) {
       const stimulus = readSavedGuidedStimulus(exam.insert_figures, plan, snapshot.context.template);
       const existingRefs = guidedStimulusReferences(draft.question_text);
@@ -88,15 +105,15 @@ serve(withAIQuota('regenerate-question', async (req) => {
         if (maths) {
           const groupNumbers = plan.parts.filter(item => item.parentId === part.parentId).map(item => item.questionNumber);
           if (groupNumbers.length > 1) {
-            const { data: siblings, error } = await supabase.from('exam_question_drafts').select('*')
-              .eq('exam_id', draft.exam_id).in('question_number', groupNumbers);
-            if (error || !siblings || new Set(siblings.map(row => row.question_number)).size !== groupNumbers.length)
+            const siblings = paper.filter(row => groupNumbers.includes(row.question_number));
+            if (new Set(siblings.map(row => row.question_number)).size !== groupNumbers.length)
               return jsonError('The complete question group could not be loaded.', 409);
             group = siblings;
           }
         }
         const physicsGeneration = usesPhysicsGenerationContract(exam.generation_context);
         const instructions = [
+          questionPresentation,
           'Rewrite this one assessed task and its private answer. Maintain its planned learning objective, response type and mark value.',
           'Keep the existing booklet, question-local table or graph and any choice options. Use their exact facts and numerical values. Preserve every booklet citation in the original question.',
           'Return only JSON with question_text and correct_answer strings. For a numerical Physics task, also supply the required private calculation_checks field.',
@@ -143,8 +160,8 @@ serve(withAIQuota('regenerate-question', async (req) => {
           typeof output.correct_answer !== 'string' || !output.correct_answer.trim()) {
           return jsonError('The replacement requires a question and a matching answer.', 422);
         }
-        const questionText = sanitiseQuestionText(output.question_text.trim());
-        const answer = physicsGeneration ? physicsPrivateKeyForStorage(output, draft.diagram_config) : sanitiseQuestionText(output.correct_answer.trim());
+        const questionText = sanitiseQuestionText(output.question_text);
+        const answer = physicsGeneration ? physicsPrivateKeyForStorage(output, draft.diagram_config) : sanitiseQuestionText(output.correct_answer);
         const replacement = {
           ...draft,
           question_text: questionText,
@@ -157,6 +174,7 @@ serve(withAIQuota('regenerate-question', async (req) => {
         const labels = guidedStimulusReferences(questionText);
         const mathsIssues = maths ? validateMathsContentIntegrity(group.map(row =>
           row.question_number === draft.question_number ? replacement : row)) : [];
+        if (disclosesResult(replacement)) return jsonError("The replacement would give away an answer in this paper.", 422);
         if (!gate.ok || guidedStimulusIssues(stimulus, plan, replacement).length ||
           mathsIssues.length || existingRefs.some((label) => !labels.includes(label))) {
           return jsonError('The replacement did not match the saved question and booklet.', 422);
@@ -177,7 +195,8 @@ serve(withAIQuota('regenerate-question', async (req) => {
 
     console.log(`Regenerating question ${questionId}`);
 
-    const regenerationPrompt = `ABSOLUTE RULE — SUBJECT LOCK:
+    const regenerationPrompt = `${questionPresentation}
+ABSOLUTE RULE — SUBJECT LOCK:
 You are generating a question EXCLUSIVELY about the topic "${topicTag}".
 Do NOT drift into any unrelated academic subject. Every aspect of the question must be about "${topicTag}".
 
@@ -260,6 +279,8 @@ Return ONLY the new question text (and options if MCQ), no explanation.`;
     const aiData = await aiResponse.json();
     const newQuestionText = aiData.choices?.[0]?.message?.content || originalText;
 
+    if (damagedProgram(newQuestionText) || disclosesResult({ ...draft, question_text: newQuestionText }))
+      return jsonError('The replacement contains broken code or would disclose an answer.', 422);
     // Update the question in database
     const { error: updateError } = await supabase
       .from('exam_question_drafts')

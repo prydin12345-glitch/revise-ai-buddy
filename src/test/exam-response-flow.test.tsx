@@ -132,6 +132,13 @@ it('renders stored trigonometric and logarithmic function names in the exam play
     expect(container.querySelector('.katex-error')).toBeNull();
     expect(container.querySelector('.katex-html')?.textContent).toMatch(/sin.*cos/);
 });
+it('preserves an unfenced function with nested indentation in the sitting', async () => {
+    const source = ['def somme(n):', '    s = 0', '    for i in range(n):', '        s += i ** 2', '    return s'].join('\n');
+    fixture.text = sanitiseQuestionText(['Voici une fonction.', source, 'Calculer le résultat pour $n=4$.'].join('\n'));
+    const { container } = open();
+    await waitFor(() => expect(container.querySelector('pre code')?.textContent).toBe(source));
+    expect(container.querySelector('annotation')?.textContent).toBe('n=4');
+});
 it('hydrates an existing inline blank into its input and saves the newest typed value', async () => {
     fixture.existing = [{ question_id: 'q1', answer_text: '{"blank_0":"starch"}' }];
     open();

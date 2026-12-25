@@ -1,4 +1,5 @@
 import {readBiologyEssay} from './biology-essay.ts';
+import { programmingBlocks, protectProgrammingContent } from './programming-content.ts';
 import { biologyDiagramIssues, isBiologyDiagram, savedBiologyDiagram } from './biology-assessment-resources.ts';
 import { readComprehension } from './biology-comprehension.ts';
 /** Shared resource checks. Contradictory measurements must never be hidden by precedence. */
@@ -82,13 +83,18 @@ const headerKey = (t: DataTable) => t.headers.map((h, i) => comparable(formatHea
 const rowKey = (t: DataTable) => JSON.stringify(t.rows.map(row => row.map(comparable)));
 const sameTable = (a: DataTable, b: DataTable) => headerKey(a) === headerKey(b) && rowKey(a) === rowKey(b);
 interface EmbeddedTable { start: number; end: number; table: DataTable; }
-function embeddedTables(text: string): EmbeddedTable[] {
+export function embeddedTables(text: string): EmbeddedTable[] {
   const found: EmbeddedTable[] = [];
+  // Example markup and pipe-delimited strings can be the program itself.
+  const blocks = programmingBlocks(text);
+  const inProgram = (start: number, size: number) => blocks.some(b => start < b.end && start + size > b.start);
   for (const m of text.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi)) {
+    if (inProgram(m.index!, m[0].length)) continue;
     const rows = [...m[0].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map(row => [...row[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi)].map(cell => plain(cell[1]))).filter(row => row.length);
     if (rows.length > 1) found.push({ start: m.index!, end: m.index! + m[0].length, table: { type: 'data_table', headers: rows[0], rows: rows.slice(1) } });
   }
   for (const m of text.matchAll(/^[ \t]*\|[^\r\n]*\|[ \t]*(?:\r?\n[ \t]*\|[^\r\n]*\|[ \t]*)+/gm)) {
+    if (inProgram(m.index!, m[0].length)) continue;
     if (found.some(t => m.index! >= t.start && m.index! < t.end)) continue;
     const rows = m[0].split(/\r?\n/).map(line => line.trim().slice(1, -1).split('|').map(plain)).filter(row => !row.every(cell => /^:?-{2,}:?$/.test(cell.replace(/\s/g, ''))));
     if (rows.length > 1) found.push({ start: m.index!, end: m.index! + m[0].length, table: { type: 'data_table', headers: rows[0], rows: rows.slice(1) } });
@@ -183,7 +189,9 @@ export function chartIssues(chart: unknown): ResourceIssue[] {
 }
 export function stripResourcePlaceholders(text: string, hasPayload: boolean): string {
   if (!hasPayload) return text;
-  return text.replace(/\[(?:graph|chart|diagram|table|figure)\s+(?:showing|of|depicting|illustrating)\b[^\]\r\n]*\]/gi, '').replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n').trim();
+  return protectProgrammingContent(text, plain => plain
+    .replace(/\[(?:graph|chart|diagram|table|figure)\s+(?:showing|of|depicting|illustrating)\b[^\]\r\n]*\]/gi, '')
+    .replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n').trim());
 }
 export function resolveQuestionResources(q: ResourceQuestion) {
   const text = typeof q.question_text === 'string' ? q.question_text : '';

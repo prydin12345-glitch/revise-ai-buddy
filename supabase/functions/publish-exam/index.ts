@@ -1,4 +1,4 @@
-import { legacyResponseCandidate, generatedResponse, validateGeneratedResponses, commitGeneratedResponses, loadGeneratedExamDrafts, responseSourceSnapshot, responseWritePayload } from '../_shared/response-generation.ts';
+import { responseValidationCandidate, generatedResponse, validateGeneratedResponses, commitGeneratedResponses, loadGeneratedExamDrafts, responseSourceSnapshot, responseWritePayload } from '../_shared/response-generation.ts';
 import { responseFormatsEnabled } from '../_shared/response-format-policy.ts';
 import { paperPlanForAttempt } from '../_shared/course-selection.ts';
 import { biologyScopeFromContext } from '../_shared/gcse-biology-scope.ts';
@@ -182,8 +182,17 @@ serve(async (req) => {
     // "default the MCQ answer to A" fallback any more — a missing or ambiguous
     // key blocks completion instead of inventing a grade.
     validateGeneratedResponses(drafts,exam.generation_context);
-    const candidates = drafts.map(legacyResponseCandidate);
+    const candidates = drafts.map(responseValidationCandidate);
+    const sharedResources: unknown[] = [exam.insert_figures];
+    if (exam.resource_pack_id) {
+      const { data: items, error } = await supabase.from('resource_items')
+        .select('content_text,content_html,content_json,resource_packs!inner(user_id)')
+        .eq('pack_id', exam.resource_pack_id).eq('resource_packs.user_id', user.id);
+      if (error) throw new Error('The saved resource pack could not be checked.');
+      sharedResources.push(...(items ?? []));
+    }
     const gate = validateQuestionCandidates(candidates, {
+      sharedResources,
       physicsGeneration:usesPhysicsGenerationContract(exam.generation_context),
       physicsPlan:usesPhysicsGenerationContract(exam.generation_context) && plan
         ? exam.generation_context.physics_paper_plan ?? buildPhysicsPaperPlan(plan, {subject:exam.subject_id}) : null,

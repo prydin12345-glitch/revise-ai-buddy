@@ -1,3 +1,5 @@
+import { answerDisclosureDefects } from "./question-disclosure.ts";
+import { proseOnly, damagedProgram } from "./programming-content.ts";
 import {hasContextualBinaryTask, hasDelimitedInstruction, hasTranslatedInstruction} from "./assessed-instruction.ts";
 import {isGenericPlan} from './profile-template.ts';
 import {repeatedConceptDefects} from './paper-repetition.ts';
@@ -38,6 +40,8 @@ import { biologyQuestionIssues, statedFoodChain } from './biology-assessment-res
 export const CONTRACT_VERSION = 2;
 
 export type DefectCode =
+  | "answer_disclosure"
+  | "damaged_code"
   | "assessment_rule_mismatch"
   | "invalid_calculation"
   | "unverified_calculation"
@@ -74,6 +78,8 @@ export interface CandidatePart extends ResourceQuestion {
   root_question_number?: string | null;
   question_type?: string | null;
   topic_tag?: string | null;
+  /** Extra visible labels on an interactive form. */
+  responsePublicText?: string;
   /** Unmarked stimulus/context. Never assessed on its own. */
   context?: string | null;
   /** The explicit instruction for this scored part. */
@@ -186,7 +192,7 @@ const startsWithCommand = (raw: string): boolean => {
  */
 export function hasAssessedTask(raw: string | null | undefined): boolean {
   if (!raw) return false;
-  const text = String(raw).toLowerCase().replace(/[^\S\r\n]+/g, " ").trim();
+  const text = proseOnly(String(raw)).toLowerCase().replace(/[^\S\r\n]+/g, " ").trim();
   if (!text) return false;
   if (hasDelimitedInstruction(text)) return true;
 
@@ -296,11 +302,15 @@ const hasResourcePayload = (p: CandidatePart): boolean => {
 };
 
 /** Does the text point at a resource that must therefore exist? */
-export const referencesResource = (text: string): boolean =>
-  /\b(figure|fig\.?|table|graph|diagram|chart|image)\s*\d+(\.\d+)?\b/i.test(text) ||
-  /\b(the (table|graph|diagram) (above|below|shown))\b/i.test(text);
+export const referencesResource = (raw: string): boolean => {
+  const text = proseOnly(raw);
+  return /\b(figure|fig\.?|table|graph|diagram|chart|image)\s*\d+(\.\d+)?\b/i.test(text) ||
+    /\b(the (table|graph|diagram) (above|below|shown))\b/i.test(text);
+};
 
 export interface ValidateOptions {
+  /** Public inserts visible to the whole sitting. Never pass private keys here. */
+  sharedResources?: unknown;
   /** Single-part repair validates options before the whole plan can be checked. */
   binaryRepair?: boolean;
   /** Server-owned new-attempt policy, never inferred from a model's fields. */
@@ -370,6 +380,8 @@ export function validateQuestionCandidates(
     const levelIssue = options.scope ? biologyContentIssue({ ...part, question_text: displayed }, options.scope) : null;
     if (levelIssue) push('out_of_level', levelIssue);
 
+    if ([displayed, part.question_latex, ...(coerceMcqOptions(part) ?? [])].some(s => s && damagedProgram(s)))
+      push("damaged_code", "Supply a complete fenced program with the original line breaks and indentation. Preserve all statements.");
     if (!scored) return; // unmarked context parents are legitimate
 
     // 1. Assessed task
@@ -482,6 +494,7 @@ export function validateQuestionCandidates(
   if ((isGenericPlan(options.plan) || options.physicsGeneration) && options.checkRepetition !== false)
     defects.push(...repeatedConceptDefects(parts, options.plan ?? undefined));
 
+  defects.push(...answerDisclosureDefects(parts, options.sharedResources));
   const failedPartIds = [...new Set(defects.map((d) => d.partId))].filter((id) => id !== "paper");
   const failedGroupIds = [
     ...new Set(

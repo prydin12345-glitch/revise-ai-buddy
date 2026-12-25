@@ -1,3 +1,5 @@
+import { protectProgrammingContent, proseOnly } from './programming-content.ts';
+
 /**
  * Question text scrubber for broken diagram references.
  * Edge-function-compatible copy of src/utils/questionTextScrubber.ts
@@ -107,7 +109,7 @@ const INSERT_REFERENCE_PATTERNS: RegExp[] = [
 ];
 
 export const referencesExternalInsert = (questionText: string): boolean => {
-  const text = questionText || '';
+  const text = proseOnly(questionText || '');
   return INSERT_REFERENCE_PATTERNS.some(p => p.test(text));
 };
 
@@ -134,11 +136,12 @@ export const hasBrokenDiagramReference = (
     return false;
   }
   const allPatterns = [...BROKEN_DIAGRAM_PHRASES, ...BROKEN_TABLE_CHART_PHRASES];
-  return allPatterns.some(pattern => testPattern(pattern, questionText || ''));
+  const text = proseOnly(questionText || '');
+  return allPatterns.some(pattern => testPattern(pattern, text));
 };
 
 export const scrubBrokenDiagramReferences = (questionText: string): string => {
-  const cleaned = (questionText || '')
+  return protectProgrammingContent(questionText || '', prose => prose
     // Circuit / network / figure
     .replace(/in the circuit (shown |illustrated |displayed |given )?(below|above|here|opposite)/gi, 'in the described circuit')
     .replace(/consider the circuit (shown |illustrated |)?(below|above|opposite)\.?/gi, '')
@@ -211,7 +214,5 @@ export const scrubBrokenDiagramReferences = (questionText: string): string => {
     .replace(/using the frequency polygon\.?\s*/gi, 'Using the frequency data, ')
 
     .replace(/\s{2,}/g, ' ')
-    .trim();
-
-  return cleaned;
+    .trim());
 };

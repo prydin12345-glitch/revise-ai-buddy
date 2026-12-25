@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { useTextareaInsert } from "@/hooks/useTextareaInsert";
 import { fuzzyMatch, getLocalSubtopics } from "@/lib/subtopic-dictionary";
+import { containsCode, proseOnly, protectProgrammingContent, splitProgrammingContent } from "@/lib/programming-content";
 
 interface ManualQuestionEditorProps {
   questionText: string;
@@ -61,11 +62,17 @@ export function ManualQuestionEditor({
   const suggestions = (Array.isArray(rawSuggestions) ? rawSuggestions : []).slice(0, 12);
 
   // LaTeX detection
-  const detectedLatex = LATEX_PATTERNS.find((p) => p.pattern.test(questionText));
+  const prose = proseOnly(questionText);
+  const detectedLatex = LATEX_PATTERNS.find((p) => p.pattern.test(prose));
 
   const handleApplyLatex = () => {
     if (!detectedLatex) return;
-    const newText = questionText.replace(detectedLatex.pattern, detectedLatex.replacement);
+    let replaced = false;
+    const newText = protectProgrammingContent(questionText, text => {
+      if (replaced || !detectedLatex.pattern.test(text)) return text;
+      replaced = true;
+      return text.replace(detectedLatex.pattern, detectedLatex.replacement);
+    });
     onQuestionTextChange(newText);
   };
 
@@ -78,6 +85,10 @@ export function ManualQuestionEditor({
       });
       if (error) throw error;
       if (data?.polishedText) {
+        const code = (text: string) => splitProgrammingContent(text).filter(part => part.kind === "code");
+        if (JSON.stringify(code(questionText)) !== JSON.stringify(code(data.polishedText))) {
+          throw new Error("The edit changed the code. Your original question has been kept.");
+        }
         onQuestionTextChange(data.polishedText);
         toast({ title: "Question polished", description: "Your question has been refined to exam-board style." });
       }
@@ -123,7 +134,7 @@ export function ManualQuestionEditor({
           placeholder="Type your question here… Use $...$ for inline maths"
           value={questionText}
           onChange={(e) => onQuestionTextChange(e.target.value)}
-          className="min-h-[120px] bg-card border-border resize-none font-mono text-sm"
+          className="min-h-[120px] bg-card border-border resize-none font-mono text-sm [tab-size:4]"
         />
         {/* LaTeX hint */}
         {detectedLatex && (
@@ -132,7 +143,7 @@ export function ManualQuestionEditor({
             onClick={handleApplyLatex}
             className="mt-1.5 text-xs text-primary hover:underline"
           >
-            Convert "{questionText.match(detectedLatex.pattern)?.[0]}" to {detectedLatex.label}?
+            Convert "{prose.match(detectedLatex.pattern)?.[0]}" to {detectedLatex.label}?
           </button>
         )}
       </div>
@@ -146,7 +157,7 @@ export function ManualQuestionEditor({
           placeholder="Describe the ideal answer, partial-credit steps, key terms…"
           value={expectedAnswer}
           onChange={(e) => onExpectedAnswerChange(e.target.value)}
-          className="min-h-[100px] bg-card border-border resize-none text-sm"
+          className={`min-h-[100px] bg-card border-border resize-none text-sm ${containsCode(expectedAnswer) ? "font-mono [tab-size:4]" : ""}`}
         />
       </div>
 
