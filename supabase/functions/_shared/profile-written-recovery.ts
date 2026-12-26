@@ -9,7 +9,9 @@ type Source = { documentId: string; pages: { page: number; text: string }[] };
 // A partial instruction is enough to veto a default, even where the reader
 // cannot establish the pool, number to answer or marks for each alternative.
 function choiceHint(text: string) {
-  const s = foldSourceText(text);
+  // Selecting an answer inside an item does not make the item optional.
+  const s = foldSourceText(text).replace(
+    /\b(?:choose|select) (?:only )?(?:one|the) (?:correct |best )?(?:answer|response)\b/g, "");
   return hasOptionalQuestionInstruction(s) ||
     /\b(?:choice|selection) of (?:which )?questions?\b|\b(?:see|refer to) [^.!?;]{0,60}\bwhich questions? to answer\b/.test(s) ||
     /\b(?:choose|either|select|optional|choice of|except|excluding)\b[^.!?;●•]{0,60}\b(?:questions?|q\d+|essays?|parts?|sections?|topics?|options?|exercises?)\b/.test(s) ||

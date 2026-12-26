@@ -18,11 +18,11 @@ const identity = {
   tier: "higher" as const, sourceLanguage: "en", outputLanguage: "en",
 };
 
-async function readPaper() {
+async function readPaper(fullCitations = false) {
   const owner = "95100000-0000-4000-8000-000000000012", requestId = crypto.randomUUID(), memory = memoryJobStore();
   const model = vi.fn<SourceJobDeps["model"]>(async (_system, raw, _budget, stage) => {
     const payload = raw as {
-      identity: unknown; chunkId: string; documents: { checksum: string }[];
+      identity: unknown; chunkId: string; documents: { checksum: string; pages: { page: number }[] }[];
       evidence: { facts: { topics: string[] } };
     };
     const tokens = { promptTokens: 1, completionTokens: 1 };
@@ -40,6 +40,21 @@ async function readPaper() {
         calculator: "not_allowed", topics, sections: [{ id: "paper", title: "Paper 1", groups }],
         designDecisions: [], warnings: [],
       } };
+    }
+    if (fullCitations) {
+      // Keep the original reply's assessment text and identity references.
+      // The follow-up receives only pages 13 and 33, without the cover or
+      // codes appendix. Never send a reference to a page outside the read.
+      const reply = structuredClone(retained.reply);
+      const supplied = payload.documents[0];
+      const doc = reply.evidence.documents[0];
+      doc.checksum = supplied.checksum;
+      doc.locations = doc.locations.filter(l => supplied.pages.some(p => p.page === l.page));
+      reply.identityClaims = reply.identityClaims.filter(c => doc.locations.some(l => l.id === c.locationId));
+      for (const location of doc.locations) location.id = location.id.replace(retained.chunkId, payload.chunkId);
+      for (const claim of [...reply.evidence.claims, ...reply.identityClaims])
+        claim.locationId = claim.locationId.replace(retained.chunkId, payload.chunkId);
+      return { ...tokens, value: reply };
     }
     // Use the existing reader fixture's literal assessment claims, with just
     // their individual quotes. Only the supplied page establishes "written".
@@ -79,7 +94,7 @@ it("recognises a written 1MA1/1H paper on the first read without promoting pract
 });
 
 it("reopens a two-read 1MA1/1H checkpoint without another read and saves both disclosures after Review", async () => {
-  const { owner, requestId, deps, model, record } = await readPaper();
+  const { owner, requestId, deps, model, record } = await readPaper(true);
   // Reconstruct the former gate after each read. The selected page follow-up
   // still uses the ordinary source reader, scoped page index and call budget.
   const needs = ["Add the assessment page showing the question formats.",

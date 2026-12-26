@@ -150,7 +150,7 @@ it("does not apply practice formats over a contrary optional question instructio
 });
 
 it("enforces an explicit mix at draft and save without inferring an official selection", async () => {
-  const { evidence, sources } = await brief(written + " The assessment must include both multiple-choice questions and short answers.");
+  const { evidence, sources } = await brief(written + " The assessment must include both multiple-choice questions and short answers. Select one answer for each multiple-choice question.");
   const result = recoverWrittenQuestionLayout(evidence, sources);
   expect(result.facts).toMatchObject({ formats: ["mcq_single", "short_answer"], selection: "unknown" });
   expect(writtenResponseDefaults(result)).toEqual([]);

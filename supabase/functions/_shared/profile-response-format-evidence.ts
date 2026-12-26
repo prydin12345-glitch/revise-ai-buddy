@@ -105,7 +105,7 @@ export function mentionsResponseFormat(text: string) {
 // A list of permitted styles does not by itself require one of each.
 // Use only unqualified, positive instructions for the paper as a whole.
 export function hasFormatMandate(text: string) {
-  return /\b(?:(?:paper|examination|exam|test|assessment) (?:must|shall|will) (?:include|contain|comprise)|(?:mandatory|required) (?:question types|response formats)|(?:épreuve|examen) doit (?:comporter|inclure)|(?:examen|prueba) debe incluir)\b/u.test(foldSourceText(text));
+  return /(?:^|[^\p{L}])(?:(?:paper|examination|exam|test|assessment) (?:must|shall|will) (?:include|contain|comprise)|(?:mandatory|required) (?:question types|response formats)|(?:épreuve|examen) doit (?:comporter|inclure)|(?:examen|prueba) debe incluir)\b/u.test(foldSourceText(text));
 }
 
 export function mandatedFormats(quote: string, context: string, section: string) {
