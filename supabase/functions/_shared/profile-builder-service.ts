@@ -42,7 +42,8 @@ import {
 import { expandDetailedTopics } from "./profile-topic-details.ts";
 import { checkQuantityContexts, discardModelExerciseClaims, retainExerciseRules } from "./profile-assessment-facts.ts";
 import { hasSubpartChoice } from "./profile-source-choice.ts";
-import { discloseWrittenResponseDefaults, writtenDraftConstraints } from "./profile-written-assessment.ts";
+import { recoverWrittenQuestionLayout } from "./profile-written-recovery.ts";
+import { discloseWrittenResponseDefaults, practiceSelection, writtenDraftConstraints, writtenResponseDefaults } from "./profile-written-assessment.ts";
 import { resolveCatalogueTier } from "./profile-catalogue-evidence.ts";
 import { applySelectedTierEvidence } from "./profile-tier-evidence.ts";
 const id = z.string().uuid();
@@ -394,7 +395,7 @@ export async function proposeProfile(
       evidence = completeOwnedAssessmentEvidence(evidence);
       const supplied = [{documentId:evidence.documents[0].id, pages:parsed.pages}];
       checkQuantityContexts(evidence, supplied);
-      evidence = retainExerciseRules(evidence, supplied);
+      evidence = recoverWrittenQuestionLayout(retainExerciseRules(evidence, supplied), supplied);
       evidence = validateEvidence(expandDetailedTopics(evidence, [{
         id: evidence.documents[0].id, pages: parsed.pages,
       }], input.identity));
@@ -415,12 +416,18 @@ export async function proposeProfile(
     const optionalLayout = evidence ? verifiedOptionalLayout(evidence) : null;
     if (evidence?.facts.selection === "optional" && !optionalLayout)
       throw Error("Add source instructions showing the required question choices and marks.");
+    if (input.mode === "full_mock" && evidence) {
+      if (!evidence.facts.formats.length && !writtenResponseDefaults(evidence).length)
+        throw Error("Add the assessment page showing the question formats.");
+      if (evidence.facts.selection === "unknown" && !practiceSelection(evidence))
+        throw Error("Add the assessment instructions showing which questions to answer.");
+    }
     const payload = {
       schema: z.toJSONSchema(templateSchema, { io: "input" }),
       identity: input.identity,
       mode: input.mode,
       evidence: evidence ? { ...evidence, topicDetails: undefined } : null,
-      ...(evidence ? writtenDraftConstraints(evidence) : {}),
+      ...(evidence ? writtenDraftConstraints(evidence, input.mode) : {}),
       ...(optionalLayout ? { verifiedOptionalLayout: optionalLayout } : {}),
       ...(assessmentRules.length ? { verifiedAssessmentRules: assessmentRules } : {}),
       unverified: input.unverified,

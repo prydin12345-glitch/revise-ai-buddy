@@ -351,3 +351,31 @@ it("retains exercise constraints and discloses practice weighting on regeneratio
   const saved = prepareProfileSave(result,{...result.template,warnings:[]});
   expect(saved.context.template.warnings.join(" ")).toContain("2 of 20");
 });
+
+it.each([false, true])("applies the same written policy to a single upload (incomplete choice rule: %s)", async ambiguous => {
+  const text = syllabus.replace("Short structured answers. Answer all questions.",
+    "Written examination." + (ambiguous ? " Choose two questions." : ""));
+  const evidence = await ownerEvidence();
+  evidence.facts.formats = [];
+  evidence.facts.selection = "unknown";
+  evidence.claims = evidence.claims.filter(c => !["selection", "formats"].includes(c.field));
+  evidence.documents[0].locations[0].text = text;
+  evidence.documents[0].checksum = await checksum(text);
+  // A reader-supplied medium claim cannot bypass the full source check.
+  evidence.claims.push({ ...evidence.claims[0], field: "written_paper", quote: "Written examination" });
+  const r = rig([evidence, { ...templateFixture(), mode: "full_mock" }]);
+  const result = proposeProfile("owner", input({
+    mode: "full_mock", unverified: false,
+    upload: { contentType: "text/plain", base64: Buffer.from(text).toString("base64") },
+  }), r.deps);
+  if (ambiguous) {
+    await expect(result).rejects.toThrow(/assessment (page|instructions)/);
+    expect(r.calls).toHaveLength(1);
+  } else {
+    const proposal = await result;
+    expect(proposal.evidence!.facts).toMatchObject({ selection: "unknown", formats: [] });
+    expect(r.calls).toHaveLength(2);
+    expect(r.calls[1].payload).toMatchObject({ practiceSelection: "all_compulsory", writtenResponseDefaults: ["short_answer", "long_form"] });
+    expect(proposal.template.warnings).toHaveLength(2);
+  }
+});

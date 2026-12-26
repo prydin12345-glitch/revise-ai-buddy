@@ -5,12 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProfileSubtopicEditor } from "./ProfileSubtopicEditor";
+import { PracticeSettingsNotice } from "./BuilderEvidenceDetails";
 import type { ProfileTemplate } from "../../../supabase/functions/_shared/profile-template";
 import type { ProfileEvidence } from "../../../supabase/functions/_shared/profile-evidence";
 
 interface Props {
   template: ProfileTemplate;
   evidence: ProfileEvidence | null;
+  practiceDefaults?: string[];
   name: string;
   focusHeadingOnMount?: boolean;
   onNameChange: (name: string) => void;
@@ -27,7 +29,7 @@ interface Props {
 }
 
 /** A view over the complete validated draft; tabs never reconstruct its data. */
-export function AIProfileReview({ template, evidence, name, onNameChange, onClose,
+export function AIProfileReview({ template, evidence, practiceDefaults, name, onNameChange, onClose,
   disabled, settings, source, canUndo, onUndo, onRestoreTopics, onRenameTopic,
   onRemoveTopics, onAddTopic, focusHeadingOnMount }: Props) {
   const [editingName, setEditingName] = useState(false);
@@ -91,6 +93,11 @@ export function AIProfileReview({ template, evidence, name, onNameChange, onClos
             {label}{value === "topics" && <span className="ml-1.5 text-[10px] font-normal tabular-nums text-muted-foreground">{template.topics.length}</span>}
           </TabsTrigger>)}
       </TabsList>
+      {tab !== "source" && !!practiceDefaults?.length && (
+        <div tabIndex={0} className="max-h-[25dvh] shrink-0 overflow-y-auto px-4 pt-3 focus-visible:outline-ring sm:px-7">
+          <PracticeSettingsNotice notices={practiceDefaults} />
+        </div>
+      )}
       <TabsContent value="topics" className="m-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">
         {!!sourceChanged && <div role="status" className="shrink-0 border-b border-warning/20 bg-warning-light px-4 py-2.5 text-xs leading-relaxed sm:px-7">
           Your topic coverage has changed. This is a customised profile.

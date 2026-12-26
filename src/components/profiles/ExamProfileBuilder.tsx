@@ -87,6 +87,7 @@ import {
   type BuilderProposal,
 } from "../../../supabase/functions/_shared/profile-builder-service";
 import { compareEvidenceVersions } from "../../../supabase/functions/_shared/profile-evidence";
+import { writtenPracticeNotices } from "../../../supabase/functions/_shared/profile-written-assessment";
 import {
   SOURCE_REGISTRY as PROFILE_SOURCE_REGISTRY,
   resolveRegisteredSource,
@@ -1285,12 +1286,15 @@ export function ExamProfileBuilder({
     setError("");
   };
   let validation = "";
+  let practiceDefaults: string[] = [];
   let approval: ApprovalResult | null = proposal
     ? { status: "not_approved", entry: null }
     : null;
   if (proposal && template) {
     try {
       approval = prepareProfileSave(proposal, template).approval;
+      if (template.mode === "full_mock" && proposal.evidence)
+        practiceDefaults = writtenPracticeNotices(proposal.evidence);
     } catch (e) {
       validation = isAIReview ? profileReviewError(e) : e instanceof Error ? e.message : "Invalid template.";
     }
@@ -3234,6 +3238,7 @@ export function ExamProfileBuilder({
               </div>
             ) : isAIReview && template && proposal ? (
               <AIProfileReview template={template} evidence={proposal.evidence} name={name} focusHeadingOnMount={uploadWizard}
+                practiceDefaults={practiceDefaults}
                 onNameChange={value => { setName(value); setError(""); }} onClose={close}
                 disabled={busy || !proposalId} settings={aiSettings} source={aiSource}
                 onRenameTopic={(topic, label, notes) => changeTopics(current => editProfileTopic(current, topic, label, notes))}

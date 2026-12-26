@@ -4,7 +4,7 @@ import type { ProfileTemplate } from "../../../supabase/functions/_shared/profil
 import type { ProfileEvidence } from "../../../supabase/functions/_shared/profile-evidence";
 
 const fieldNames: Record<string, string> = { marks: "Total marks", durationMinutes: "Time allowed",
-  topics: "Syllabus topics", tier: "Assessment tier", calculator: "Calculator",
+  topics: "Syllabus topics", tier: "Assessment tier", calculator: "Calculator", written_paper: "Written assessment",
   formats: "Question formats", selection: "Question choices", mathsRequirement: "Mathematical skills",
   practicalRequirement: "Practical skills" };
 

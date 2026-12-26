@@ -92,11 +92,37 @@ export function sourceResponseFormats(
   return [...formats];
 }
 
+// A prohibition or an overlong clause is not positive evidence, but it
+// also isn't silence. Keep it from authorising a broader practice format.
+export function mentionsResponseFormat(text: string) {
+  return contextualClauses(text).some(({ text, context }) => {
+    const s = foldSourceText(context);
+    return !teaching.test(s) && (classify(text, [s], "").length > 0 ||
+      /\b(?:tick[ -]+box(?:es)?|matching questions?|grids?|cloze|fill(?:ing)?[ -]+in[ -]+the[ -]+blanks?)\b/.test(s));
+  });
+}
+
+// A list of permitted styles does not by itself require one of each.
+// Use only unqualified, positive instructions for the paper as a whole.
+export function hasFormatMandate(text: string) {
+  return /\b(?:(?:paper|examination|exam|test|assessment) (?:must|shall|will) (?:include|contain|comprise)|(?:mandatory|required) (?:question types|response formats)|(?:épreuve|examen) doit (?:comporter|inclure)|(?:examen|prueba) debe incluir)\b/u.test(foldSourceText(text));
+}
+
+export function mandatedFormats(quote: string, context: string, section: string) {
+  if (!hasFormatMandate(quote)) return [];
+  return clauses(quote).flatMap(clause => {
+    const qualified = clauses(context).some(s => sourceTextIncludes(s, clause) &&
+      /\b(?:or|may|might|could|if|either|one of|optional|examples?|such as|ou|o)\b/u.test(foldSourceText(s)));
+    if (qualified || !hasFormatMandate(clause)) return [];
+    return sourceResponseFormats(clause, context, section);
+  });
+}
+
 /** Recover complete literal clauses; never cut off a qualifier at 200 chars. */
 export function sourceResponseFormatQuotes(text: string, section = "") {
   return clauses(text).flatMap((clause) => {
     const quote = clause.replace(/\s+/g, " ").trim();
-    if (quote.length > 200) return [];
+    if (quote.length > 200 || !classify(quote, [], section).length) return [];
     const formats = sourceResponseFormats(quote, text, section);
     return formats.length ? [{ quote, formats }] : [];
   });
