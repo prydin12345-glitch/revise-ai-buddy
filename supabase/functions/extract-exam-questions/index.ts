@@ -32,7 +32,9 @@ import { GenerationPausedError, checkpointPlanKey, loadCheckpoint, saveCheckpoin
 import { plannedPartKey, planGroupBatches, mergeBatchRows, missingPlannedParts, describeRejections, batchIdentityInstructions, batchIdentityDiagnostic, type MergeRejection } from "../_shared/guided-batching.ts";
 import { GenerationResponseError, parseGenerationContent, providerHttpError, generationFailureDetail } from '../_shared/generation-response.ts';
 import { requestQuestionRepair, saveQuestionRepairs, describeRepairDiagnostics } from '../_shared/question-repair.ts';
-import { repeatedConceptDefects, coveredTasksNote } from '../_shared/paper-repetition.ts';
+import { planPaperDesign, paperDesignInstructions, intendedDifficulty } from '../_shared/paper-design.ts';
+import type { DifficultyMode } from '../_shared/difficulty-preference.ts';
+import { repeatedConceptDefects, coveredTasksNote, paperVarietyWarnings } from '../_shared/paper-repetition.ts';
 import type { RepairDiagnostic } from '../_shared/prepare-group-repair.ts';
 import { normalizeGeneratedQuestion } from '../_shared/model-question-normalization.ts';
 import {usesPhysicsGenerationContract} from '../_shared/physics-generation-policy.ts';
@@ -762,7 +764,26 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   const suppressDiagrams = shouldSuppressDiagram(topicsString, '', exam.subject_id ?? '');
   const isElectricalEngineering = /electric|circuit|power system|analog|digital electronics/i.test(exam.subject_id || '');
   const hasDeltaWyeTopic = /delta.*wye|wye.*delta|delta\/wye|delta_wye|delta-star|star-delta/i.test(topicsString.toLowerCase());
+  const detectedSections = detectPaperSections(pdfText || '');
+  const blueprint = validatePaperBlueprint(formatData?.profile_metadata?.paperBlueprint);
+  const snapshot = storedContext?.profile_template?.context;
+  const design = planPaperDesign({
+    plan: guidedPlan,
+    template: guidedPlan && isGenericPlan(guidedPlan) ? snapshot?.template : undefined,
+    signals: guidedPlan && isGenericPlan(guidedPlan) ? snapshot?.evidence?.designSignals : undefined,
+    preference: formatData?.profile_metadata?.difficultyProgressionOverride,
+    saved: formatData?.difficulty_progression ?? formatData?.profile_metadata?.difficultyProgression,
+    topics: topicsList,
+    count: desiredQuestionCount ?? undefined,
+    mcqCount: desiredMcqCount ?? undefined,
+    mcqPosition: formatData?.mcq_position,
+    blueprint: blueprint.ok ? blueprint.blueprint : null,
+    original: detectedOriginalStructure?.parts,
+    sections: detectedSections?.sections,
+  });
+  const designNote = paperDesignInstructions(design);
   const { systemPrompt, userPrompt: extractionPrompt_raw } = buildPrompt({
+    designNote,
     scope: generationScope,
     subject: exam.subject_id ?? '',
     topics: topicsList,
@@ -782,7 +803,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
     curriculumRegion: curriculumRegion ?? '',
     examBoard: examBoard,
     markSchemeStyle: getBoardMarkSchemeStyle(examBoard),
-    difficultyProgression: formatData?.difficulty_progression ?? 'ascending',
+    difficultyProgression: design.mode,
     calculatorPolicy: formatData?.calculator_policy ?? 'allowed',
     isCustomNiche: isCustomNicheForValidation,
     pdfContent: pdfText,
@@ -800,7 +821,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
     insertPromptBlock,
     originalStructurePromptBlock: buildOriginalStructurePromptBlock(detectedOriginalStructure),
     sectionBlueprintPromptBlock: (() => {
-      const bp = detectPaperSections(pdfText || '');
+      const bp = detectedSections;
       if (bp) console.log(`[sections] detected ${bp.sections.length} sections from reference paper: ${bp.sections.map((s) => `${s.label}(${s.markPattern.length}q${s.optionGate ? ',opt' : ''})`).join(' ')}`);
       return buildSectionBlueprintPromptBlock(bp);
     })(),
@@ -811,9 +832,9 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   const GUIDED_JSON_ENVELOPE = '\nReturn {"questions":[...]} only. For a table, chart_data={"type":"data_table","headers":["..."],"rows":[[1]],"caption":"neutral caption"}. For a line graph, chart_data={"type":"line_chart","xAxisLabel":"... (units)","yAxisLabel":"... (units)","datasets":[{"label":"...","data":[{"x":0,"y":1},{"x":2,"y":3}]}]}. Use question_text as a joined copy of context and task. Give every part a nonempty correct_answer; use topic_tag from the plan. Do not copy official paper questions.';
   // The tail (scope, tier, copyright, safety) applies to every guided request,
   // batches included, so batch prompts stay internally consistent.
-  const guidedPromptTail: string[] = [];
+  const guidedPromptTail: string[] = [designNote];
   let extractionPrompt = usesContractOnlyGeneration
-    ? biologyPlanInstructions(guidedPlan!) + GUIDED_JSON_ENVELOPE
+    ? biologyPlanInstructions(guidedPlan!) + GUIDED_JSON_ENVELOPE + '\n' + designNote
     : extractionPrompt_raw;
 
   // AUTHORITATIVE TIER: the exam's server-resolved generation context. Format
@@ -1616,7 +1637,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       has_figures: q.has_figures || false,
       has_tables: q.has_tables || false,
       topic_tag: q.topic_tag || null,
-      difficulty_level: q.difficulty_level || null,
+      difficulty_level: Number(q.marks) === 0 ? null : intendedDifficulty(design, q.question_number || i + 1),
       extraction_confidence: q.extraction_confidence || 0.9,
       generation_status: 'ai_generated',
       graph_description: q.graph_description || null,
@@ -1661,7 +1682,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
 
   if (!usesContractOnlyGeneration && qualityScore < REGEN_THRESHOLD) {
     console.log(`Quality below ${REGEN_THRESHOLD} — running regeneration pass`);
-    await regenerateQuestions(inserted?.filter((q: any) => !q.has_figures) || [], supabase, lovableApiKey, hasResourcePack, resourcePackContext, exam.subject_id, isCustomNicheForValidation, regenQuestionType, generationScope);
+    await regenerateQuestions(inserted?.filter((q: any) => !q.has_figures) || [], supabase, lovableApiKey, hasResourcePack, resourcePackContext, exam.subject_id, isCustomNicheForValidation, regenQuestionType, generationScope, designNote);
   } else {
     console.log(`Quality above ${REGEN_THRESHOLD} — skipping regeneration pass (saved an AI call)`);
   }
@@ -1691,7 +1712,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   // parent group (text + expected answer + mark scheme together), at most three times
   // per group and within a whole-request budget, then revalidate. If the paper
   // still fails, the extraction fails — it is never presented as ready.
-  await enforceAnswerability(draftId, supabase, lovableApiKey, exam.subject_id, guidedPlan, generationScope, aiBudget, physicsGeneration, physicsPlan, guidedStimulus, pauseIfResumable, [...insertFigures, ...packItems]);
+  const varietyWarnings = await enforceAnswerability(draftId, supabase, lovableApiKey, exam.subject_id, guidedPlan, generationScope, aiBudget, physicsGeneration, physicsPlan, guidedStimulus, pauseIfResumable, [...insertFigures, ...packItems], designNote);
   if (responseFormatsEnabled(exam.generation_context)) {
     const {data:sourceRows,error:sourceError}=await supabase.from('exam_question_drafts').select('*').eq('exam_id',draftId).order('question_number');
     if(sourceError || !sourceRows?.length)throw new Error('Interactive response source could not be loaded');
@@ -1722,6 +1743,9 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
     exam.insert_figures.some((resource: any) => resource?.stimulusVersion === 1);
   const { error: completionError } = await supabase.from('exams').update({
     extraction_status: 'completed',
+    generation_context: { ...storedContext, paper_design: {
+      version: 1, mode: design.mode, basis: design.basis, difficultyBasis: 'intended', varietyWarnings,
+    } },
     total_questions_extracted: questions.length,
     extraction_error: null,
     detected_subject: parsedData.detected_subject,
@@ -1882,136 +1906,6 @@ MARK SCHEME QUALITY:
 - For 3+ mark questions, list at least 3 distinct acceptable points.
 `;
 
-// ── DIFFICULTY CALIBRATION FOR EXAM GENERATION ───────────────────────────
-// Ported from generate-practice-questions with biology + chemistry supplements
-// added (previously only physics + maths existed).
-function buildExamDifficultyInstructions(
-  difficulty: string,
-  subject: string,
-  tier: string,
-): string {
-  if (isGcseBiology({ subject, educationalLevel: tier })) {
-    return GCSE_BIOLOGY_RULES + '\nDifficulty setting: ' + difficulty + '. Increase reasoning within GCSE only; preserve the planned marks, recall MCQs and required resources.';
-  }
-  const _tierLower = (tier || '').toLowerCase();
-  const isBiology = /biology|life.?science|anatomy|physiology/i.test(subject);
-  const isPhysics = /physics/i.test(subject);
-  const isChemistry = /\bchemistry\b|\bchem\b/i.test(subject);
-  const _isMaths = /math|statistic/i.test(subject);
-
-  const HARD_GENERIC = `
-## DIFFICULTY LEVEL: HARD — A-LEVEL EXAMINATION STANDARD
-
-MANDATORY STRUCTURAL RULES:
-1. Multi-part questions with (a)(i), (a)(ii), (b)(i) structure for every written question.
-2. Sub-parts must build on each other — the answer to (a) is needed for (b).
-3. Embed in an unfamiliar real-world scenario — not the standard textbook example.
-4. Total marks per question: 5 to 8 marks across the sub-parts.
-5. At least one sub-part must use "Hence", "Show that", or "Suggest".
-6. At least one sub-part must require a written explanation, not just a number.
-
-FORBIDDEN PATTERNS — never generate these at hard difficulty:
-- Single substitution into one formula.
-- "State the definition of X" as a standalone question.
-- "Write the equation for X" as a standalone question.
-- Any question answerable by pattern-matching a textbook example.
-- Questions with a scenario identical to a classic exam question.
-
-MARK TARIFF GUIDE:
-- 1 mark: single factual statement.
-- 2 marks: two-step reasoning, or calculation plus unit.
-- 3 marks: multi-step calculation or explanation with evidence.
-- 4 marks: complex calculation plus interpretation.
-- 5-6 marks: extended response requiring strategy, calculation, and evaluation.
-
-REQUIRED QUESTION PATTERNS — use as models:
-Good: Unfamiliar organism / experimental setup + multi-step reasoning + evaluation.
-Good: "Show that" sub-part + "Hence calculate" sub-part + "Suggest why" sub-part.
-Good: Data interpretation + calculation from data + evaluation of method.
-Bad: "Calculate the half-life given T and lambda."
-Bad: "State two functions of the mitochondria."
-Bad: "Describe the structure of DNA."
-`.trim();
-
-  const HARD_BIOLOGY = isBiology ? `
-
-## BIOLOGY-SPECIFIC HARD RULES
-- Experimental design questions must name the independent variable, the
-  dependent variable, and at least one controlled variable.
-- Data analysis questions must require calculating a value (rate, percentage
-  change, ratio) — not just reading a number from a graph.
-- "Explain" questions must require linking structure to function at the
-  molecular or cellular level.
-- Genetics questions must involve at least a dihybrid cross or sex-linkage.
-- Ecology questions must involve quantitative data (population sizes, energy flow).
-- Biochemistry questions must reference specific enzymes, substrates, or pathways.
-- Evaluation questions must require assessment of validity or reliability.
-- Never ask students simply to "describe" a biological process — always "explain"
-  with reference to named molecules, structures, or mechanisms.
-- Include at least one mathematical skill per exam: magnification, rate of
-  reaction, chi-squared, or Hardy-Weinberg.
-
-BIOLOGY HARD EXAMPLE:
-"A researcher investigated the effect of competitive inhibitors on the enzyme
-lactase. At pH 7 and 37 C, the researcher measured the rate of lactose
-hydrolysis at different substrate concentrations, both with and without a fixed
-concentration of a competitive inhibitor.
-(a)(i) Explain why increasing substrate concentration reduces the effect of the
-       competitive inhibitor on the rate of reaction. [3]
-(a)(ii) The researcher found that at very high substrate concentrations the
-       rate with inhibitor equalled the rate without inhibitor. Explain this
-       observation with reference to enzyme active sites. [2]
-(b) Suggest one reason why this enzyme assay might not accurately represent
-    conditions in the human small intestine. [1]"
-
-BIOLOGY NEVER DO:
-- "Describe the process of transcription" [recall only].
-- "State two differences between plant and animal cells" [recall only].
-- "What is meant by the term osmosis" [recall only].
-`.trim() : '';
-
-  const HARD_CHEMISTRY = isChemistry ? `
-
-## CHEMISTRY-SPECIFIC HARD RULES
-- Calculations must require multi-step working (moles -> volume -> concentration).
-- Organic chemistry questions must involve mechanism understanding.
-- Equilibrium questions must involve Kc or Kp calculations.
-- Electrochemistry questions must involve E-cell calculations.
-- Spectroscopy questions must require interpretation of data.
-- Never ask "draw the structure of" without also asking to explain a property.
-`.trim() : '';
-
-  const HARD_PHYSICS = isPhysics ? `
-
-## PHYSICS-SPECIFIC HARD RULES
-- Every calculation question must require a unit conversion.
-- Nuclear physics questions must embed in a medical or energy context.
-- Optics questions must require image distance AND magnification AND description.
-- Wave questions must combine a calculation with a sketch sub-part.
-- Mechanics questions must resolve components or use energy methods.
-`.trim() : '';
-
-  switch ((difficulty || '').toLowerCase()) {
-    case 'hard':
-      return [HARD_GENERIC, HARD_BIOLOGY, HARD_CHEMISTRY, HARD_PHYSICS].filter(Boolean).join('\n\n');
-    case 'medium':
-      return `
-## DIFFICULTY LEVEL: MEDIUM
-2-4 mark questions. Multi-step calculations or explanations.
-Require formula rearrangement or unit conversion.
-Mix of recall and application questions.
-`.trim();
-    case 'easy':
-      return `
-## DIFFICULTY LEVEL: EASY
-1-2 mark questions. Single concept. Recall and basic application.
-Command words: State, Name, Give, Identify.
-`.trim();
-    default:
-      return '';
-  }
-}
-
 function buildPrompt(params: {
   scope?: BiologyScope;
   subject: string;
@@ -2025,7 +1919,8 @@ function buildPrompt(params: {
   curriculumRegion: string;
   examBoard: string;
   markSchemeStyle: string;
-  difficultyProgression: 'ascending' | 'descending' | 'mixed';
+  difficultyProgression: DifficultyMode;
+  designNote?: string;
   calculatorPolicy: 'allowed' | 'not_allowed' | 'mixed';
   isCustomNiche: boolean;
   pdfContent?: string;
@@ -2161,7 +2056,7 @@ Rules for sub-parts:
 - Each parent question should have 2 to 4 sub-parts
 - NEVER exceed 4 sub-parts on a single parent question
 - Sub-parts must share a common scenario, context, or data set
-- Sub-parts must increase in difficulty: (a) easiest, final part hardest
+- Each sub-part should assess a distinct step in the same context.
 - Use the marks allocation to guide how many parts make sense:
   a low-mark question (3-4 marks total) needs only 2 parts,
   a higher-mark question (8-10 marks) can have 3-4 parts
@@ -2174,7 +2069,7 @@ Rules:
 - The other half should use sub-parts (a)(b)(c) style
 - For sub-part questions: 2 to 4 parts maximum per question
 - NEVER exceed 4 sub-parts on any single question
-- Sub-parts must share a common context and increase in difficulty
+- Sub-parts must share a common context and follow the paper design.
 - Total written questions: ${desiredWrittenCount}`;
     }
     if (includeExtended && extendedResponseMarks > 0) {
@@ -2210,9 +2105,10 @@ ALL ${desiredMcqCount} MCQ questions MUST appear before any written question.${e
     }
   }
 
-  // Question difficulty is set by the educational level alone; ordering just
-  // follows real board-paper convention (demand builds through the paper).
-  questionCountBlock += `\nOrder questions as a real board paper does: shorter, lower-mark items first, building to extended responses.`;
+  const designNote = params.designNote ?? paperDesignInstructions(planPaperDesign({
+    preference: difficultyProgression, topics, mcqCount: desiredMcqCount,
+    count: desiredMcqCount + desiredWrittenCount,
+  }));
 
   // ── BLOCK 4: MCQ RULES (only injected when there are MCQ questions) ────────
   const mcqRulesBlock = (isMcqOnly || isMixed) ? `
@@ -2238,7 +2134,7 @@ ${examBoard?.toLowerCase().includes('aqa')
 }
 ${markSchemeStyle ? `Mark scheme style: ${markSchemeStyle}` : ''}
 Each mark allocation must be shown in brackets e.g. (2 marks)
-Sub-parts within a question must build on each other in difficulty` : '';
+Linked sub-parts should develop the context without repeating the same task.` : '';
 
   // ── BLOCK 6: SOURCE MATERIAL (only when PDF is provided) ──────────────────
   // Two-phase prompt: use the paper as a STYLE reference only, not as a copy
@@ -2248,8 +2144,8 @@ Sub-parts within a question must build on each other in difficulty` : '';
 ## EXAM PAPER STYLE ANALYSIS
 
 You have been given an exam paper to analyse for style and topic coverage.
-Your job is to write ENTIRELY NEW, ORIGINAL questions that match the style and
-difficulty of this paper — NOT to copy, reproduce, or closely paraphrase any
+Your job is to write ENTIRELY NEW, ORIGINAL questions using the style of
+this paper and the planned difficulty targets — NOT to copy, reproduce, or closely paraphrase any
 question from it.
 
 STRICT ANTI-COPY RULES:
@@ -2270,7 +2166,7 @@ WHAT TO EXTRACT FROM THE PAPER (style signals only, never wording):
 - Which topics and subtopics are tested
 - Which mark tariffs are used (e.g. 1-mark recall vs 6-mark extended response)
 - Which command words are used (Describe, Explain, Evaluate, Calculate, etc.)
-- The cognitive demand and difficulty level
+- The relevant qualification and tier, within the paper design targets
 - The types of data students are expected to handle (graphs, tables, diagrams)
 - The NUMBERING STRUCTURE: whether questions have sub-parts in any notation (1(a)/(b), 5.1/5.2, 1.1/1.2) and roughly how many parts per question
 
@@ -2278,7 +2174,7 @@ USE THESE STYLE SIGNALS to write questions that:
 - Cover the same topics with entirely new contexts and scenarios
 - Match the same mark tariffs and command-verb distribution
 - Provide equivalent data in fresh tables / graphs that you generate yourself
-- Test the same skills at the same difficulty level
+- Test skills in scope at the assigned difficulty targets with original contexts and methods
 - REPRODUCE the same multi-part hierarchy: if the original groups parts under parents, your questions MUST too (canonical 1(a) form)
 
 PAPER STYLE REFERENCE (first section only — DO NOT COPY):
@@ -2389,7 +2285,6 @@ Return a single JSON object in exactly this structure:
       "correct_answer": "The full text of the correct option (MCQ) or model answer (written)",
       "mark_scheme": "Marking guidance here",
       "topic_tag": "Topic name from the list above",
-      "difficulty_level": "easy | medium | hard",
       "extraction_confidence": 0.9,
       "needs_review": false,
       "has_figures": false,
@@ -2477,40 +2372,9 @@ Hard rule: no individual written question may exceed ${cap} marks.${extendedNote
 Vary mark values across the paper — do not give every question the same mark value.`;
   })();
 
-  // ── SCIENCE COGNITIVE MIX RIDER ───────────────────────────────────────────
-  // Forces an Application & Analysis dominant question paper for the sciences
-  // family so we do not default to low-level recall MCQs. Mirrors the OCR
-  // H420 / AQA 7402 / Edexcel 9XX0 / IB / AP style.
-  const cognitiveMixInstruction = (() => {
-    const s = (subject || '').toLowerCase();
-    if (!/biology|chemistry|physics|combined\s*science|triple\s*science|natural\s*science|\bscience\b/.test(s)) return '';
-    const l = (educationalLevel || '').toLowerCase();
-    const isAdvanced = /a-?level|a\s*level|college_16_18|ib|ap\b|advanced\s*placement|pre-u|university|undergrad|hl\b/.test(l);
-    if (isAdvanced) {
-      return `\n## COGNITIVE MIX — ADVANCED SCIENCE (HARD RULE)
-The question set must follow this Assessment Objective mix:
-- ≤ 25% AO1 recall (State / Name / Define / Identify).
-- ≥ 50% AO2 application & data-handling (Calculate, Deduce, Use Figure X, Use the data in Table Y).
-- ≥ 25% AO3 analysis & evaluation (Evaluate, Suggest reasons for, Critique the method).
-
-Every MCQ must be STIMULUS-BASED: built around a short data table, graph, micrograph description, experimental setup, or short results passage. Bare definition MCQs are banned.
-
-At least one third of the structured (non-MCQ) questions must reference a provided data table, graph, or experimental result and require calculation or interpretation.
-
-Include at least one "show that …" or quantitative calculation (percentage change, rate, magnification, water potential, Hardy–Weinberg, chi-squared, enthalpy, uncertainty) with explicit significant figures.
-
-Include at least two questions on experimental methodology: identifying independent / dependent / controlled variables, suggesting controls, justifying repeats, evaluating a stated method, or commenting on validity, reliability, accuracy, or precision.
-
-Do NOT generate "What is the definition of …" or "Which of the following is …" followed by four textbook terms.`;
-    }
-    // GCSE / KS3 — softer, still application-led
-    return `\n## COGNITIVE MIX — SCIENCE (HARD RULE)
-Bias the question set toward application over recall:
-- ≤ 35% AO1 recall, ≥ 50% AO2 application & data-handling, ≥ 15% AO3 analysis.
-- MCQs should be built around a short data table, graph, or scenario rather than asking for a definition.
-- Include at least one calculation (rate, percentage change, magnification) per paper.
-- Include at least one question on experimental method (variables, controls, fair test).`;
-  })();
+  const cognitiveMixInstruction = /biology|chemistry|physics|\bscience\b/i.test(subject)
+    ? 'Where in scope, vary direct recall, application to data, quantitative reasoning and evaluation of experimental methods. Follow the paper design, resources and any verified assessment objectives.'
+    : '';
 
   const suppressionNotice = suppressDiagrams ? `
 ## ABSOLUTE RULE — NO DIAGRAM REFERENCES
@@ -2869,33 +2733,10 @@ Do NOT include chart_data for concept-only questions like "Explain what the medi
   const chartDataBlock = `${alwaysIncludeCharts}${geographyCharts}${statsCharts}`;
 
 
-  // ── DIFFICULTY CALIBRATION (ported from generate-practice-questions) ──────
-  // Exams have no flat difficulty column — derive from qualification level.
-  // A-Level / IB / AP / university → 'hard'; GCSE → 'medium'; else 'medium'.
-  const lvl = (educationalLevel || '').toLowerCase();
-  const examDifficulty = /a-?level|a\s*level|ib\b|ap\b|advanced\s*placement|pre-u|university|undergrad|hl\b|college_16_18/.test(lvl)
-    ? 'hard'
-    : /gcse|igcse|ks4|secondary_14_16/.test(lvl)
-      ? 'medium'
-      : 'medium';
   const dedicatedBiologyScope = params.scope?.courseId === EDEXCEL_ALEVEL_BIOLOGY_B_ID || params.scope?.courseId === AQA_ALEVEL_BIOLOGY_ID || params.scope?.courseId === OCR_ALEVEL_BIOLOGY_ID || params.scope?.courseId === WJEC_BIOLOGY_ID || params.scope?.courseId === OCR_21C_BIOLOGY_ID || params.scope?.courseId === OCR_GATEWAY_BIOLOGY_ID || params.scope?.courseId === EDEXCEL_BIOLOGY_ID || isAqaPaper2(params.scope ?? {});
-  let difficultyBlock = dedicatedBiologyScope ? biologyScopeInstructions(params.scope!) : buildExamDifficultyInstructions(examDifficulty, subject, educationalLevel);
-  // A-level calibration: match the register and demand of real board papers,
-  // not generic quiz questions.
-  if (params.scope?.courseId !== EDEXCEL_ALEVEL_BIOLOGY_B_ID && /a[-_ ]?level|level ?3|16[-_]?18/i.test(String(educationalLevel || ''))) {
-    difficultyBlock += `\n## A-LEVEL CALIBRATION
-Match genuine AQA/Edexcel/OCR A-level standard:
-- Use board command verbs matched to marks: 1-2 marks = state/identify; 3-4 = explain/analyse with developed points; 6+ = assess/evaluate/"to what extent", expecting a supported judgement.
-- Include at least one extended-response question (9+ marks) requiring a structured argument with a conclusion, unless the requested structure forbids it.
-- Data/figure questions should demand manipulation or interpretation (calculate a change, compare distributions, suggest reasons), not just reading a value.
-- Avoid GCSE-level recall phrasing; every question should require application, analysis or evaluation appropriate to 16-18 study.
-- QUANTIFICATION: every figure/data question must end with "Support your answer with data from the figure." — full marks must require citing specific values, not general description.
-- SYNOPTIC LINKS: include at least one question bridging two topics from the topic list (e.g. linking global systems to hazards), as real A-level papers do.
-- AO3 DENSITY: several questions should use "Assess", "Examine", "Discuss" or "To what extent" and demand a balanced argument with a supported conclusion — not only the final question.
-- CASE STUDIES: evaluation questions should say "with reference to an example/case study you have studied."
-- PAPER ARCHITECTURE (hard constraint): AT MOST ONE 15-20 mark essay and AT MOST TWO 9-mark extended responses per paper; most questions carry 1-6 marks; total around 60 marks unless the requested count demands more.
-- MODULE ISOLATION: draw questions from AT MOST 3 curriculum modules of the topic scope; NEVER mix physical-geography modules (cycles, hazards, coasts, glaciation) with human-geography modules (global systems, changing places, urban) in one paper — pick one component and stay in it.`;
-  }
+  const difficultyBlock = dedicatedBiologyScope ? biologyScopeInstructions(params.scope!) :
+    isGcseBiology({subject, educationalLevel}) ? GCSE_BIOLOGY_RULES :
+    'Calibrate reasoning and vocabulary to the specified qualification, tier and module. Tie command words and marking points to the work required. For demanding tasks use genuine synthesis, interpretation of evidence or multi-step reasoning where appropriate.';
   const subjectSpecificBlock = dedicatedBiologyScope ? biologyScopeInstructions(params.scope!) : getSubjectSpecificInstructions(subject, examBoard, educationalLevel);
 
   // ── ASSEMBLE USER PROMPT ──────────────────────────────────────────────────
@@ -2940,6 +2781,7 @@ Match genuine AQA/Edexcel/OCR A-level standard:
     (/physics|physical\s*science|natural\s*science|\bscience\b|combined\s*science|gcse\s*science|a[\s-]level\s*science|triple\s*science|optics|electronics|engineering|igcse\s*physics|ib\s*physics|ap\s*physics/i.test(subject) && !suppressDiagrams) ? buildPhysicsInstructions() : '',
     deltaWyeBlock,
     chartDataBlock,
+    designNote,
     outputBlock,
   ].filter(s => s.trim().length > 0).join('\n\n');
 
@@ -3102,7 +2944,7 @@ async function generateGuidedPaper(
     const batchParents = new Set(batch.map((p: any) => p.parentId));
     const elsewhere = plan.parts.filter(p => !batchParents.has(p.parentId))
       .map(p => produced.get(plannedPartKey(p.questionNumber))).filter(Boolean);
-    const covered = isGenericPlan(plan) ? coveredTasksNote(elsewhere) : '';
+    const covered = coveredTasksNote(elsewhere);
     const stimulusNotes = guidedStimulusInstructions(guidedStimulus, batch);
     const rejectedStimulus = batch.map(part => stimulusRejections.get(plannedPartKey(part.questionNumber))).filter(Boolean);
     const prompt = [basePrompt, typeNotes, statisticsNotes, sharedNotes, visualContext, covered, stimulusNotes,
@@ -3228,7 +3070,7 @@ function scoreGenerationQuality(
   return Math.max(0, Math.round(score));
 }
 
-async function regenerateQuestions(questions: any[], supabase: any, apiKey: string, hasResourcePack: boolean = false, resourceContext: string = '', subjectId: string = '', isCustomNiche: boolean = false, questionType: 'mcq' | 'short_answer' | 'long_form' | 'mixed' = 'mixed', scope: BiologyScope = {}) {
+async function regenerateQuestions(questions: any[], supabase: any, apiKey: string, hasResourcePack: boolean = false, resourceContext: string = '', subjectId: string = '', isCustomNiche: boolean = false, questionType: 'mcq' | 'short_answer' | 'long_form' | 'mixed' = 'mixed', scope: BiologyScope = {}, designNote = '') {
   // Group questions by root_question_number so sibling sub-parts are regenerated TOGETHER
   const grouped: Record<string, any[]> = {};
   for (const q of questions) {
@@ -3250,6 +3092,8 @@ async function regenerateQuestions(questions: any[], supabase: any, apiKey: stri
     const regenPrompt = `
 ${questionPresentation}
 You are rewriting exam questions about "${subjectId}".
+${designNote}
+${coveredTasksNote(questions.filter(row => !siblings.includes(row)))}
 Write completely new questions — do not copy the originals.
 Keep the same question type, mark allocation, and topic as the originals.
 ${biologyScopeInstructions(scope)}
@@ -3382,7 +3226,8 @@ async function enforceAnswerability(
   guidedStimulus: GuidedStimulus[] = [],
   pauseIfResumable: (stage: string) => void = () => {},
   otherResources: unknown[] = [],
-): Promise<void> {
+  designInstructions = "",
+): Promise<string[]> {
   const sharedResources = [...guidedStimulus, ...otherResources];
   const planExpectations = { scope, plan, sharedResources, physicsGeneration, physicsPlan, ...(plan ? { expectedTotalMarks: plan.totalMarks, expectedPartCount: plan.partCount } : {}) };
   const load = async () => {
@@ -3506,6 +3351,7 @@ async function enforceAnswerability(
           group, subject, scope, plan, physicsGeneration,
           defects: groupRepeats.map(r => `Q${rows.find((x: any) => String(x.id ?? x.question_number) === r.partId)?.question_number}: repeated_concept — ${r.detail}`).join('; '),
           mode: 'full_group',
+          designInstructions,
           coveredTasks: coveredTasksNote(rows.filter((row: any) => !ids.has(String(row.id ?? row.question_number)))),
           sharedStimulus: repairStimulusInstructions(group),
           timeoutMs: aiBudget.remainingMs,
@@ -3536,11 +3382,12 @@ async function enforceAnswerability(
       throw new Error(message);
     }
     await persistCanonicalResources(reduced);
+    return paperVarietyWarnings(reduced, plan ?? undefined).slice(0, 8).map(issue => issue.detail);
   };
   if (result.ok) {
-    await finishQuality(drafts, 0);
+    const warnings = await finishQuality(drafts, 0);
     console.log(`Answerability gate passed (contract v${CONTRACT_VERSION}, ${drafts.length} parts)`);
-    return;
+    return warnings;
   }
   if (result.defects.some(d => d.code === 'plan_mismatch' && !d.repairable)) throw new Error('Paper structure does not match its saved plan: ' + describeDefects(result.defects.filter(d => d.code === 'plan_mismatch' && !d.repairable)));
   console.warn(`Answerability defects: ${describeDefects(result.defects, drafts)}`);
@@ -3587,7 +3434,9 @@ async function enforceAnswerability(
       targetNumbers: escalate || rederiveGroup ? new Set<string>(group.map((row: any) => String(row.question_number))) : failedNumbers as Set<string>,
       previousDiagnostics: lastRejections[groupId],
       sharedStimulus: repairStimulusInstructions(group),
-      ...(plan && isGenericPlan(plan) ? {coveredTasks:coveredTasksNote(drafts.filter((row:any) => !groupIds.has(String(row.id ?? row.question_number)))),timeoutMs:aiBudget.remainingMs} : {}),
+      designInstructions,
+      coveredTasks: coveredTasksNote(drafts.filter((row:any) => !groupIds.has(String(row.id ?? row.question_number)))),
+      timeoutMs: aiBudget.remainingMs,
     }, apiKey);
 
     if (outcome.transportRecord) aiBudget.record({...outcome.transportRecord,purpose:`repair group ${groupId}`});
@@ -3629,6 +3478,7 @@ async function enforceAnswerability(
     }).eq('id', draftId);
     throw new Error(message);
   }
-  await finishQuality(drafts, callsUsed);
+  const warnings = await finishQuality(drafts, callsUsed);
   console.log(`Answerability gate passed after ${callsUsed} repair call(s)`);
+  return warnings;
 }

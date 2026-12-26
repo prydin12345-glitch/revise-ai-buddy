@@ -1,3 +1,4 @@
+import { difficultyPreference } from '../_shared/difficulty-preference.ts';
 import { packForBiologyPlan } from '../_shared/biology-course-packs.ts';
 import { isGenericPlan } from '../_shared/profile-template.ts';
 import { paperPlanForAttempt } from '../_shared/course-selection.ts';
@@ -80,6 +81,13 @@ serve(async (req) => {
         (profileMeta.paperBlueprint?.sections ? {sections: profileMeta.paperBlueprint.sections} : null);
     }
     const plan = paperPlanForAttempt(context, profileMeta.paperBlueprint);
+    // Keep an explicit exam preference distinguishable from the historic column default.
+    // A top-level override also works when an original paper has no profile metadata.
+    const saved = difficultyPreference(profileMeta.difficultyProgression);
+    const override = difficultyPreference(format.difficultyProgressionOverride ?? profileMeta.difficultyProgressionOverride);
+    if (!saved) delete profileMeta.difficultyProgression;
+    if (override) profileMeta.difficultyProgressionOverride = override;
+    else delete profileMeta.difficultyProgressionOverride;
     const useOriginalStructure = format.useOriginal === true;
     const questionStructure = profileMeta.questionStructure
       ?? (useOriginalStructure && !format.profileMetadata ? 'original' : 'standalone');
@@ -97,7 +105,7 @@ serve(async (req) => {
       profile_metadata: { ...profileMeta, assessmentTier },
       // Top-level columns from profile metadata — source of truth for edge functions
       question_structure: questionStructure,
-      difficulty_progression: profileMeta.difficultyProgression ?? 'ascending',
+      difficulty_progression: override ?? saved ?? 'ascending',
       calculator_policy: profileMeta.calculatorPolicy ?? 'allowed',
       include_extended: profileMeta.includeExtended ?? false,
       extended_marks: profileMeta.extendedMarks ?? 0,

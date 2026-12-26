@@ -10,19 +10,9 @@ import { Settings, ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * Simplified Advanced Settings.
- *
- * The user-facing controls have been reduced to two human-meaningful choices:
- *   1. Extended Response Question (toggle + mark value)
- *   2. Calculator Policy
- *
- * Everything else (mark distribution, MCQ position, difficulty progression,
- * regional structure presets) is now inferred by the AI from the subject and
- * educational level. The fields remain on the AdvancedSettings interface so
- * the existing edge functions / database schema continue to accept the shape,
- * but the UI no longer exposes them and they always carry safe defaults.
+ * Difficulty progression can be overridden per exam in CreateExam. Retain
+ * the saved profile default alongside the other advanced structure fields.
  */
-
 export interface AdvancedSettings {
   structurePreset: string;
   mcqCount: number;

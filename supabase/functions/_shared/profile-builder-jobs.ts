@@ -1,3 +1,4 @@
+import { retainDesignEvidence, designDraftInputs, disclosePaperDesign } from "./profile-design-evidence.ts";
 import { checkQuantityContexts, retainExerciseRules, discardModelExerciseClaims } from "./profile-assessment-facts.ts";
 import { tierNotApplicable } from "./profile-template.ts";
 /** Resumable, owner-scoped source analysis. Provider work is never replayed implicitly. */
@@ -2434,7 +2435,7 @@ function nameSectionTopics(
   // A named topic does not prove every unresolved numbered pointer. Keep
   // remaining pointers visible until their entire referenced scope resolves.
   // Layout and topic evidence have priority under the v1 citation limits.
-  return recoverChoiceEvidence(e, data, "task");
+  return retainDesignEvidence(recoverChoiceEvidence(e, data, "task"), documents);
 }
 /**
  * If the reader cited an assessment block for marks/time/topics but skipped
@@ -3343,7 +3344,7 @@ export async function advanceSourceJob(
         mode: data.mode,
         // The draft needs canonical topic labels, not another copy of every
         // private learning-point excerpt. The owned proposal retains details.
-        evidence: { ...data.evidence, topicDetails: undefined },
+        ...designDraftInputs(data.evidence),
         ...writtenDraftConstraints(data.evidence, data.mode),
         ...(optionalLayout ? { verifiedOptionalLayout: optionalLayout } : {}),
         ...(assessmentRules.length ? { verifiedAssessmentRules: assessmentRules } : {}),
@@ -3391,6 +3392,7 @@ export async function advanceSourceJob(
       compileTemplate(template);
       template = balanceEssayTopics(template, assessmentRules, data.evidence);
       discloseWrittenResponseDefaults(template, data.evidence);
+      disclosePaperDesign(template, data.evidence);
       if (data.manualComponentCode?.status === "user_provided") {
         if (template.designDecisions.length >= 20) template.designDecisions.pop();
         template.designDecisions.push(`User-entered component code: ${data.manualComponentCode.value} (not verified from the source).`);

@@ -476,6 +476,9 @@ it("generates AQA 7042/1E with three compulsory extracts and publishes all three
   expect(String(result.error ?? "")).toBe("");
   expect(result.exam.extraction_status).toBe("completed");
   expect(result.stimulusCalls).toHaveLength(1);
+  expect(result.exam.generation_context.paper_design.mode).toBe("flat");
+  expect(result.drafts.slice(1).map(row => row.difficulty_level)).toEqual(["medium", "medium", "medium"]);
+  expect(JSON.stringify(result.generationCalls)).toContain("Keep all alternatives");
   expect(result.drafts.map(({ question_number, marks }) => [question_number, marks])).toEqual([
     ["1", 30], ["2", 25], ["3", 25], ["4", 25],
   ]);

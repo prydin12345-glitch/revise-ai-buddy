@@ -25,6 +25,9 @@ it("saves, generates and publishes a mixed paper with a single inclusive languag
   expect(result.repairCalls).toHaveLength(0);
   const prompt = JSON.stringify(result.generationCalls[0].messages);
   expect(prompt).toContain("mcqStyle=true_false");
+  expect(prompt).toContain("Each exercise stands alone");
+  expect(result.exam.generation_context.paper_design.mode).toBe("flat");
+  expect(new Set(result.drafts.map(row => row.difficulty_level))).toEqual(new Set(["medium"]));
   expect(prompt).not.toContain("MCQ options must be four");
   const handler = await boundaryHandler("publish-exam", result.drafts, "full_mock", "paper_1", snapshot, [], false, {
     status: "draft", subject_id: identity.subject,

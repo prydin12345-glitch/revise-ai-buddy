@@ -12,6 +12,8 @@ import {plannedPartKey} from '../functions/_shared/guided-batching';
 
 export interface RuntimeFixture { rows:any[]; snapshot:any; subject?:string; }
 interface ExtractionScenario {
+  format?: Record<string,unknown>;
+  topics?: string[];
   snapshotPatch?: Record<string,unknown>;
   visualFixtures?: boolean;
   mutate?: (questions: any[]) => void;
@@ -41,6 +43,8 @@ export async function extract(scenario: boolean | ExtractionScenario = false, mo
   const snapshot={...(fixture?.snapshot??(paper==='paper_3'?alevelPaper3Snapshot:paper==='paper_2'?alevelPaper2Snapshot:alevelSnapshot)(mode)),...config.snapshotPatch};
   const exam:any={id:'exam',user_id:'owner',subject_id:fixture?.subject??'Biology Higher',exam_board:snapshot.exam_board,qualification_level:'level3',generation_context:snapshot,
     exam_specifications:[{topic_name:'Infection and response'}],exam_format:[{use_original_structure:false,mcq_count:0,short_answer_count:8,profile_metadata:{paperBlueprint:{paperContract:{courseId:'aqa_gcse_biology_8461',paperId:'paper_1',mode:'full_mock'}}}}]};
+  if(config.format) exam.exam_format=[config.format];
+  if(config.topics) exam.exam_specifications=config.topics.map(topic_name=>({topic_name}));
   let drafts:any[]=[];
   let responseDrafts:any[]=[];
   let readingTruncated=false;

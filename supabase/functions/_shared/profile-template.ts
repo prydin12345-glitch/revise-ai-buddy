@@ -43,6 +43,8 @@ const partSchema = z
   .object({
     id: label,
     topic: label,
+    // An unusable advisory hint should not consume a structural repair.
+    skillFocus: z.string().trim().min(1).max(100).optional().catch(undefined),
     marks: z.number().int().min(1).max(30),
     response: z.enum(["mcq_single", "short_answer", "long_form"]),
     mcqStyle: z.literal("true_false").nullable().transform(value => value ?? undefined).optional(),
@@ -261,6 +263,7 @@ export function compileTemplate(raw: unknown): PaperPlan {
             ? parentId
             : `${parentId}(${String.fromCharCode(97 + i)})`,
         topic: p.topic,
+        ...(p.skillFocus && { skillFocus: p.skillFocus }),
         marks: p.marks,
         responseType: p.response,
         ...(p.mcqStyle && { mcqStyle: p.mcqStyle }),
@@ -308,7 +311,7 @@ export function templateInstructions(plan: PaperPlan, batch = plan.parts) {
     ? ` The whole printed question pool contains ${printedPlanMarks(plan)} marks. Students answer only the stated number of whole parent questions in each choice section: ${JSON.stringify(plan.choiceSections)}. Produce every planned alternative allocated to this batch with distinct content and equal demand. Keep parent question identities and do not add another choice inside an option.`
     : "";
   const language = profileLanguageInstructions(plan.profileIdentity);
-  return `${language ? language + "\n" : ""}USER-REVIEWED TEMPLATE. ${plan.exercises ? `The source requires ${plan.exercises.count} independent exercises worth ${plan.exercises.minMarks}–${plan.exercises.maxMarks} marks each. Each parent must stand alone. Do not reference another exercise. ${plan.exercises.languageMarks ? "Language quality is assessed once across the script within the total. Use only subject content for scored parts. Never create a language question, subpart or language points in any individual marking key." : ""}` : "Layout is an Examly design, not an official fixed question count."} Whole assessment: ${plan.totalMarks}${choices ? " achievable" : ""} marks, ${plan.durationMinutes} minutes.${choices} Write ONLY these parts: ${JSON.stringify(batch)}. Return JSON question rows with exact question_number, root_question_number, parent_question_number, context, separate assessed task, question_text, topic_tag, marks, question_type, private correct_answer. Set question_type to the planned responseType, using mcq for mcq_single. Include exactly four distinct options and one matching key for regular MCQs. For mcqStyle=true_false use a complete true/false instruction with a testable statement, exactly two opposing true and false labels in the assessment language and one matching key. Required tables/graphs need consistent chart_data. Never reveal private answers in public resources. ${assessmentRuleInstructions(batch)}`.trimEnd();
+  return `${language ? language + "\n" : ""}USER-REVIEWED TEMPLATE. ${plan.exercises ? `The source requires ${plan.exercises.count} independent exercises worth ${plan.exercises.minMarks}–${plan.exercises.maxMarks} marks each. Each parent must stand alone. Do not reference another exercise. ${plan.exercises.languageMarks ? "Language quality is assessed once across the script within the total. Use only subject content for scored parts. Never create a language question, subpart or language points in any individual marking key." : ""}` : "Layout is an Examly design, not an official fixed question count."} Whole assessment: ${plan.totalMarks}${choices ? " achievable" : ""} marks, ${plan.durationMinutes} minutes.${choices} Treat skillFocus as a suggested skill within its topic. AO labels are not difficulty levels. Follow the paper design targets within this layout. Write ONLY these parts: ${JSON.stringify(batch)}. Return JSON question rows with exact question_number, root_question_number, parent_question_number, context, separate assessed task, question_text, topic_tag, marks, question_type, private correct_answer. Set question_type to the planned responseType, using mcq for mcq_single. Include exactly four distinct options and one matching key for regular MCQs. For mcqStyle=true_false use a complete true/false instruction with a testable statement, exactly two opposing true and false labels in the assessment language and one matching key. Required tables/graphs need consistent chart_data. Never reveal private answers in public resources. ${assessmentRuleInstructions(batch)}`.trimEnd();
 }
 export interface SavedTemplateContext {
   version: 1;

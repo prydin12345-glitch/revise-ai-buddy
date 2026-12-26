@@ -1,3 +1,4 @@
+import { defaultProgression, designSignals, retainDesignEvidence, designDraftInputs, disclosePaperDesign } from "./profile-design-evidence.ts";
 import { tierNotApplicable } from "./profile-template.ts";
 import { coverSpecificationIssueConflict } from "./profile-source-version.ts";
 import { z } from "zod";
@@ -40,7 +41,7 @@ import {
   UPLOAD_EXTRACTION_SYSTEM,
 } from "./profile-evidence-ingestion.ts";
 import { expandDetailedTopics } from "./profile-topic-details.ts";
-import { checkQuantityContexts, discardModelExerciseClaims, retainExerciseRules } from "./profile-assessment-facts.ts";
+import { checkQuantityContexts, discardModelExerciseClaims, retainExerciseRules, verifiedExercises } from "./profile-assessment-facts.ts";
 import { hasSubpartChoice } from "./profile-source-choice.ts";
 import { recoverWrittenQuestionLayout } from "./profile-written-recovery.ts";
 import { discloseWrittenResponseDefaults, practiceSelection, writtenDraftConstraints, writtenResponseDefaults } from "./profile-written-assessment.ts";
@@ -399,6 +400,7 @@ export async function proposeProfile(
       evidence = validateEvidence(expandDetailedTopics(evidence, [{
         id: evidence.documents[0].id, pages: parsed.pages,
       }], input.identity));
+      evidence = retainDesignEvidence(evidence, [{ id: evidence.documents[0].id, ...parsed }]);
     }
     if (
       evidence &&
@@ -426,7 +428,7 @@ export async function proposeProfile(
       schema: z.toJSONSchema(templateSchema, { io: "input" }),
       identity: input.identity,
       mode: input.mode,
-      evidence: evidence ? { ...evidence, topicDetails: undefined } : null,
+      ...(evidence ? designDraftInputs(evidence) : { evidence: null }),
       ...(evidence ? writtenDraftConstraints(evidence, input.mode) : {}),
       ...(optionalLayout ? { verifiedOptionalLayout: optionalLayout } : {}),
       ...(assessmentRules.length ? { verifiedAssessmentRules: assessmentRules } : {}),
@@ -450,7 +452,9 @@ export async function proposeProfile(
       if (evidence) {
         discloseWrittenResponseDefaults(t, evidence);
       }
-      return balanceEssayTopics(t, assessmentRules, evidence);
+      const balanced = balanceEssayTopics(t, assessmentRules, evidence);
+      disclosePaperDesign(balanced, evidence);
+      return balanced;
     };
     try {
       template = validate(raw);
@@ -481,7 +485,7 @@ export async function proposeProfile(
     throw e;
   }
 }
-export function settingsForTemplate(t: ProfileTemplate) {
+export function settingsForTemplate(t: ProfileTemplate, evidence?: ProfileEvidence | null) {
   const plan = compileTemplate(t),
     mcq = plan.parts.filter((p) => p.responseType === "mcq_single").length;
   return {
@@ -505,7 +509,7 @@ export function settingsForTemplate(t: ProfileTemplate) {
     mark_distribution: {},
     include_extended: false,
     extended_marks: 0,
-    difficulty_progression: "ascending",
+    difficulty_progression: defaultProgression(t, evidence ? designSignals(evidence) : undefined, !!evidence && !!verifiedExercises(evidence)),
     calculator_policy: t.calculator,
     include_graphs: plan.parts.some((p) => p.resource === "graph"),
     include_tables: plan.parts.some((p) => p.resource === "data_table"),
@@ -537,12 +541,21 @@ export function prepareProfileSave(proposal: BuilderProposal, edited: unknown) {
         p.entry.qualification === "A-level" ? "level3" : "level2",
     };
   } else {
+    // A reviewed topic reassignment must not inherit the old operation, even
+    // from an older editor that forwards the hidden design hint unchanged.
+    const originals = new Map(proposal.template.sections.flatMap(section =>
+      section.groups.flatMap(group => group.parts.map(part => [part.id, part] as const))));
+    for (const section of t.sections) for (const group of section.groups) for (const part of group.parts) {
+      const previous = originals.get(part.id);
+      if (previous && previous.topic !== part.topic) delete part.skillFocus;
+    }
     if (proposal.evidence) validateEvidenceTemplate(t, proposal.evidence);
     compileTemplate(t);
     if (proposal.evidence) discloseWrittenResponseDefaults(t, proposal.evidence);
     if (proposal.origin === "model_knowledge_ai" && t.mode === "full_mock")
       throw Error("An unverified profile cannot be an authentic full mock.");
-    settings = settingsForTemplate(t);
+    disclosePaperDesign(t, proposal.evidence);
+    settings = settingsForTemplate(t, proposal.evidence);
   }
   const context: SavedTemplateContext = {
     version: 1,

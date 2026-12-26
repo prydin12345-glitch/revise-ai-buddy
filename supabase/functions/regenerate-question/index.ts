@@ -14,6 +14,8 @@ import { validateQuestionCandidates } from '../_shared/question-contract-validat
 import { usesPhysicsGenerationContract } from '../_shared/physics-generation-policy.ts';
 import { physicsGenerationInstructions, physicsPrivateKeyForStorage } from '../_shared/physics-generation-contract.ts';
 import { isMathematicsSubject } from '../_shared/subject-detection.ts';
+import { coveredTasksNote } from '../_shared/paper-repetition.ts';
+import { intendedDifficulty, planPaperDesign, paperDesignInstructions } from '../_shared/paper-design.ts';
 import { mathsIntegrityInstructions } from '../_shared/prompt-templates.ts';
 import { validateMathsContentIntegrity, type MathsIntegrityRow } from '../_shared/maths-content-integrity.ts';
 import { sanitiseQuestionText } from '../_shared/plain-notation.ts';
@@ -84,6 +86,17 @@ serve(withAIQuota('regenerate-question', async (req) => {
       .select('*').eq('exam_id', draft.exam_id);
     if (paperError || !paper?.some(row => row.id === draft.id))
       return jsonError('The saved paper could not be checked.', 409);
+    const policy = exam.generation_context?.paper_design;
+    const design = plan && isGenericPlan(plan) ? planPaperDesign({
+      plan, template: snapshot.context.template, signals: snapshot.context.evidence?.designSignals,
+      preference: policy?.mode,
+    }) : null;
+    const intended = draft.difficulty_level ?? (design && intendedDifficulty(design, draft.question_number));
+    const designNote = [
+      design ? paperDesignInstructions(design) : '',
+      intended ? 'Preserve the intended difficulty within the saved tier: ' + intended : '',
+      coveredTasksNote(paper.filter(row => row.id !== draft.id)),
+    ].filter(Boolean).join('\n');
     const disclosesResult = (replacement: typeof draft) => {
       const proposed = paper.map(row => row.id === draft.id ? replacement : row);
       const issues = answerDisclosureDefects(proposed, exam.insert_figures);
@@ -114,6 +127,7 @@ serve(withAIQuota('regenerate-question', async (req) => {
         const physicsGeneration = usesPhysicsGenerationContract(exam.generation_context);
         const instructions = [
           questionPresentation,
+          designNote,
           'Rewrite this one assessed task and its private answer. Maintain its planned learning objective, response type and mark value.',
           'Keep the existing booklet, question-local table or graph and any choice options. Use their exact facts and numerical values. Preserve every booklet citation in the original question.',
           'Return only JSON with question_text and correct_answer strings. For a numerical Physics task, also supply the required private calculation_checks field.',
@@ -204,7 +218,8 @@ Original question: "${originalText}"
 Topic: ${topicTag}
 Type: ${questionType}
 Marks: ${marks}
-Difficulty: ${difficultyLevel}
+Difficulty: ${intended ?? difficultyLevel ?? "as originally set"}
+${designNote}
 
 Generate a COMPLETELY NEW question that:
 1. Tests the SAME learning objective/concept

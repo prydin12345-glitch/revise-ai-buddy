@@ -19,7 +19,9 @@ export function readSetupDraft(storage: Storage, owner: string, item: string, te
     if (!parsed.values || typeof parsed.values !== 'object') return null;
     const values: SetupValues = {};
     for (const [key, initial] of Object.entries(template)) {
-      const value = parsed.values[key];
+      // Existing exam setup drafts predate the per-exam progression control.
+      const value = item.startsWith('create-exam:') && key === 'difficultyOverride'
+        ? parsed.values[key] ?? null : parsed.values[key];
       if (!compatible(value, initial)) return null;
       values[key] = value;
     }
