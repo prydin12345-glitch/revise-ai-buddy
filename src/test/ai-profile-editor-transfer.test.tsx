@@ -82,7 +82,7 @@ function runtime(calculator: "not_allowed" | "unknown" = "not_allowed", readFail
       sections: [
         { id: "section-core-original", title: "Core knowledge and analysis", groups: [
           { id: "group-market-original", parts: [
-            { id: "market-mcq-original", topic: topics[0], marks: 1, response: "mcq_single", demand: "AO1", resource: "none" },
+            { id: "market-mcq-original", topic: topics[0], skillFocus: "distinguish market structures", marks: 1, response: "mcq_single", demand: "AO1", resource: "none" },
             { id: "research-table-original", topic: topics[1], marks: 3, response: "short_answer", demand: "AO2", resource: "data_table" },
           ] },
           { id: "group-global-original", parts: [
@@ -163,7 +163,13 @@ async function generateIntoReview(r: Runtime) {
   const proposal = json(receipt.result as BuilderProposal);
   expect(receipt.state).toBe("complete");
   expect(proposal.origin).toBe("source_backed_ai");
-  expect(proposal.template).toEqual(r.modelDraft);
+  // The server discloses its planning choice alongside the original draft.
+  // Keep the exact comparison through review, save and reopen.
+  expect(proposal.template).toEqual({
+    ...r.modelDraft,
+    designDecisions: [...r.modelDraft.designDecisions,
+      "Planned difficulty (Examly practice choice) — a fresh progression within each section."],
+  });
   expect(proposal.template.topics).toEqual(topics);
   expect(proposal.evidence!.topicDetails).toHaveLength(3);
   expect(proposal.evidenceVersion).toBe(fingerprint(canonical(proposal.evidence)));
