@@ -191,6 +191,12 @@ export function hasQuestionChoiceCount(text: string): boolean {
     !!eitherQuestions(text) || sectionPassages(text).some(passage => !!eitherQuestions(passage.text));
 }
 
+export function hasOptionalQuestionInstruction(text: string): boolean {
+  const optionalExamSelection =
+    /\b(?:choose|select|answer)\s+(?:(?:any|either|only|one|two|three|four|five|six|\d+)\s+){1,3}(?:of\s+)?(?:the\s+)?(?:following\s+)?(?:questions?|sections?)\b|\beither\s+(?:question|section)\s+[a-z0-9]+\s+or\s+(?:(?:question|section)\s+)?[a-z0-9]+\b|\banswer\s+question\s*\d+\s+or\s+(?:question\s*)?\d+\b|\banswer\s+all\s+questions[^.!?]{0,100}\band\s+(?:only\s+)?(?:one|two|three|\d+)\s+questions?\s+from\b|\b(?:except|excluding)\s+questions?\s*\d+/i;
+  return optionalExamSelection.test(text) || hasQuestionChoiceCount(text);
+}
+
 /** Locate literal section spans; parse only a fixed count and an equal mark tariff. */
 export function sourceChoicePassages(source: string): ChoicePassage[] {
   return sectionPassages(source).flatMap<ChoicePassage>(passage => {

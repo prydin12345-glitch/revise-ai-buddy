@@ -105,10 +105,10 @@ import { expandDetailedTopics } from "./profile-topic-details.ts";
 import { recoverSelectedOptionTopics } from "./profile-option-topics.ts";
 import {
   discloseWrittenResponseDefaults,
-  writtenPaperQuote,
+  practiceSelection, writtenPracticeNotices,
   writtenResponseDefaults, writtenDraftConstraints,
-  WRITTEN_PAPER_FIELD,
 } from "./profile-written-assessment.ts";
+import { recoverWrittenQuestionLayout } from "./profile-written-recovery.ts";
 import {
   sourceValidationRecord,
   SourceIdentityValidationError,
@@ -223,6 +223,7 @@ export interface SourceJobView {
   confirmedAssessmentId?: string;
   canIdentifyAssessment?: true;
   assessmentName?: string;
+  practiceDefaults?: string[];
   assessmentFacts?: { marks: number | null; durationMinutes: number | null; topicCount: number };
   validationIssues?: SourceValidationIssue[];
   /** Selection and physical pages from the owned checkpoint, never rejected output. */
@@ -494,6 +495,8 @@ export function sourceJobView(r: SourceJobRecord): SourceJobView {
     failed: "This build stopped safely. Your saved profiles are unchanged.",
   };
   const evidence = r.data.evidence;
+  const practiceDefaults = publicStage === "ready" && evidence && r.data.mode === "full_mock"
+    ? writtenPracticeNotices(evidence) : [];
   const tier = evidence?.catalogueFacts?.[0];
   const rules = evidence && resolveReviewedAssessmentRules(evidence.identity);
   const hasRules =
@@ -514,6 +517,7 @@ export function sourceJobView(r: SourceJobRecord): SourceJobView {
     stage: publicStage,
     revision: r.revision,
     ...(awaiting ? { missingItems: r.data.missingItems } : {}),
+    ...(practiceDefaults.length ? { practiceDefaults } : {}),
     identity: r.data.identity,
     ...(r.data.sourceAssessment || r.data.guidedAssessment && r.data.assessmentName
       ? { assessmentConfirmed: true } : {}),
@@ -2415,7 +2419,9 @@ function nameSectionTopics(
     throw Error("Choices between subparts cannot be represented as whole-question choices.");
   e = validateEvidence(retainExerciseRules(e, sources));
   e = fillFormatsFromCitedBlock(e);
-  e = recoverWrittenQuestionLayout(e, data);
+  const verifiedUploads = new Set(e.documents.filter(d =>
+    data.documents.some(doc => doc.id === d.id && doc.checksum === d.checksum)).map(d => d.id));
+  e = recoverWrittenQuestionLayout(e, sources.filter(source => verifiedUploads.has(source.documentId)));
   e = recoverChoiceEvidence(e, data);
   if (data.sourceAssessment?.assessmentOption && data.retainedDocuments?.length) {
     e = validateEvidence(recoverSelectedOptionTopics(e, data.retainedDocuments.map(document => ({
@@ -2492,45 +2498,6 @@ export function fillFormatsFromCitedBlock(
   }
 }
 
-/** Use the assessment passage already supplied to the read, even if the model
- * cited only its individual marks, time and selection lines. */
-function recoverWrittenQuestionLayout(evidence: ProfileEvidence, data: SourceJobData): ProfileEvidence {
-  const { facts } = evidence;
-  if (facts.formats.length || facts.marks === null || facts.durationMinutes === null ||
-      facts.selection === "unknown" || evidence.conflicts.length || writtenResponseDefaults(evidence).length) return evidence;
-  const next = structuredClone(evidence);
-  for (const document of next.documents) {
-    if (document.role === "curriculum" || document.authority !== "owner_supplied" || document.state !== "active" ||
-        !data.documents.some(source => source.id === document.id && source.checksum === document.checksum)) continue;
-    const anchors = next.claims.filter(claim => claim.documentId === document.id && claim.rule !== "unknown" &&
-      ["marks", "durationMinutes", "selection"].includes(claim.field));
-    for (const { page, text } of data.chunks.flatMap(chunk => chunk.sources
-      .filter(source => source.documentId === document.id).flatMap(source => source.pages))) {
-      const passage = text.trim();
-      const hasAnchor = (field: string) => anchors.some(claim => claim.field === field &&
-        document.locations.some(location => location.id === claim.locationId && location.page === page) &&
-        sourceTextIncludes(passage, claim.quote));
-      if (!["marks", "durationMinutes", "selection"].every(hasAnchor)) continue;
-      const found = sourceResponseFormatQuotes(passage, "Assessment overview");
-      const written = !found.length && facts.selection === "all_compulsory" && passage.length <= 1000
-        ? writtenPaperQuote(passage) : undefined;
-      if (!found.length && !written) continue;
-      const additions = written ? [{ quote: written, formats: [] }] : found;
-      if (next.claims.length + additions.length > 60 || document.locations.length + additions.length > 40) continue;
-      for (const { quote, formats } of additions) {
-        let id = `assessment-format-${document.locations.length + 1}`;
-        while (document.locations.some(location => location.id === id)) id += "x";
-        document.locations.push({ id, page, section: "Assessment overview", text: passage.length <= 1000 ? passage : quote });
-        next.claims.push({ field: written ? WRITTEN_PAPER_FIELD : "formats", documentId: document.id,
-          locationId: id, quote, rule: "mandatory" });
-        next.facts.formats = [...new Set([...next.facts.formats, ...formats])];
-      }
-      try { return validateEvidence(next); } catch { return evidence; }
-    }
-  }
-  return evidence;
-}
-
 /** Recover only literal rule passages from the already-supplied, scoped pages.
  * Old ready receipts can retain terse model quotes while still keeping the
  * exact source passage needed to establish counts, marks and assessed tasks.
@@ -2589,7 +2556,8 @@ function reopenVerifiedSourceRead(record: SourceJobRecord): SourceJobData {
   const { data } = record;
   const evidence = data.evidence;
   if (record.stage !== "ready" || !data.guidedAssessment || !data.missingItems?.length || !evidence ||
-      (evidence.facts.selection !== "optional" && evidence.facts.formats.length && evidence.facts.topics.length)) return data;
+      data.missingItems.some(item => item.field !== "source" && item.field !== "source_pages") ||
+      (evidence.facts.selection === "all_compulsory" && evidence.facts.formats.length && evidence.facts.topics.length)) return data;
   try {
     const candidate = { ...data, evidence: nameSectionTopics(evidence, data) };
     if (missingRequirements(candidate).length) return data;
@@ -2616,7 +2584,7 @@ export function structureGaps(e: ProfileEvidence) {
       need: "Add the assessment page showing the question formats.",
       warning: "question types",
     });
-  if (e.facts.selection === "unknown")
+  if (e.facts.selection === "unknown" && !practiceSelection(e))
     gaps.push({
       need: "Add the assessment instructions showing which questions to answer.",
       warning: "which questions to answer",
@@ -3376,7 +3344,7 @@ export async function advanceSourceJob(
         // The draft needs canonical topic labels, not another copy of every
         // private learning-point excerpt. The owned proposal retains details.
         evidence: { ...data.evidence, topicDetails: undefined },
-        ...writtenDraftConstraints(data.evidence),
+        ...writtenDraftConstraints(data.evidence, data.mode),
         ...(optionalLayout ? { verifiedOptionalLayout: optionalLayout } : {}),
         ...(assessmentRules.length ? { verifiedAssessmentRules: assessmentRules } : {}),
         limits: {

@@ -24,7 +24,8 @@ import { templateFromPreset } from "../../supabase/functions/_shared/profile-bui
 import { proposeProfile } from "../../supabase/functions/_shared/profile-builder-service";
 import type { BuilderApi } from "@/lib/profile-builder-client";
 import { evidenceFingerprint } from "../../supabase/functions/_shared/profile-evidence";
-import { identitySchema, type ProfileTemplate } from "../../supabase/functions/_shared/profile-template";
+import { checksum, identitySchema, type ProfileTemplate } from "../../supabase/functions/_shared/profile-template";
+import { discloseWrittenResponseDefaults, writtenPracticeNotices } from "../../supabase/functions/_shared/profile-written-assessment";
 import { resolveRegisteredSource } from "../../supabase/functions/_shared/profile-source-registry";
 
 const localInspection = vi.hoisted(() => ({ inspect: vi.fn() }));
@@ -1689,6 +1690,54 @@ it("groups long assessment lists and shows the checked read for an unsupported q
   expect(api.mock.calls.map(([input]) => input.action)).toEqual(["prepare_source", "answer_source", "advance_source"]);
 });
 
+it("shows practice settings before drafting and saving without labelling them as source facts", async () => {
+  const jobId = crypto.randomUUID();
+  pending.read.mockResolvedValueOnce({ jobId });
+  const evidence = await ownerEvidence();
+  const passage = "BIO101 Final. Written examination with a range of question types. This assessment is untiered. 6 marks; 30 minutes. Cells and Enzymes. No calculator allowed.";
+  evidence.documents[0].locations[0].text = passage;
+  evidence.documents[0].checksum = await checksum(passage);
+  evidence.facts.formats = [];
+  evidence.facts.selection = "unknown";
+  evidence.claims = evidence.claims.filter(c => !["formats", "selection"].includes(c.field));
+  evidence.claims.push({ field: "written_paper", documentId: "owner-doc", locationId: "brief",
+    rule: "mandatory", quote: "Written examination" });
+  const notices = writtenPracticeNotices(evidence);
+  expect(notices).toHaveLength(2);
+  const template: ProfileTemplate = { ...templateFixture(), mode: "full_mock" };
+  discloseWrittenResponseDefaults(template, evidence);
+  const proposal = { proposalVersion: 1 as const, promptVersion: 1 as const, template,
+    origin: "source_backed_ai" as const, evidence, evidenceVersion: await evidenceFingerprint(evidence),
+    presetId: null, profileSettings: null };
+  const api = vi.fn<BuilderApi>(async input => {
+    const view = { jobId, mode: template.mode, identity: template.identity, guidedAssessment: true as const,
+      assessmentConfirmed: true, message: "Assessment checked", progress: { completed: 1, total: 2 } };
+    if (input.action === "source_status") return { job: { ...view, stage: "ready", revision: 5, practiceDefaults: notices } };
+    if (input.action === "confirm_source") return { job: { ...view, stage: "drafting", revision: 6 } };
+    if (input.action === "advance_source") return { job: { ...view, stage: "complete", revision: 7, proposalId: jobId, proposal } };
+    if (input.action === "save") return { profile: { id: crypto.randomUUID() } };
+    throw Error(`Unexpected request ${String(input.action)}`);
+  });
+  render(<ExamProfileBuilder {...base} educationalLevel="undergrad" curriculumRegion="US" examBoard="Example University" api={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume request" }));
+  const settingsNotice = () => screen.getByRole("note", { name: "Examly practice settings" });
+  const review = await screen.findByRole("button", { name: "Review profile" });
+  for (const notice of notices) expect(within(settingsNotice()).getByText(notice)).toBeVisible();
+  expect(api.mock.calls.map(([input]) => input.action)).toEqual(["source_status"]);
+  fireEvent.click(review);
+  await screen.findByRole("region", { name: "AI exam profile editor" });
+  for (const notice of notices) expect(within(settingsNotice()).getByText(notice)).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: "Syllabus & source" }));
+  fireEvent.click(screen.getByText("Assessment details from the source"));
+  for (const label of ["Question formats", "Question choices"])
+    expect(screen.getByText(label).nextElementSibling).toHaveTextContent("Not established");
+  for (const notice of notices) expect(screen.getByText(notice)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+  await waitFor(() => expect(pending.clear).toHaveBeenCalledWith("Biology", jobId));
+  expect(api.mock.calls.map(([input]) => input.action)).toEqual(["source_status", "confirm_source", "advance_source", "save"]);
+  expect(api.mock.calls.at(-1)?.[0].template).toMatchObject({ mode: "full_mock", warnings: notices });
+});
+
 it("resumes the checked History source, reviews the choice layout out of 80, and saves all three essays", async () => {
   const jobId = crypto.randomUUID();
   pending.read.mockResolvedValueOnce({ jobId });
@@ -1745,6 +1794,7 @@ it("resumes the checked History source, reviews the choice layout out of 80, and
   fireEvent.click(await screen.findByRole("button", { name: "Resume request" }));
   fireEvent.click(await screen.findByRole("button", { name: "Review profile" }));
   await screen.findByRole("region", { name: "AI exam profile editor" });
+  expect(screen.queryByRole("note", { name: "Examly practice settings" })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "Exam settings" }));
   expect(screen.getByLabelText("Total marks")).toHaveValue(80);
   expect(screen.getByText(/Students can earn 80 marks/)).toBeVisible();

@@ -1,5 +1,17 @@
 import type { SourceJobView } from "@/lib/profile-builder-client";
 
+export function PracticeSettingsNotice({ notices }: { notices?: string[] }) {
+  if (!notices?.length) return null;
+  return (
+    <div role="note" aria-label="Examly practice settings" className="rounded-lg border border-border bg-muted/30 p-3 text-xs leading-relaxed">
+      <p className="font-medium">Examly practice settings</p>
+      <ul className="mt-1 list-disc space-y-1 pl-4 text-muted-foreground">
+        {notices.map(notice => <li key={notice}>{notice}</li>)}
+      </ul>
+    </div>
+  );
+}
+
 export function BuilderEvidenceDetails({ job }: { job: SourceJobView }) {
   const facts = job.reviewedFacts;
   const showIssues =
@@ -7,6 +19,7 @@ export function BuilderEvidenceDetails({ job }: { job: SourceJobView }) {
     job.validationIssues?.length;
   return (
     <>
+      <PracticeSettingsNotice notices={job.practiceDefaults} />
       {job.manualComponentCode && (
         <p className="text-sm text-muted-foreground">
           Component code: <span className="font-medium text-foreground">{job.manualComponentCode.value}</span>
