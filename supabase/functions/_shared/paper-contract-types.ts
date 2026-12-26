@@ -19,6 +19,8 @@ export interface PlannedPart {
   parentId: string;
   questionNumber: string;
   topic: string;
+  /** Optional draft intent. No change to existing frozen parts. */
+  skillFocus?: string;
   responseType: ResponseType;
   marks: number;
   /** AO target — cognitive demand, tracked separately from response type. */

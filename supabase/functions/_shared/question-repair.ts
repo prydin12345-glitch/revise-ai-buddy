@@ -33,6 +33,7 @@ export interface RepairRequest {
   previousDiagnostics?: RepairDiagnostic[];
   /** Public tasks/data already assessed elsewhere; no private answer keys. */
   coveredTasks?: string;
+  designInstructions?: string;
   /** Approved public booklet material for this repair's planned parts. */
   sharedStimulus?: string;
   /** Remaining shared request time, capped again by the transport. */
@@ -113,6 +114,7 @@ export function buildQuestionRepairPrompt(input: RepairRequest): string {
     mathsIntegrityInstructions(input.scope.subject ?? input.subject),
     questionPresentation,
     'Blocking defects: ' + input.defects,
+    input.designInstructions ?? '',
     input.coveredTasks ?? '',
     input.sharedStimulus ?? '',
     ...statisticalNotes,

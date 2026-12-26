@@ -1,3 +1,5 @@
+import { DifficultyProgression } from "@/components/exam/DifficultyProgression";
+import { difficultyPreference, type DifficultyMode } from "../../supabase/functions/_shared/difficulty-preference";
 import { profileTopicLabel } from "@/lib/profile-topic-presentation";
 import { examProfileCalculatorPolicy } from "@/lib/exam-profile-display";
 import {ProfileApprovalBadge} from "@/components/profiles/ExamlyApprovalBadge";
@@ -133,6 +135,7 @@ export default function CreateExam() {
   const [profileQuestionStructure, setProfileQuestionStructure] = useState<string | null>(null);
   const [profileParentQuestionCount, setProfileParentQuestionCount] = useState<number | null>(null);
   const [profileMaxPartsPerQuestion, setProfileMaxPartsPerQuestion] = useState<number | null>(null);
+  const [difficultyOverride, setDifficultyOverride] = useState<DifficultyMode | null>(null);
   const [profileDifficultyProgression, setProfileDifficultyProgression] = useState<string | null>(null);
   const [profileCalculatorPolicy, setProfileCalculatorPolicy] = useState<string | null>(null);
   const [profileMarkDistribution, setProfileMarkDistribution] = useState<Record<number, number> | null>(null);
@@ -308,11 +311,14 @@ export default function CreateExam() {
     preferredEducationalLevel: preferences?.preferred_educational_level,
   });
   const resolvedExamBoard = generationContext.examBoard ?? "";
+  const sourcePattern = generationContext.profileTemplate?.context.evidence?.designSignals?.progression;
+  const requiredPattern = sourcePattern?.basis === "required" ? sourcePattern.mode : undefined;
 
   // Handle subject selection with random color assignment
   const handleSubjectChange = (newSubject: string) => {
     setSubjectId(newSubject);
     setSelectedProfile(null);
+    setDifficultyOverride(null);
     setProfileMaxQuestions(null);
     setProfileTopics([]);
     setActiveProfileTopics([]);
@@ -343,6 +349,7 @@ export default function CreateExam() {
   const handleSelectProfile = (profileId: string) => {
     const profile = getProfilesForSubject(subjectId).find(p => p.id === profileId);
     if (profile) {
+      if (selectedProfile !== profileId) setDifficultyOverride(null);
       setSelectedProfile(profileId);
       setProfileMaxQuestions(profile.question_count);
       setTotalQuestions(profile.question_count);
@@ -409,6 +416,7 @@ export default function CreateExam() {
 
   const handlePracticeAll = (topics: string[]) => {
     setSelectedProfile('all_topics');
+    setDifficultyOverride(null);
     setProfileTopics(topics);
     setActiveProfileTopics(topics);
     setShowProfilePrompt(false);
@@ -416,6 +424,7 @@ export default function CreateExam() {
 
   const clearProfile = () => {
     setSelectedProfile(null);
+    setDifficultyOverride(null);
     setProfileMaxQuestions(null);
     setProfileTopics([]);
     setActiveProfileTopics([]);
@@ -626,6 +635,8 @@ export default function CreateExam() {
           };
       }
 
+      if (difficultyOverride && !requiredPattern) format.difficultyProgressionOverride = difficultyOverride;
+
       const { error: formatError } = await supabase.functions.invoke('save-exam-format', {
         body: { draftId, format },
       });
@@ -792,11 +803,12 @@ export default function CreateExam() {
 
   const setupDraft = useSetupDraft({
     item: 'create-exam:' + deepLinkParams.toString(),
-    values: { selectedProfile, profileMaxQuestions, profileTopics, activeProfileTopics, selectedSubtopics, useAIInterpretation, profileEducationalTier, profileTimeLimit, sessionTimeLimitOverride, profileMcqCount, profileWrittenCount, profileQuestionStructure, profileParentQuestionCount, profileMaxPartsPerQuestion, profileDifficultyProgression, profileCalculatorPolicy, profileMarkDistribution, profileIncludeExtended, profileExtendedMarks, profileStructurePreset, profileMcqPosition, profileMcqOptionsCount, profileIncludeGraphs, profileIncludeTables, examName, notes, subjectId, subjectColor, examBoard, qualificationLevel, useOriginal, educationalTier, customTier, totalQuestions, oneMarkCount, twoMarkCount, fourMarkCount, extendedCount, topicWeighting, includeDiagrams, includeMCQ, includeInsert, derivedTopics, includeGraphs, timerEnabled, timerDuration, duration },
+    values: { selectedProfile, difficultyOverride, profileMaxQuestions, profileTopics, activeProfileTopics, selectedSubtopics, useAIInterpretation, profileEducationalTier, profileTimeLimit, sessionTimeLimitOverride, profileMcqCount, profileWrittenCount, profileQuestionStructure, profileParentQuestionCount, profileMaxPartsPerQuestion, profileDifficultyProgression, profileCalculatorPolicy, profileMarkDistribution, profileIncludeExtended, profileExtendedMarks, profileStructurePreset, profileMcqPosition, profileMcqOptionsCount, profileIncludeGraphs, profileIncludeTables, examName, notes, subjectId, subjectColor, examBoard, qualificationLevel, useOriginal, educationalTier, customTier, totalQuestions, oneMarkCount, twoMarkCount, fourMarkCount, extendedCount, topicWeighting, includeDiagrams, includeMCQ, includeInsert, derivedTopics, includeGraphs, timerEnabled, timerDuration, duration },
     dirty: !!(examName.trim() || notes.trim() || subjectId),
     enabled: !generating,
     restore: values => {
       setSelectedProfile(values.selectedProfile);
+      setDifficultyOverride(difficultyPreference(values.difficultyOverride) ?? null);
       setProfileMaxQuestions(values.profileMaxQuestions);
       setProfileTopics(values.profileTopics);
       setActiveProfileTopics(values.activeProfileTopics);
@@ -1330,7 +1342,7 @@ export default function CreateExam() {
               {
                 id: "settings",
                 title: "Settings",
-                subtitle: "Level and timing.",
+                subtitle: "Level, difficulty progression and timing.",
                 validate: () => {
                   if (!effectiveEducationalTier) return "Please select an educational level.";
                   if (educationalTier === 'other' && !customTier.trim()) return "Please specify your educational level.";
@@ -1375,6 +1387,9 @@ export default function CreateExam() {
                                         </div>
                                       )}
                                     </div>
+
+                                    <DifficultyProgression value={difficultyOverride} onChange={setDifficultyOverride}
+                                      required={requiredPattern} saved={structureLocked ? profileDifficultyProgression : null} />
 
                                     {/* Timer Setup */}
                                     <div>

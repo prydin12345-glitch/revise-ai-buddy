@@ -35,7 +35,7 @@ interface QuestionDraft {
   has_tables: boolean;
   figure_urls: string[];
   topic_tag: string;
-  difficulty_level: string;
+  difficulty_level: string | null;
   extraction_confidence: number;
   is_verified?: boolean;
   generation_status?: string;
@@ -45,6 +45,13 @@ interface QuestionDraft {
   flag_reason?: string;
 }
 
+function readDesignNotes(raw: unknown): string[] | null {
+  if (!raw || typeof raw !== "object" || !("version" in raw) || raw.version !== 1) return null;
+  return "varietyWarnings" in raw && Array.isArray(raw.varietyWarnings)
+    ? raw.varietyWarnings.filter((note): note is string => typeof note === "string")
+    : [];
+}
+
 export default function ReviewQuestions() {
   const { draftId } = useParams();
   const navigate = useNavigate();
@@ -52,6 +59,7 @@ export default function ReviewQuestions() {
   const [loading, setLoading] = useState(true);
   const [drafts, setDrafts] = useState<QuestionDraft[]>([]);
   const [booklet, setBooklet] = useState<GuidedStimulus[]>([]);
+  const [designNotes, setDesignNotes] = useState<string[] | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<QuestionDraft>>({});
   const [showOnlyAI, setShowOnlyAI] = useState(false);
@@ -69,8 +77,9 @@ export default function ReviewQuestions() {
     setLoading(true);
     const [{ data, error }, { data: exam }] = await Promise.all([
       supabase.from('exam_question_drafts').select('*').eq('exam_id', draftId).order('question_number'),
-      supabase.from('exams').select('insert_figures').eq('id', draftId).maybeSingle(),
+      supabase.from('exams').select('insert_figures, paper_design:generation_context->paper_design').eq('id', draftId).maybeSingle(),
     ]);
+    setDesignNotes(readDesignNotes(exam?.paper_design));
     const figures = Array.isArray(exam?.insert_figures) ? exam.insert_figures : [];
     setBooklet(figures.map(parsePublicGuidedStimulus).filter((figure) => figure !== null));
 
@@ -351,6 +360,16 @@ export default function ReviewQuestions() {
           </details>
         )}
 
+        {designNotes && designNotes.length > 0 && (
+          <Card className="mb-6 space-y-2 p-4 text-sm">
+            <h2 className="font-medium">Variety at generation</h2>
+            <p className="text-muted-foreground">Check whether these similarities are intentional. Linked questions can share a method.</p>
+            <ul className="list-disc space-y-1 pl-5">
+              {designNotes.map(note => <li key={note}>{note}</li>)}
+            </ul>
+          </Card>
+        )}
+
         {/* Filters */}
         <Card className="p-4 mb-6">
           <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -406,6 +425,9 @@ export default function ReviewQuestions() {
                     {draft.question_type === 'mcq' ? 'MCQ' : draft.question_type === 'short_answer' ? 'Short Answer' : 'Long Form'}
                   </Badge>
                   <Badge>{draft.marks} marks</Badge>
+                  {designNotes !== null && draft.difficulty_level && (
+                    <Badge variant="outline">Intended difficulty · {draft.difficulty_level}</Badge>
+                  )}
                    {draft.extraction_confidence < 0.7 && (
                      <Badge variant="destructive">Low Confidence</Badge>
                    )}

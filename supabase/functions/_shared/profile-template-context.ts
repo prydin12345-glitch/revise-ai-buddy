@@ -1,3 +1,4 @@
+import { designSignals, designSignalsSchema } from "./profile-design-evidence.ts";
 import { verifiedExercises, validateExercises } from "./profile-assessment-facts.ts";
 import { profileLanguageInstructions } from "./profile-language.ts";
 import {
@@ -74,6 +75,7 @@ const frozenEvidenceSchema = z
     version: z.literal(1),
     identity: evidenceSchema.shape.identity,
     facts: evidenceSchema.shape.facts,
+    designSignals: designSignalsSchema.optional(),
     exercises: z.object({ count: z.number().int().positive(), minMarks: z.number().int().positive(),
       maxMarks: z.number().int().positive(), languageMarks: z.number().int().positive().optional() }).strict().optional(),
     assessmentRules: z.array(boundRule).min(1).max(50).optional(),
@@ -161,11 +163,13 @@ export function snapshotTemplate(profile: Record<string, any>, options: { practi
   const optionalLayout = original?.facts.selection === "optional" ? verifiedOptionalLayout(original) : null;
   if (original?.facts.selection === "optional" && !optionalLayout)
     throw Error("Missing verified source rules for the choice layout.");
+  const signals = original && designSignals(original);
   const evidence = original
     ? {
         version: 1 as const,
         identity: original.identity,
         facts: original.facts,
+        ...(signals ? { designSignals: signals } : {}),
         ...(r?.plan.exercises ? { exercises: r.plan.exercises } : {}),
         ...(r?.rules?.length ? { assessmentRules: r.rules } : {}),
         ...(optionalLayout ? { choiceSections: optionalLayout.choices,

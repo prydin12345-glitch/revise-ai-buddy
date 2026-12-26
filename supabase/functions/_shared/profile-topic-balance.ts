@@ -152,7 +152,9 @@ export function allocateBreadthPaper(template: ProfileTemplate, evidence: Profil
         ? { period: periods.get(topic)!, minimumYears: 20, excludeSingleEvent: true }
         : { period: compulsory, taskFamily: "interpretation_evaluation" } });
       const demand: typeof part.demand = index ? "AO1" : "AO3";
-      return { ...group, parts: [{ ...part, topic, demand }] };
+      const next = { ...part, topic, demand };
+      if (topic !== part.topic) delete next.skillFocus;
+      return { ...group, parts: [next] };
     }),
   }));
   return { template: { ...template, sections }, rules: slotRules };
@@ -218,8 +220,10 @@ export function balanceEssayTopics(
     }
   }
   if (assigned.every((h, i) => h.topic === section.groups[i].parts[0].topic)) return template;
-  const groups = section.groups.map((group, i) => ({
-    ...group, parts: [{ ...group.parts[0], topic: assigned[i].topic }],
-  }));
+  const groups = section.groups.map((group, i) => {
+    const part = { ...group.parts[0], topic: assigned[i].topic };
+    if (part.topic !== group.parts[0].topic) delete part.skillFocus;
+    return { ...group, parts: [part] };
+  });
   return { ...template, sections: template.sections.map(s => s === section ? { ...s, groups } : s) };
 }
