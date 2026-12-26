@@ -767,7 +767,17 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   const detectedSections = detectPaperSections(pdfText || '');
   const blueprint = validatePaperBlueprint(formatData?.profile_metadata?.paperBlueprint);
   const snapshot = storedContext?.profile_template?.context;
+  let saved: GenerationCheckpoint | null = null;
+  if (usesContractOnlyGeneration && guidedPlan) {
+    planKey = await checkpointPlanKey(guidedPlan);
+    saved = await loadCheckpoint(supabase, draftId, userId, planKey);
+    if (saved) console.log(`[checkpoint] resuming with ${saved.rows.length} saved part(s)`);
+  }
+  // Old checkpoints had no authoring targets. Keep those levels unknown
+  // instead of assigning the next worker's targets to already-written rows.
+  const untargeted = new Set(saved?.design?.untargeted ?? saved?.rows.map(row => plannedPartKey(row?.question_number)));
   const design = planPaperDesign({
+    resume: saved?.design,
     plan: guidedPlan,
     template: guidedPlan && isGenericPlan(guidedPlan) ? snapshot?.template : undefined,
     signals: guidedPlan && isGenericPlan(guidedPlan) ? snapshot?.evidence?.designSignals : undefined,
@@ -903,15 +913,11 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   const guidedSystemPrompt = (guidedPack?.generation.systemPrompt ?? systemPrompt) + '\n' + questionPresentation;
   let guidedStimulus: GuidedStimulus[] = [];
   let parsedData: any;
-  let saved: GenerationCheckpoint | null = null;
-  if (usesContractOnlyGeneration && guidedPlan) {
-    planKey = await checkpointPlanKey(guidedPlan);
-    saved = await loadCheckpoint(supabase, draftId, userId, planKey);
-    if (saved) console.log(`[checkpoint] resuming with ${saved.rows.length} saved part(s)`);
-  }
   const progress = planKey ? {
     rows: saved?.rows ?? [],
-    save: (rows: any[]) => saveCheckpoint(supabase, draftId, userId, planKey!, { rows, stimulus: guidedStimulus }),
+    save: (rows: any[]) => saveCheckpoint(supabase, draftId, userId, planKey!, {
+      rows, stimulus: guidedStimulus, design: { mode: design.mode, basis: design.basis, untargeted: [...untargeted] },
+    }),
     pause: () => pauseIfResumable('Generation'),
   } : undefined;
   try {
@@ -1637,7 +1643,8 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       has_figures: q.has_figures || false,
       has_tables: q.has_tables || false,
       topic_tag: q.topic_tag || null,
-      difficulty_level: Number(q.marks) === 0 ? null : intendedDifficulty(design, q.question_number || i + 1),
+      difficulty_level: Number(q.marks) === 0 || untargeted.has(plannedPartKey(q.question_number))
+        ? null : intendedDifficulty(design, q.question_number || i + 1),
       extraction_confidence: q.extraction_confidence || 0.9,
       generation_status: 'ai_generated',
       graph_description: q.graph_description || null,

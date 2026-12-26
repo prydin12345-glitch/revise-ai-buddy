@@ -197,8 +197,32 @@ it("resumes an old checkpoint without redrafting the opening or losing its setup
   expect(next).toMatch(/\["10",\s*"medium"/);
   expect(result.drafts).toHaveLength(22);
   expect(result.drafts[0].question_text).toBe(tasks[0][0]);
+  expect(result.drafts[0].difficulty_level).toBeNull();
   expect(result.drafts.at(-1).difficulty_level).toBe("hard");
   expect(result.exam.generation_context.paper_design.varietyWarnings)
     .toContainEqual(expect.stringMatching(/Q13.*Q6/));
+  expect(checkpoint.row).toBeNull();
+});
+
+it("keeps the original intended levels if the format preference changes between workers", async () => {
+  const fixture = await paper("higher");
+  const clock = { offset: 0 }, checkpoint = { row: null as any };
+  const stopped = await extract({ clock, checkpoint, format: { ...originalFormat,
+    profile_metadata: { difficultyProgressionOverride: "descending" } },
+    generationResponse: (request, rows, call) => {
+      if (call === 1) return generationResponse(request, rows);
+      clock.offset += 360_000;
+      return new Response("busy", { status: 503 });
+    },
+  }, "full_mock", "paper_1", fixture);
+  expect((stopped.error as Error)?.name).toBe("GenerationPausedError");
+  expect(checkpoint.row.rows).toHaveLength(10);
+  const result = await extract({ checkpoint, generationResponse, format: originalFormat }, "full_mock", "paper_1", fixture);
+  expect(String(result.error ?? "")).toBe("");
+  expect(result.aiCalls).toHaveLength(2);
+  for (const call of result.generationCalls) expect(prompt(call)).toContain("Progression: descending");
+  expect(result.drafts[0].difficulty_level).toBe("hard");
+  expect(result.drafts.at(-1).difficulty_level).toBe("easy");
+  expect(result.exam.generation_context.paper_design.basis).toBe("preference");
   expect(checkpoint.row).toBeNull();
 });

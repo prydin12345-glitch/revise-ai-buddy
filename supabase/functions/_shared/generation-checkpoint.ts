@@ -5,12 +5,26 @@
 // run pauses and a fresh worker continues from these rows. The whole-request
 // call and time ceilings are carried across runs, never reset.
 
+import { difficultyPreference } from "./difficulty-preference.ts";
+import type { PaperDesign } from "./paper-design.ts";
+
 export const CHECKPOINT_TABLE = 'exam_generation_checkpoints';
 export const MAX_GENERATION_CONTINUATIONS = 3;
 
 export interface GenerationProgress { calls: number; ms: number; }
 
-export interface GenerationCheckpoint { rows: any[]; stimulus: any[]; }
+type SavedDesign = Pick<PaperDesign, "mode" | "basis"> & { untargeted: string[] };
+export interface GenerationCheckpoint { rows: any[]; stimulus: any[]; design?: SavedDesign; }
+
+// Keep the layout hash and the array shape readable by existing workers.
+// This private header travels with the first accepted row and is stripped
+// before merging rows or showing any saved work to the writer.
+function readDesign(raw: any): SavedDesign | undefined {
+  const mode = difficultyPreference(raw?.mode);
+  if (!mode || !["preference", "source_required", "saved", "sample_observation", "examly"].includes(raw.basis) ||
+    !Array.isArray(raw.untargeted) || !raw.untargeted.every((n: unknown) => typeof n === "string")) return;
+  return { mode, basis: raw.basis, untargeted: raw.untargeted };
+}
 
 export class GenerationPausedError extends Error {
   constructor(reason: string, public readonly progress: GenerationProgress) {
@@ -39,14 +53,22 @@ export async function loadCheckpoint(supabase: any, examId: string, userId: stri
     .select('plan_key, rows, stimulus').eq('exam_id', examId).eq('user_id', userId).maybeSingle();
   const row = first(data);
   if (error || !row || row.plan_key !== planKey || !Array.isArray(row.rows)) return null;
-  return { rows: row.rows, stimulus: Array.isArray(row.stimulus) ? row.stimulus : [] };
+  const rows = [...row.rows];
+  const design = readDesign(rows[0]?._examlyDesignV1);
+  if (rows[0]?._examlyDesignV1 !== undefined) {
+    rows[0] = { ...rows[0] };
+    delete rows[0]._examlyDesignV1;
+  }
+  return { rows, stimulus: Array.isArray(row.stimulus) ? row.stimulus : [], design };
 }
 
 /** Best effort: a failed save costs resumability, never the paper being written. */
 export async function saveCheckpoint(supabase: any, examId: string, userId: string, planKey: string, checkpoint: GenerationCheckpoint): Promise<void> {
+  const rows = [...checkpoint.rows];
+  if (rows.length) rows[0] = { ...rows[0], _examlyDesignV1: checkpoint.design };
   const { error } = await supabase.from(CHECKPOINT_TABLE).upsert({
     exam_id: examId, user_id: userId, plan_key: planKey,
-    rows: checkpoint.rows, stimulus: checkpoint.stimulus, updated_at: new Date().toISOString(),
+    rows, stimulus: checkpoint.stimulus, updated_at: new Date().toISOString(),
   }, { onConflict: 'exam_id' });
   if (error) console.warn(`[checkpoint] progress could not be saved: ${error.message}`);
 }

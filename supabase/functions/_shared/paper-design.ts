@@ -20,6 +20,7 @@ type Inputs = {
   plan?: PaperPlan | null;
   template?: ProfileTemplate;
   signals?: DesignSignals;
+  resume?: Pick<PaperDesign, "mode" | "basis">;
   preference?: unknown;
   saved?: unknown;
   // Layout hints for the original, non-contract writer.
@@ -74,6 +75,7 @@ function layout(input: Inputs): Slot[] {
 function progression(input: Inputs, slots: Slot[]): Pick<PaperDesign, "mode" | "basis"> {
   const signal = input.signals?.progression;
   if (signal?.basis === "required") return { mode: signal.mode, basis: "source_required" };
+  if (input.resume) return input.resume;
   const preference = difficultyPreference(input.preference);
   if (preference) return { mode: preference, basis: "preference" };
   const saved = difficultyPreference(input.saved);
