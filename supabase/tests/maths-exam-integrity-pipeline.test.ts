@@ -11,14 +11,14 @@ const givens = 'The positions of two particles at time $t$ are $p=(10-3t,5-5t)$ 
 const distance = (linear: number) => `Show that the squared distance between the particles is $d^2=34t^2-${linear}t+125$.`;
 const followUp = 'Hence find the time when the squared distance is smallest.';
 
-async function mathsFixture(topic = 'Vectors') {
+async function mathsFixture(topic = 'Vectors', graph = false) {
   const template = templateFixture();
   template.mode = 'full_mock';
   template.identity = { country: 'GB', educationSystem: 'UK', stage: 'Secondary', qualification: 'A-level',
     subject: 'Mathematics', organisation: 'Pearson Edexcel', course: '9MA0', component: '9MA0/02',
     specificationVersion: 'Issue 4', tier: 'not_tiered' };
   template.topics = [topic];
-  template.sections[0].groups[0].parts.forEach(part => { part.topic = topic; part.resource = 'none'; });
+  template.sections[0].groups[0].parts.forEach((part, i) => { part.topic = topic; part.resource = graph && i === 1 ? 'graph' : 'none'; });
   const evidence = await ownerEvidence();
   evidence.identity = template.identity;
   evidence.facts.topics = template.topics;
@@ -86,4 +86,38 @@ it('rejects a natural-log step with the original prefactor as its intercept', as
   expect(await blocked.json()).toMatchObject({ defects: [expect.objectContaining({
     code: 'invalid_calculation', detail: expect.stringContaining('natural-log equation'),
   })] });
+});
+
+it('repairs a phantom diagram and truncated comparison graph as one linked group, then checks the stored paper again', async () => {
+  const fixture = await mathsFixture('Graphs', true);
+  const dataset = (end: number) => ({
+    label: 'y = x^2 - 6x + 2', data: Array.from({ length: end + 1 }, (_, x) => ({ x, y: x*x - 6*x + 2 })),
+  });
+  const chart = { type: 'line_chart', xAxisLabel: 'x', yAxisLabel: 'y', datasets: [dataset(6)] };
+  const full = { ...chart, datasets: [dataset(7), { label: 'y = x - 3', data: [{ x: 0, y: -3 }, { x: 7, y: 4 }] }] };
+  const first = { context: 'A straight line has equation y = x - 3.', task: 'State its gradient.', correct_answer: 'The gradient is 1.' };
+  const next = { context: 'The graph plots the curve and the line from part (a).',
+    task: 'Use the graph to estimate the solutions of x² − 7x + 5 = 0.', correct_answer: 'x ≈ 0.81 and x ≈ 6.19.', diagram_config: full };
+  for (const [i, row] of fixture.rows.entries()) {
+    const context = i ? 'A graph of y = x² − 6x + 2 is plotted for 0 ≤ x ≤ 6.' : 'The diagram represents a straight line y = x - 3.';
+    const task = i ? 'By drawing an appropriate straight line on the graph, find estimates for the solutions to the equation x² − 7x + 5 = 0.' : first.task;
+    Object.assign(row, { context, task, question_text: context + '\n\n' + task, diagram_config: i ? chart : null, correct_answer: i ? next.correct_answer : first.correct_answer });
+  }
+  const result = await extract({ repair: (_request, rows) => ({ parts: rows.map((row, i) => ({
+    question_number: row.question_number, ...(i ? next : first),
+  })) }) }, 'full_mock', 'paper_2', fixture);
+  expect(String(result.error ?? '')).toBe('');
+  expect(result.generationCalls).toHaveLength(1);
+  expect(result.repairCalls).toHaveLength(1);
+  expect(result.drafts.map(q => q.marks)).toEqual(fixture.rows.map(q => q.marks));
+  expect(result.drafts[0].question_text).not.toContain('diagram');
+  expect(result.drafts[1].question_text).not.toContain('drawing');
+  expect(result.drafts[1].diagram_config.datasets).toEqual(full.datasets);
+  for (const [index, defect] of [['valid', {}], ['edited', { diagram_config: chart }]] as const) {
+    const rows = result.drafts.map((row, i) => i ? { ...row, ...defect } : row);
+    const publication = await boundaryHandler('publish-exam', rows, 'full_mock', 'paper_2', fixture.snapshot);
+    const response = await publication.run({ draftId: 'exam' });
+    expect(response.status, JSON.stringify(await response.json())).toBe(index === 'valid' ? 200 : 422);
+    if (index === 'edited') expect(publication.writes.some(write => write.table === 'exam_questions' || write.table === 'commit_generated_responses')).toBe(false);
+  }
 });

@@ -1,3 +1,5 @@
+import { referenceIssues } from "./resource-references.ts";
+export { referencesResource } from "./resource-references.ts";
 import { answerDisclosureDefects } from "./question-disclosure.ts";
 import { proseOnly, damagedProgram } from "./programming-content.ts";
 import {hasContextualBinaryTask, hasDelimitedInstruction, hasTranslatedInstruction} from "./assessed-instruction.ts";
@@ -10,7 +12,7 @@ import {physicsCalculationPrivateKey, readPhysicsCalculationKey} from './physics
 import {physicsPaperPlanIssues, type PhysicsPaperPlan} from './physics-paper-plan.ts';
 import {markSchemeConsistencyIssues} from './mark-scheme-consistency.ts';
 import {validateMathsContentIntegrity} from './maths-content-integrity.ts';
-import {isMathematicsSubject} from './subject-detection.ts';
+import { graphIntegrityIssues } from './graph-integrity.ts';
 import {isEdexcelAlevelBiologyB,pearsonAdditionalAssessedTask} from './edexcel-alevel-biology-b-scope.ts';
 // Shared answerability gate for generated exam questions.
 //
@@ -48,6 +50,7 @@ export type DefectCode =
   | "contradictory_mark_scheme"
   | "repeated_concept"
   | "plan_mismatch"
+  | "conflicting_task"
   | "missing_task"
   | "invalid_statements"
   | "missing_required_resource"
@@ -80,6 +83,8 @@ export interface CandidatePart extends ResourceQuestion {
   topic_tag?: string | null;
   /** Extra visible labels on an interactive form. */
   responsePublicText?: string;
+  /** Public practice response grid (different from a static data table). */
+  responseGrid?: unknown;
   /** Unmarked stimulus/context. Never assessed on its own. */
   context?: string | null;
   /** The explicit instruction for this scored part. */
@@ -119,7 +124,7 @@ const COMMAND_VERBS = [
   "measure", "draw", "sketch", "plot", "label", "complete", "compute",
   "show that", "write", "select", "choose", "tick", "circle", "match",
   "deduce", "analyse", "analyze", "interpret", "comment on", "find",
-  "solve", "prove",
+  "solve", "prove", "factorise", "factorize", "factor",
   "use", "use the", "using the", "using", "add to", "annotate", "convert", "balance",
   // Essay and extended-response command words (Business, Economics, humanities).
   "assess", "examine", "recommend", "advise", "to what extent", "argue", "appraise",
@@ -171,7 +176,7 @@ function isReferenceItem(piece: string): boolean {
     /^(?:(?:booklet )?(?:extracts?|figures?|sources?|tables?|graphs?|maps?) )?(?:[a-z]|\d+[a-z]?)$/.test(label));
 }
 
-const startsWithCommand = (raw: string): boolean => {
+export const startsWithCommand = (raw: string): boolean => {
   let c = raw;
   // More than one modifier is common: "Now briefly outline ...".
   for (let i = 0; i < 4; i++) {
@@ -214,7 +219,7 @@ export function hasAssessedTask(raw: string | null | undefined): boolean {
     if (comma > 0) {
       const lead = c.slice(0, comma).trim();
       const reference = REFERENCE_LEAD.test(lead);
-      if (reference || (comma < 80 && lead.split(" ").length <= 10)) {
+      if (reference || /^by (?:drawing|plotting|sketching|using|considering)\b/.test(lead) || (comma < 80 && lead.split(" ").length <= 10)) {
         let start = comma + 2;
         while (reference) {
           const next = c.indexOf(", ", start);
@@ -248,6 +253,20 @@ export function hasAssessedTask(raw: string | null | undefined): boolean {
   return false;
 }
 
+
+// Deliberate multi-step tasks are common. Only block a repeated instruction
+// or competing methods for the very same displayed target.
+export function hasCompetingInstructions(text: string): boolean {
+  const instructions = proseOnly(text).split(/\n+|(?<=[.?!])\s+/)
+    .filter(line => line.length >= 12 && hasAssessedTask(line)).map(line => words(line).replace(/[.?!]+$/, ""));
+  if (new Set(instructions).size < instructions.length) return true;
+  const methods = instructions.filter(line => /\b(?:or|alternatively)\b.*\balgebraic(?:ally)?\b/.test(line));
+  return methods.some(method => instructions.some(other => {
+    if (other === method || !/\b(?:graph(?:ically)?|plot|drawing)\b/.test(other) || !/\bestimat/.test(other)) return false;
+    const target = other.match(/(?:equation|solutions? (?:to|of)|roots? of)\s+(.+)$/)?.[1];
+    return !!target && target.includes('=') && method.endsWith(target);
+  }));
+}
 
 /** Deterministically assemble displayed text so the task survives every transform. */
 export function assembleQuestionText(part: CandidatePart): string {
@@ -291,22 +310,6 @@ const groupIdOf = (p: CandidatePart, index: number) =>
       String(p.question_number ?? `part_${index + 1}`).match(/^\d+/)?.[0] ??
       partIdOf(p, index),
   );
-
-const hasResourcePayload = (p: CandidatePart): boolean => {
-  if (Array.isArray(p.figure_urls) && p.figure_urls.length > 0) return true;
-  if (p.diagram_config && typeof p.diagram_config === "object") return true;
-  if (p.diagramConfig && typeof p.diagramConfig === "object") return true;
-  const resources = resolveQuestionResources(p);
-  if (!resources.issues.length && (resources.chart || resources.table)) return true;
-  return false;
-};
-
-/** Does the text point at a resource that must therefore exist? */
-export const referencesResource = (raw: string): boolean => {
-  const text = proseOnly(raw);
-  return /\b(figure|fig\.?|table|graph|diagram|chart|image)\s*\d+(\.\d+)?\b/i.test(text) ||
-    /\b(the (table|graph|diagram) (above|below|shown))\b/i.test(text);
-};
 
 export interface ValidateOptions {
   /** Public inserts visible to the whole sitting. Never pass private keys here. */
@@ -382,7 +385,13 @@ export function validateQuestionCandidates(
 
     if ([displayed, part.question_latex, ...(coerceMcqOptions(part) ?? [])].some(s => s && damagedProgram(s)))
       push("damaged_code", "Supply a complete fenced program with the original line breaks and indentation. Preserve all statements.");
+    if (resources.chart && !resources.issues.length) {
+      graphIntegrityIssues(proseOnly(displayed), resources.chart, { scheme: part.correct_answer })
+        .forEach(detail => push('invalid_resource', detail));
+    }
     if (!scored) return; // unmarked context parents are legitimate
+    if (hasCompetingInstructions(displayed))
+      push('conflicting_task', 'Replace the conflicting or repeated instruction with one coherent task. Preserve the givens, links and marks and recompute the answer.');
 
     // 1. Assessed task
     const taskText = readQuestionTask(part);
@@ -430,22 +439,16 @@ export function validateQuestionCandidates(
       }
     }
 
-    if (isGenericPlan(options.plan))
-      markSchemeConsistencyIssues(part).forEach(issue => push(issue.code, issue.detail));
+    // The same narrow algebra checks apply wherever an expression occurs.
+    markSchemeConsistencyIssues(part).forEach(issue => {
+      if (!defects.some(d => d.partId === partId && d.code === issue.code && d.detail === issue.detail))
+        push(issue.code, issue.detail);
+    });
 
-    // 4. Required resources
-    if (referencesResource(displayed) || part.requires_resource) {
-      const resolvable = hasResourcePayload(part) ||
-        [...available].some((label) =>
-          displayed.toLowerCase().includes(String(label).toLowerCase()),
-        );
-      if (!resolvable) {
-        push(
-          "missing_required_resource",
-          "Part references a figure/table that has no question-local payload. Return the referenced resource on this part, or rewrite the complete task and key to be self-contained with sufficient stated inputs; another part's payload is not automatically displayed here.",
-        );
-      }
-    }
+    // 4. Verify the kind and identity of every referenced resource.
+    const plannedId = options.plan?.parts.find(p => p.questionNumber === String(part.question_number))?.partId;
+    referenceIssues(part, resources, available, options.sharedResources, plannedId)
+      .forEach(issue => push(issue.code, issue.detail));
   });
 
   // 5. Mark / count totals against the plan
@@ -480,14 +483,12 @@ export function validateQuestionCandidates(
   }
 
   defects.push(...validateBiologyPlan(parts, options.plan, {physicsFigures:options.physicsGeneration}));
-  if (isMathematicsSubject(options.scope?.subject)) {
-    for (const issue of validateMathsContentIntegrity(parts)) {
+  for (const issue of validateMathsContentIntegrity(parts)) {
       const index = parts.findIndex((part, i) => String(part.question_number ?? i + 1) === issue.questionNumber);
       if (index < 0) continue;
       const part = parts[index];
       defects.push({ partId: partIdOf(part, index), parentId: groupIdOf(part, index),
         code: 'invalid_calculation', detail: issue.detail });
-    }
   }
   if (options.physicsGeneration && options.plan)
     defects.push(...physicsPaperPlanIssues(parts, options.plan, options.physicsPlan, {checkRepetition:false}));
