@@ -1,3 +1,5 @@
+import { SavedAnswer } from '@/components/answer/SavedAnswer';
+import { restoreField, splitAnswer } from '../../supabase/functions/_shared/math-response';
 import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
 import { scrubOptionText } from "@/components/quiz/types";
 import {releasedMcqKeyIndex} from '@/lib/mcq-review-key';
@@ -66,6 +68,8 @@ interface Question extends ResponseQuestionView {
 interface Answer {
   question_id: string;
   answer_text: string;
+  answer_latex?: string | null;
+  answer_format?: string | null;
   score: number;
   feedback: string;
   is_correct: boolean;
@@ -267,7 +271,7 @@ const ExamReview = () => {
 
       const answersMap: Record<string, Answer> = {};
       (data.existingAnswers || []).forEach((ans: Answer) => {
-        answersMap[ans.question_id] = ans;
+        answersMap[ans.question_id] = {...ans,answer_text:restoreField(ans.answer_text, ans.answer_latex, ans.answer_format)};
       });
       setAnswers(answersMap);
 
@@ -897,6 +901,7 @@ const ExamReview = () => {
                               );
                             }
                           } catch {}
+                          if (answer.answer_text.includes('\\(') || splitAnswer(answer.answer_text)) return <SavedAnswer value={answer.answer_text}/>;
                           return <MathRenderer content={answer.answer_text} hasMath={!!question.has_math} />;
                         })()
                       ) : !answer?.table_answers || Object.keys(answer.table_answers).length === 0 ? (

@@ -1,3 +1,4 @@
+import { fieldHasContent, mathHasContent } from '../../supabase/functions/_shared/math-response';
 /** Lossless bridge for existing inputs. New formats use ResponseEnvelope.
  * Never guess a new response contract from punctuation in a legacy question. */
 export interface LegacyAnswerDraft {
@@ -30,7 +31,7 @@ export interface LegacyAnswerDraft {
 export function legacyDraftHasAnswer(d: LegacyAnswerDraft | undefined): boolean {
     if (!d)
         return false;
-    if (d.text?.workingOut?.trim() || d.text?.finalAnswer?.trim() || d.text?.answerLatex?.trim())
+    if (fieldHasContent(d.text?.workingOut) || fieldHasContent(d.text?.finalAnswer) || mathHasContent(d.text?.answerLatex ?? ""))
         return true;
     if (Object.values(d.blanks ?? {}).some(x => x.trim()))
         return true;

@@ -1,3 +1,4 @@
+import {hasPracticeAnswer} from '@/lib/practice-answer';
 /**
  * PracticeQuizSidebar — "Paper Index" (Proposal C)
  *
@@ -54,7 +55,7 @@ const parseNumber = (raw: string): ParsedNumber => {
 type Status = "unanswered" | "progress" | "correct" | "partial" | "incorrect";
 const getStatus = (q: PracticeQuestion, ans?: UserAnswer): Status => {
   if (!ans) return "unanswered";
-  const hasText = Boolean(ans.answer?.trim() || ans.answerLatex?.trim());
+  const hasText = hasPracticeAnswer(ans);
   if (!ans.submitted) return hasText ? "progress" : "unanswered";
   const score = ans.score ?? 0;
   const marks = q.marks || 1;
@@ -195,7 +196,7 @@ const PracticeQuizSidebar: React.FC<PracticeQuizSidebarProps> = ({
             // Section header per parent Q — small caps with per-parent progress
             const answered = items.filter((i) => {
               const a = userAnswers[i.id];
-              return a && (a.submitted || a.answer?.trim() || a.answerLatex?.trim());
+              return a && (a.submitted || hasPracticeAnswer(a));
             }).length;
             return (
               <div key={parent} className="mb-1">

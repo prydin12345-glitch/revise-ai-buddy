@@ -1,3 +1,5 @@
+import { AnswerField } from '@/components/answer/AnswerField';
+import { MIXED_FORMAT, joinAnswer, restoreField, singleLatex, splitAnswer } from '../../supabase/functions/_shared/math-response';
 import {unifiedPlottingData} from '@/lib/ocr-unified-plotting';
 import {useResponseDrafts} from '@/hooks/useResponseDrafts';
 import {useExamQuestionChoices} from '@/hooks/useExamQuestionChoices';
@@ -26,7 +28,6 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { NuclearEquationInput } from "@/components/nuclear/NuclearEquationInput";
 import {
   isNuclearEquationQuestion,
@@ -35,7 +36,7 @@ import {
 } from "@/components/nuclear/nuclear-equation-detector";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Clock, Check, Circle, AlertCircle, Menu, ChevronLeft, ChevronRight, Calculator, Save, Send, Flag, BookOpen, ChevronDown, ChevronUp } from "lucide-react";
+import { Loader2, Clock, Check, Circle, AlertCircle, Menu, ChevronLeft, ChevronRight, Save, Send, Flag, BookOpen, ChevronDown, ChevronUp } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { ResourcePack, ResourceItem } from "@/components/practice/ResourcePackUploader";
@@ -45,7 +46,6 @@ import { QuestionOptionsMenu } from "@/components/quiz/QuestionOptionsMenu";
 import { scrubOptionText, stripInlineMCQOptions } from "@/components/quiz/types";
 import { MathRenderer, ensureString } from "@/components/MathRenderer";
 import { QuizQuestionErrorBoundary } from "@/components/quiz/QuizQuestionErrorBoundary";
-import { MathInsertKeypad } from "@/components/quiz/MathInsertKeypad";
 import { SubmissionLoadingScreen } from "@/components/exam/SubmissionLoadingScreen";
 import { InteractiveExamTable, hasInteractiveTable, extractTableHtml, removeTableFromContent } from "@/components/InteractiveExamTable";
 import { FillInBlankRenderer, hasFillInBlanks } from "@/components/FillInBlankRenderer";
@@ -173,9 +173,6 @@ const ExamInProgress = () => {
   const [selectedSegmentIds, setSelectedSegmentIds] = useState<string[]>([]);
   
   const [savedAnswers, setSavedAnswers] = useState<Set<string>>(new Set());
-  const [showMathKeypad, setShowMathKeypad] = useState(false);
-  const [activeQuestionForMath, setActiveQuestionForMath] = useState<string | null>(null);
-  const answerTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const [isTeacher, setIsTeacher] = useState(false); // Explicitly initialize to false
   // Opening an exam always starts or resumes sitting it. The read-only view
   // exists only when a link asks for it explicitly.
@@ -220,9 +217,9 @@ const ExamInProgress = () => {
   const [selectedResource, setSelectedResource] = useState<ResourceItem | null>(null);
   const questionRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const saveTimeouts = useRef<Record<string, NodeJS.Timeout>>({});
-  const answerSaveQueue = useMemo(()=>new ResponseSaveQueue<{answerText:string;tableAnswers?:Record<string,string|boolean>;draft:LegacyAnswerDraft;ownerId:string|null}>(
+  const answerSaveQueue = useMemo(()=>new ResponseSaveQueue<{answerText:string;answerLatex?:string|null;answerFormat?:string;isFlagged?:boolean;tableAnswers?:Record<string,string|boolean>;draft:LegacyAnswerDraft;ownerId:string|null}>(
     async (questionId,payload)=>{
-      const {data,error}=await supabase.functions.invoke('submit-student-answer',{body:{examId,questionId,answerText:payload.answerText,tableAnswers:payload.tableAnswers}});
+      const {data,error}=await supabase.functions.invoke('submit-student-answer',{body:{examId,questionId,answerText:payload.answerText,answerLatex:payload.answerLatex,answerFormat:payload.answerFormat,isFlagged:payload.isFlagged,tableAnswers:payload.tableAnswers}});
       if(error || !data?.success)throw new Error('Answer could not be saved. Please retry.');
     },
     (questionId,payload)=>{
@@ -742,7 +739,7 @@ const ExamInProgress = () => {
       // First, load answers from database
       const flaggedSet = new Set<string>();
       (data.existingAnswers || []).forEach((ans: any) => {
-        const answerText = ans.answer_text || '';
+        const answerText = restoreField(ans.answer_text,ans.answer_latex,ans.answer_format);
         const blanks=readLegacyBlanks(answerText);
         if(blanks){blankAnswersMap[ans.question_id]=blanks;savedSet.add(ans.question_id);if(ans.is_flagged)flaggedSet.add(ans.question_id);return;}
         
@@ -795,7 +792,9 @@ const ExamInProgress = () => {
         }
         
         // For math exams, text goes to workingOut; for others, to finalAnswer
-        if (isMathExam) {
+        const pair = ans.answer_format===MIXED_FORMAT ? splitAnswer(answerText) : null;
+        if(pair) answersMap[ans.question_id]={workingOut:pair.working,finalAnswer:pair.answer};
+        else if (isMathExam && uniqueQuestions.find(q=>q.id===ans.question_id)?.question_type!=='mcq' && !answerText.startsWith('drawing:')) {
           // Recover the split on reload: the serializer joins with a
           // "Final answer:" suffix — split it back so the final input
           // doesn't arrive empty after a refresh.
@@ -893,29 +892,20 @@ const ExamInProgress = () => {
     }, 1000);
   };
 
-  const handleSaveAnswer = async (questionId: string) => {
+  const handleSaveAnswer = async (questionId: string, isFlagged?:boolean) => {
     const answerData = responseState.current.current[questionId]?.text || { workingOut: '', finalAnswer: '', answerLatex: '' };
     
     // Use ref to get current subject (avoids stale closure)
     const currentSubject = examSubjectRef.current;
     const isMathExam = isQuantitativeSubject(currentSubject);
     
-    // Serialize based on exam type — combine Working + Final Answer when both provided
-    const workingText = (answerData.workingOut || '').trim();
-    const finalText = (answerData.finalAnswer || '').trim();
-    let answerText: string;
-    if (isMathExam) {
-      // Math exam: primary field is working; append Final Answer when the split is used
-      answerText = finalText
-        ? (workingText ? `${workingText}\n\nFinal answer: ${finalText}` : finalText)
-        : workingText;
-    } else {
-      // Non-math: prefer finalAnswer; include working when both are present (multi-mark split)
-      answerText = workingText && finalText
-        ? `${workingText}\n\nFinal answer: ${finalText}`
-        : (finalText || workingText);
-    }
-    
+    const q=questions.find(q=>q.id===questionId);
+    const workingText=answerData.workingOut || '';
+    const finalText=answerData.finalAnswer || '';
+    const split=isMathExam && q && q.marks>=3 && q.question_type!=='mcq' && !finalText.startsWith('drawing:') &&
+      !readBiologyEssay(q).essay && !isNuclearEquationQuestion(q.question_text ?? '');
+    const answerText=split ? joinAnswer(workingText,finalText) : finalText || workingText;
+
     setAutoSaveStatus('saving');
     try {
 
@@ -959,7 +949,10 @@ const ExamInProgress = () => {
       }
       
       const draft:LegacyAnswerDraft=structuredClone(responseState.current.current[questionId]??{version:1 as const});
-      answerSaveQueue.update(questionId,{answerText:finalAnswerText,tableAnswers:questionTableAnswers,draft,ownerId:responseOwner.current});
+      const formatted = finalAnswerText===answerText && (split || answerText.includes('\\('));
+      answerSaveQueue.update(questionId,{answerText:finalAnswerText,isFlagged,
+        answerFormat:formatted?MIXED_FORMAT:'text',answerLatex:formatted?singleLatex(answerText):null,
+        tableAnswers:questionTableAnswers,draft,ownerId:responseOwner.current});
       await answerSaveQueue.flush(questionId);
       await saveTimerState();
       setAutoSaveStatus(dirtyResponseIds.current.size?'saving':'saved');
@@ -1094,7 +1087,7 @@ const ExamInProgress = () => {
         : Object.keys(responseState.current.current).filter(id => !questions.find(q => q.id === id)?.response_definition);
       
       console.log(`[Submit] Saving ${answersToSave.length} answers before submission...`);
-      const saved = retrySavedAttempt || frozenChoices ? [] : await Promise.all(answersToSave.map(handleSaveAnswer));
+      const saved = retrySavedAttempt || frozenChoices ? [] : await Promise.all(answersToSave.map(id=>handleSaveAnswer(id)));
       if(saved.some(result => result === false))throw new Error('Some answers could not be saved. Retry before submitting.');
 
       // 3. Submit once, passing self-mark scores for drawing questions
@@ -1368,16 +1361,9 @@ const ExamInProgress = () => {
       return newSet;
     });
     
-    // Persist to backend
+    // Flags and edits must use the same serialization and ordered writes.
     try {
-      await supabase.functions.invoke('submit-student-answer', {
-        body: { 
-          examId, 
-          questionId, 
-          answerText: userAnswers[questionId]?.finalAnswer || userAnswers[questionId]?.workingOut || '',
-          isFlagged: newFlagged
-        }
-      });
+      await handleSaveAnswer(questionId,newFlagged);
     } catch (error) {
       console.error('Failed to save flag state:', error);
     }
@@ -1543,8 +1529,6 @@ const ExamInProgress = () => {
             </> : (
               <QuestionOptionsMenu
                 mode="exam"
-                showMathKeypad={showMathKeypad}
-                onToggleMathKeypad={() => setShowMathKeypad(prev => !prev)}
                 hideNavigation={hideNavigation}
                 onToggleNavigation={toggleNavigation}
                 isFlagged={flaggedQuestions.has(currentGroup.questions[0]?.id)}
@@ -2742,125 +2726,18 @@ const ExamInProgress = () => {
                       saveTimeouts.current[question.id] = setTimeout(() => handleSaveAnswer(question.id), 1000);
                     };
 
-                    const workingSlot = (
-                      <Textarea
-                        ref={(el) => { if (el) answerTextareaRefs.current[question.id] = el; }}
-                        placeholder={useSplit ? "Show your working…" : "Type your answer here…"}
-                        value={primaryValue || ''}
-                        onChange={(e) => setField(primaryField, e.target.value)}
-                        onFocus={(e) => {
-                          e.target.style.borderColor = subjectColor;
-                        }}
-                        onBlur={async (e) => {
-                          e.target.style.borderColor = '';
-                          if (saveTimeouts.current[question.id]) clearTimeout(saveTimeouts.current[question.id]);
-                          await handleSaveAnswer(question.id);
-                        }}
-                        className={`${getAnswerBoxHeight(question.marks, isMathExam, isMobileLayout)} resize-y text-[15px] leading-[1.6] transition-colors text-foreground bg-background`}
-                        disabled={questionReadOnly}
-                      />
-                    );
-
-                    const finalSlot = useSplit ? (
-                      <Input
-                        value={answer.finalAnswer || ''}
-                        onChange={(e) => {
-                          updateAnswer(question.id, { finalAnswer: e.target.value });
-                          if (saveTimeouts.current[question.id]) clearTimeout(saveTimeouts.current[question.id]);
-                          saveTimeouts.current[question.id] = setTimeout(() => handleSaveAnswer(question.id), 1000);
-                        }}
-                        onBlur={async () => {
-                          if (saveTimeouts.current[question.id]) clearTimeout(saveTimeouts.current[question.id]);
-                          await handleSaveAnswer(question.id);
-                        }}
-                        onFocus={(e) => { e.target.style.borderColor = subjectColor; }}
-                        placeholder="Enter your final answer"
-                        disabled={questionReadOnly}
-                        className="text-[15px] font-medium bg-background"
-                      />
-                    ) : undefined;
-
-                    const keypadSlot = activeQuestionForMath === question.id && !questionReadOnly ? (
-                      <MathInsertKeypad
-                        isOpen={true}
-                        onClose={() => setActiveQuestionForMath(null)}
-                        onInsert={(text, caretOffset) => {
-                          const textarea = answerTextareaRefs.current[question.id];
-                          if (!textarea) return;
-                          const start = textarea.selectionStart;
-                          const end = textarea.selectionEnd;
-                          const current = primaryField === 'workingOut' ? (answer.workingOut || '') : (answer.finalAnswer || '');
-                          const newValue = current.substring(0, start) + text + current.substring(end);
-                          setField(primaryField, newValue);
-                          requestAnimationFrame(() => {
-                            textarea.focus();
-                            const insertEnd = start + text.length;
-                            const newPos = caretOffset ? insertEnd - caretOffset : insertEnd;
-                            textarea.setSelectionRange(newPos, newPos);
-                          });
-                        }}
-                        onNavigate={(direction) => {
-                          const textarea = answerTextareaRefs.current[question.id];
-                          if (!textarea) return;
-                          const current = primaryField === 'workingOut' ? (answer.workingOut || '') : (answer.finalAnswer || '');
-                          const pos = textarea.selectionStart;
-                          const newPos = direction === 'left' ? Math.max(0, pos - 1) : Math.min(current.length, pos + 1);
-                          textarea.focus();
-                          textarea.setSelectionRange(newPos, newPos);
-                        }}
-                        onDelete={() => {
-                          const textarea = answerTextareaRefs.current[question.id];
-                          if (!textarea) return;
-                          const start = textarea.selectionStart;
-                          const end = textarea.selectionEnd;
-                          const current = primaryField === 'workingOut' ? (answer.workingOut || '') : (answer.finalAnswer || '');
-                          if (start === end && start > 0) {
-                            setField(primaryField, current.substring(0, start - 1) + current.substring(end));
-                            requestAnimationFrame(() => {
-                              textarea.focus();
-                              textarea.setSelectionRange(start - 1, start - 1);
-                            });
-                          } else if (start !== end) {
-                            setField(primaryField, current.substring(0, start) + current.substring(end));
-                            requestAnimationFrame(() => {
-                              textarea.focus();
-                              textarea.setSelectionRange(start, start);
-                            });
-                          }
-                        }}
-                        subjectColor={subjectColor}
-                      />
-                    ) : undefined;
-
-                    return (
-                      <div className="mt-4">
-                        {isMathExam && (
-                        <div className="flex justify-end mb-2">
-                          <Button
-                            variant={activeQuestionForMath === question.id ? "secondary" : "ghost"}
-                            size="sm"
-                            onClick={() => setActiveQuestionForMath(
-                              activeQuestionForMath === question.id ? null : question.id
-                            )}
-                            disabled={questionReadOnly}
-                            className="rounded-token-sm gap-1.5 text-xs h-8"
-                          >
-                            <Calculator className="w-3.5 h-3.5" />
-                            Math symbols
-                          </Button>
-                        </div>
-                        )}
-                        <AnswerSlate
-                          marks={question.marks}
-                          mode="text"
-                          onModeChange={() => {}}
-                          showModeToggle={false}
-                          workingSlot={workingSlot}
-                          finalSlot={finalSlot}
-                          keypadSlot={keypadSlot}
-                        />
-                      </div>
-                    );
+                    const save = () => {
+                      clearTimeout(saveTimeouts.current[question.id]);
+                      void handleSaveAnswer(question.id);
+                    };
+                    return <AnswerSlate marks={question.marks} mode="text" onModeChange={()=>{}} showModeToggle={false}
+                      workingSlot={<AnswerField fieldId={question.id+':primary'} label={useSplit?'Working':'Your answer'}
+                        value={primaryValue || ''} onChange={v=>setField(primaryField,v)} onBlur={save}
+                        rows={Math.min(10,Math.max(3,question.marks))} disabled={questionReadOnly}
+                        placeholder={useSplit ? "Show your working…" : "Type your answer here…"}/>}
+                      finalSlot={useSplit && <AnswerField fieldId={question.id+':final'} label="Final answer"
+                        value={answer.finalAnswer || ''} onChange={v=>setField('finalAnswer',v)} onBlur={save}
+                        rows={1} disabled={questionReadOnly} placeholder="Your final answer"/>}/>;
                   })()}
                     </>
                   )}
