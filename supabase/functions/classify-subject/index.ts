@@ -8,7 +8,7 @@ const VALID_CATEGORIES = [
   'art_design', 'music', 'physical_education', 'other'
 ];
 
-Deno.serve(withAIQuota('classify-subject', async (req) => {
+Deno.serve(withAIQuota('classify-subject', async (req, requestAI) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -31,7 +31,7 @@ Deno.serve(withAIQuota('classify-subject', async (req) => {
       );
     }
 
-    const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    const response = await requestAI("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

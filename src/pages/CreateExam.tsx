@@ -1,3 +1,4 @@
+import { CreditQuote } from "@/components/CreditQuote";
 import { DifficultyProgression } from "@/components/exam/DifficultyProgression";
 import { difficultyPreference, type DifficultyMode } from "../../supabase/functions/_shared/difficulty-preference";
 import { profileTopicLabel } from "@/lib/profile-topic-presentation";
@@ -1472,7 +1473,9 @@ export default function CreateExam() {
                 title: "Review",
                 subtitle: "Check the front cover, then generate.",
                 content: (
-                  <ExamPaperCover
+                  <div className="space-y-3">
+                    <CreditQuote action="exam_generation" />
+                    <ExamPaperCover
                     choices={coverChoices(generationContext.profileTemplate)}
                     examName={examName}
                     subjectId={subjectId}
@@ -1490,7 +1493,8 @@ export default function CreateExam() {
                     useOriginalStructure={useOriginal}
                     includeMCQ={includeMCQ}
                     notes={notes}
-                  />
+                    />
+                  </div>
                 ),
               },
             ] as WizardStep[]}

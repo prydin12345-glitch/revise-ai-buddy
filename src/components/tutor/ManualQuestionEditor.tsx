@@ -1,3 +1,5 @@
+import { useCreditActionId } from "@/hooks/useCreditSummary";
+import { CreditQuote } from "@/components/CreditQuote";
 import { useState, useRef } from "react";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -76,12 +78,13 @@ export function ManualQuestionEditor({
     onQuestionTextChange(newText);
   };
 
+  const polishActions = useCreditActionId();
   const handlePolish = async () => {
     if (!questionText.trim()) return;
     setPolishing(true);
     try {
       const { data, error } = await supabase.functions.invoke("polish-question", {
-        body: { questionText, subjectName, educationalTier },
+        body: { actionId: await polishActions.start(questionText), questionText, subjectName, educationalTier },
       });
       if (error) throw error;
       if (data?.polishedText) {
@@ -89,6 +92,7 @@ export function ManualQuestionEditor({
         if (JSON.stringify(code(questionText)) !== JSON.stringify(code(data.polishedText))) {
           throw new Error("The edit changed the code. Your original question has been kept.");
         }
+        await polishActions.complete(questionText);
         onQuestionTextChange(data.polishedText);
         toast({ title: "Question polished", description: "Your question has been refined to exam-board style." });
       }
@@ -129,6 +133,7 @@ export function ManualQuestionEditor({
             </Button>
           </div>
         </div>
+        <CreditQuote action="tutoring" className="mb-2" busy={polishing} />
         <Textarea
           ref={questionRef}
           placeholder="Type your question here… Use $...$ for inline maths"

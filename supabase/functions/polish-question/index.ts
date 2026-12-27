@@ -2,7 +2,7 @@ import { withAIQuota } from '../_shared/ai-request-guard.ts';
 import { corsHeaders } from "../_shared/cors-headers.ts";
 import { buildGenerationContext, formatGenerationContextPrompt } from "../_shared/generation-context.ts";
 
-Deno.serve(withAIQuota('polish-question', async (req) => {
+Deno.serve(withAIQuota('polish-question', async (req, requestAI) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -45,7 +45,7 @@ Polished question:`;
     const apiKey = Deno.env.get("LOVABLE_API_KEY");
     if (!apiKey) throw new Error("LOVABLE_API_KEY not set");
 
-    const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    const response = await requestAI("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -68,7 +68,8 @@ Polished question:`;
     }
 
     const result = await response.json();
-    const polishedText = result.choices?.[0]?.message?.content?.trim() || questionText;
+    const polishedText = result.choices?.[0]?.message?.content?.trim();
+    if (!polishedText) throw new Error("No polished question was returned.");
 
     return new Response(JSON.stringify({ polishedText }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },

@@ -1,3 +1,5 @@
+import { StudentCredits } from "../_shared/student-credits.ts";
+import { providerFetch } from "../_shared/provider-usage.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getDocumentProxy } from "npm:unpdf@1.8.1";
 import {
@@ -97,11 +99,14 @@ Deno.serve(async (req) => {
     if (!key)
       throw new SafeError("The backend AI provider is not configured.", 503);
   };
+  let requestAI: ReturnType<typeof providerFetch>;
+  let credits: StudentCredits | undefined;
   const model: SourceJobDeps["model"] = async (system, payload, budgetMs, sourceStage) => {
+    await credits?.reserve();
     const deadline = Date.now() + budgetMs;
     const signal = AbortSignal.timeout(budgetMs);
     try {
-      const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      const response = await requestAI.forPurpose(sourceStage ?? "proposal")("https://ai.gateway.lovable.dev/v1/chat/completions", {
         method: "POST",
         signal,
         headers: {
@@ -150,6 +155,7 @@ Deno.serve(async (req) => {
     const raw = JSON.parse(
       new TextDecoder().decode(await readLimitedBody(req.body, 8_200_000)),
     );
+    requestAI = providerFetch(db, user.id, "profile-builder", raw?.requestId ?? raw?.jobId);
     if (
       [
         "prepare_source",
@@ -242,6 +248,8 @@ Deno.serve(async (req) => {
           },
         });
       }
+      const id = request.action === "prepare_source" ? request.requestId : request.jobId;
+      credits = new StudentCredits(db, user.id, "profile_creation", id, id);
       const job =
         request.action === "prepare_source"
           ? await prepareSourceJob(user.id, request, deps)
@@ -252,12 +260,15 @@ Deno.serve(async (req) => {
               : request.action === "identify_source"
                 ? await identifySourceJob(user.id, request.jobId, request.revision, deps)
                 : await confirmSourceJob(user.id, request.jobId, request, deps);
+      // Multiple reads/repairs and draft calls share one logical build.
+      if (job.stage === "complete" || job.stage === "failed") await credits.finish(job.stage === "complete");
       return reply({ job });
     }
     const parsed = builderRequestSchema.safeParse(raw);
     if (!parsed.success) return invalidInput(parsed.error.issues);
     const input = parsed.data;
     if (input.action === "propose") {
+      credits = new StudentCredits(db, user.id, "profile_creation", input.requestId);
       const proposal = await proposeProfile(user.id, input, {
         providerReady,
         claim: (owner, id, hash) =>
@@ -317,6 +328,7 @@ Deno.serve(async (req) => {
         parsePdf: (b) => extractPdfPages(b, getDocumentProxy as any),
         model,
       });
+      await credits.finish(true);
       return reply({ proposalId: input.requestId, proposal });
     }
     if (input.action === "duplicate") {
@@ -411,6 +423,7 @@ Deno.serve(async (req) => {
     });
     return reply({ profile, approval: prepared.approval });
   } catch (error) {
+    await credits?.finish(false);
     if (error instanceof SafeError)
       return reply({ error: error.message }, error.status);
     if (

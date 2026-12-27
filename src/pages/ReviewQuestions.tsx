@@ -1,3 +1,5 @@
+import { useCreditActionId } from "@/hooks/useCreditSummary";
+import { CreditQuote } from "@/components/CreditQuote";
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -162,6 +164,7 @@ export default function ReviewQuestions() {
     }
   };
 
+  const regenerationActions = useCreditActionId();
   const regenerateQuestion = async (question: QuestionDraft) => {
     setRegeneratingId(question.id);
     
@@ -169,6 +172,7 @@ export default function ReviewQuestions() {
       // Call edge function to regenerate this specific question
       const { data, error } = await supabase.functions.invoke('regenerate-question', {
         body: { 
+          actionId: await regenerationActions.start(question.id),
           questionId: question.id,
           originalText: question.original_question_text || question.question_text,
           topicTag: question.topic_tag,
@@ -180,6 +184,7 @@ export default function ReviewQuestions() {
 
       if (error) throw error;
 
+      await regenerationActions.complete(question.id);
       toast({
         title: "Success",
         description: "Question regenerated successfully",
@@ -396,10 +401,13 @@ export default function ReviewQuestions() {
                 {filteredQuestions.length} of {drafts.length} questions
               </div>
               {drafts.some(d => d.is_flagged) && (
-                <Button onClick={handleRegenerateFlagged} variant="outline" size="sm">
-                  <RefreshCw className="h-4 w-4 mr-1" />
-                  Regenerate Flagged
-                </Button>
+                <div className="space-y-1">
+                  <CreditQuote action="exam_generation" count={drafts.filter(d => d.is_flagged).length} />
+                  <Button onClick={handleRegenerateFlagged} variant="outline" size="sm" disabled={!!regeneratingId}>
+                    <RefreshCw className="h-4 w-4 mr-1" />
+                    Regenerate Flagged
+                  </Button>
+                </div>
               )}
             </div>
           </div>
@@ -442,7 +450,9 @@ export default function ReviewQuestions() {
                 {editingId !== draft.id && (
                   <div className="flex gap-2">
                     {(draft.generation_status === 'ai_generated' || draft.generation_status === 'structure_inspired') && (
-                      <TooltipProvider>
+                      <div className="space-y-1">
+                        <CreditQuote action="exam_generation" busy={regeneratingId === draft.id} />
+                        <TooltipProvider>
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Button
@@ -465,7 +475,8 @@ export default function ReviewQuestions() {
                             <p>Generate a new version of this question using AI</p>
                           </TooltipContent>
                         </Tooltip>
-                      </TooltipProvider>
+                        </TooltipProvider>
+                      </div>
                     )}
                     <Button
                       variant="outline"

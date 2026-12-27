@@ -31,6 +31,7 @@ export interface AiCallBudgetOptions {
   maxCalls: number;
   maxMs: number;
   now?: () => number;
+  provider?: (purpose: string, attempt?: number) => typeof fetch;
   /** Calls already spent by earlier runs of the same request. */
   priorCalls?: number;
 }
@@ -45,6 +46,11 @@ export class AiCallBudget implements AiCallBudgetLike {
     this.now = options.now ?? (() => Date.now());
     this.startedAt = this.now();
     this.reserved = Math.max(0, options.priorCalls ?? 0);
+  }
+
+  /** Request-scoped provider observer shared with repairs and fallback models. */
+  requestAI(purpose: string, attempt?: number): typeof fetch {
+    return this.options.provider?.(purpose, attempt) ?? fetch;
   }
 
   get calls(): number { return this.reserved; }

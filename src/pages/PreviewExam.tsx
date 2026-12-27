@@ -1,3 +1,4 @@
+import { CreditQuote } from "@/components/CreditQuote";
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -416,6 +417,7 @@ export default function PreviewExam() {
             {extractionStatus === 'pending' && (
               <div className="space-y-4">
                 <p className="text-muted-foreground">Generate AI-powered questions from your PDF to continue</p>
+                <CreditQuote action="exam_generation" busy={extracting} />
                 <Button 
                   onClick={handleExtractQuestions}
                   disabled={extracting}
@@ -486,6 +488,7 @@ export default function PreviewExam() {
                     )}
                   </AlertDescription>
                 </Alert>
+                <CreditQuote action="exam_generation" busy={extracting} />
                 <Button 
                   onClick={handleExtractQuestions}
                   disabled={extracting}

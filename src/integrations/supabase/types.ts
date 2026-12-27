@@ -3612,6 +3612,7 @@ export type Database = {
       }
     }
     Functions: {
+      examly_credit_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       acquire_profile_builder_job: {
         Args: { p_owner: string; p_request: string }
         Returns: Json

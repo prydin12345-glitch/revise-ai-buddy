@@ -1,3 +1,4 @@
+import { CreditQuote } from "@/components/CreditQuote";
 import { AnswerField } from '@/components/answer/AnswerField';
 import { hasPracticeAnswer, practiceDraft, practiceSubmission, restorePracticeDraft } from '@/lib/practice-answer';
 import { restoreField, splitAnswer } from '../../supabase/functions/_shared/math-response';
@@ -1684,6 +1685,18 @@ const TakePracticeQuiz = () => {
   }
   const answeredCount = Object.values(navigationAnswers).filter(hasPracticeAnswer).length;
   const unansweredCount = questions.length - answeredCount;
+  // Exact-set contracts always use deterministic marking. Other private
+  // rubrics are unavailable before submission, so quote only an upper bound.
+  const mayUseAI = (question: Question) => {
+    const kind = question.response_definition?.kind;
+    if (kind === "choice" || kind === "grid") return false;
+    if (!kind && question.question_type === "mcq" && (paperContext as { profile_template?: { plan?: unknown } })?.profile_template?.plan) return false;
+    return !navigationAnswers[question.id]?.workingOut?.startsWith("drawing:");
+  };
+  const pendingAIAnswers = questions.filter(q => {
+    const draft = navigationAnswers[q.id];
+    return !draft?.submitted && hasPracticeAnswer(draft) && mayUseAI(q);
+  }).length;
   const totalScore = sumMarks(questions.map(q => userAnswers[q.id]?.score ?? 0));
   const totalPossible = questions.reduce((sum, q) => sum + q.marks, 0);
   const fullyCorrectCount = Object.entries(userAnswers).filter(([id, a]) => a.submitted && a.score === questions.find(q => q.id === id)?.marks).length;
@@ -2752,6 +2765,9 @@ const TakePracticeQuiz = () => {
                   )}
                 </div>
 
+                {!isReviewMode && !currentAnswer.submitted && (
+                  <CreditQuote action="practice_marking" count={mayUseAI(currentQuestion) ? 1 : 0} busy={isGrading} className="mt-4" />
+                )}
                 {/* Unified action bar — Proposal D: primary + nav docked at bottom-right of the card */}
                 {!isReviewMode && (
                   <div className="mt-6 pt-4 border-t border-border flex items-center justify-between gap-3">
@@ -2896,6 +2912,7 @@ const TakePracticeQuiz = () => {
         </div>
       )}
       <AlertDialogContent>
+          <CreditQuote action="practice_marking" count={pendingAIAnswers} busy={isGrading} />
           <AlertDialogHeader><AlertDialogTitle>Submit Practice Quiz?</AlertDialogTitle><AlertDialogDescription className="space-y-2"><p>You've answered {answeredCount} out of {questions.length} questions.</p>{unansweredCount > 0 && <p className="text-amber-600 font-medium">⚠️ {unansweredCount} question(s) are unanswered.</p>}{flaggedQuestions.size > 0 && <p className="text-blue-600">🚩 {flaggedQuestions.size} question(s) flagged for review.</p>}</AlertDialogDescription></AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Review Answers</AlertDialogCancel>

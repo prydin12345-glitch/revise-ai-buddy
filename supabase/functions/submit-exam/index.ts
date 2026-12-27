@@ -1,3 +1,5 @@
+import { providerFetch } from "../_shared/provider-usage.ts";
+import { StudentCredits } from "../_shared/student-credits.ts";
 import { MIXED_FORMAT, assessedWork, markingText, mathResponseInstructions } from '../_shared/math-response.ts';
 import { proseOnly } from '../_shared/programming-content.ts';
 import { markingLabels, profileLanguage, profileMarkingFetch } from '../_shared/profile-language.ts';
@@ -50,6 +52,7 @@ serve(async (req) => {
   let markingExamId: string | undefined;
   let markingUserId: string | undefined;
   let markingToken: string | undefined;
+  let credits: StudentCredits | undefined;
   let markingCommitted = false;
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
@@ -68,7 +71,7 @@ serve(async (req) => {
       });
     }
 
-    const { examId, timeTakenSeconds, selfMarkScores: rawSelfMarkScores, expectedChoiceRevision } = await req.json();
+    const { examId, timeTakenSeconds, timerExpired, selfMarkScores: rawSelfMarkScores, expectedChoiceRevision } = await req.json();
     if (expectedChoiceRevision !== undefined && !validChoiceRevision(expectedChoiceRevision))
       throw new ExamRequestError(400, 'Invalid question choice revision.');
     const selfMarkScores: Record<string, number> =
@@ -100,10 +103,12 @@ serve(async (req) => {
     }
     if (claim?.state !== 'claimed') throw new ExamRequestError(409, 'This paper is already being marked. Please wait before retrying.');
     markingClient=supabase; markingExamId=examId; markingUserId=user.id; markingToken=claim.token;
+    credits = new StudentCredits(supabase, user.id, 'exam_marking', examId, claim.token);
     const requestQuota = await enforceRateLimit(supabase,user.id,'submit-exam',{dailyLimit:30,burstLimit:6});
     if (!requestQuota.allowed) throw new ExamRequestError(requestQuota.status ?? 429, requestQuota.message);
     const results: Array<{question_id:string;score:number;feedback:string;is_correct:boolean;response_result?:ResponseMarkResult}> = [];
     // Each paid marking call has its own quota and timeout; refresh the claim before work.
+    const requestAI = providerFetch(supabase, user.id, 'submit-exam', examId);
     const paidMarkingFetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
       const {data: active,error: leaseError} = await supabase.from('exam_submissions')
         .update({marking_started_at:new Date().toISOString()}).eq('exam_id',examId)
@@ -111,7 +116,8 @@ serve(async (req) => {
       if(leaseError || !active) throw new Error('Marking claim expired');
       const quota=await enforceRateLimit(supabase,user.id,'submit-exam-marking',{dailyLimit:300,burstLimit:60});
       if(!quota.allowed)throw new ExamRequestError(quota.status ?? 429,quota.message);
-      const response=await fetch(url,{...init,signal:AbortSignal.timeout(45_000)});
+      if (timerExpired !== true) await credits!.reserve();
+      const response=await requestAI(url,{...init,signal:AbortSignal.timeout(45_000)});
       if(!response.ok)throw new Error(`Marking service returned ${response.status}`);
       const usage=await response.clone().json();
       await logAIUsage(supabase,{userId:user.id,feature:'exam_marking',model:'google/gemini-2.5-flash',
@@ -683,6 +689,7 @@ serve(async (req) => {
     });
     if(finishError || !finished)throw new Error('Results could not be saved. Please retry.');
     markingCommitted=true;
+    await credits.finish(true);
     totalScore=finished.totalScore; totalMarks=finished.totalMarks;
 
     console.log('Exam submitted successfully. Score:', totalScore, '/', totalMarks, 'Late:', isLate);
@@ -789,6 +796,7 @@ serve(async (req) => {
     });
   } catch (error) {
     console.error('Error in submit-exam:', error);
+    await credits?.finish(markingCommitted);
     if (markingToken && !markingCommitted) {
       const {error: resetError} = await markingClient.rpc('fail_exam_marking', {
         p_exam_id:markingExamId,p_user_id:markingUserId,p_token:markingToken,

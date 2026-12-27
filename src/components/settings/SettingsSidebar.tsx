@@ -31,7 +31,7 @@ export const SETTINGS_GROUPS: {
     label: "Data & AI",
     items: [
       { id: "privacy", label: "Privacy & Security", icon: ShieldCheck },
-      { id: "ai", label: "AI Usage", icon: Sparkles },
+      { id: "ai", label: "AI usage & credits", icon: Sparkles },
     ],
   },
 ];
@@ -57,8 +57,8 @@ export const SETTINGS_META: Record<
     description: "Cookies, data export, and legal.",
   },
   ai: {
-    title: "AI Usage",
-    description: "Feedback style and your monthly usage.",
+    title: "AI usage & credits",
+    description: "Test credit balance, recent activity and feedback preferences.",
   },
 };
 

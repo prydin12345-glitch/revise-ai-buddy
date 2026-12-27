@@ -1,3 +1,4 @@
+import { CreditQuote } from "@/components/CreditQuote";
 import { useSetupDraft } from "@/hooks/use-setup-draft";
 import { SetupDraftNotice } from "@/components/shared/SetupDraftNotice";
 import { useState, useEffect } from "react";
@@ -459,8 +460,11 @@ export default function CreateTutorExam() {
         <div className="max-w-7xl mx-auto p-6">
           <SetupDraftNotice draft={setupDraft} />
           {/* Header */}
-          <div className="flex items-center justify-between mb-8 -mx-6 -mt-6 px-6 py-6 bg-background sticky top-0 z-10 border-b border-border">
-            <h1 className="text-3xl font-bold">Create Exam</h1>
+          <div className="flex flex-wrap gap-3 items-center justify-between mb-8 -mx-6 -mt-6 px-6 py-6 bg-background sticky top-0 z-10 border-b border-border">
+            <div>
+              <h1 className="text-3xl font-bold">Create Exam</h1>
+              <CreditQuote action="exam_generation" busy={generating} />
+            </div>
             <div className="flex items-center gap-3">
               <Button
                 variant="outline"

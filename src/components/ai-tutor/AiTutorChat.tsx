@@ -1,3 +1,5 @@
+import { useCreditActionId } from "@/hooks/useCreditSummary";
+import { CreditQuote } from "@/components/CreditQuote";
 import { useState, useRef, useEffect, useCallback, type RefObject } from 'react';
 import { GraduationCap, X, Send, Plus, Trash2, CheckCircle2, Loader2, RotateCcw, ChevronRight, BookOpen, Menu, Search, Copy, RefreshCw, Hand, Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -432,6 +434,7 @@ const ChatBody = ({
 
       {/* Composer */}
       <div className="border-t border-border px-3 pt-3 pb-2 bg-background/95 flex-shrink-0">
+        <CreditQuote action="tutoring" busy={loading} className="mb-1.5" />
         {!rateLimitHit && messagesSentToday > 40 && (
           <div className="text-[10px] text-muted-foreground text-right mb-1.5">
             {Math.max(0, 50 - messagesSentToday)} messages remaining today
@@ -789,6 +792,7 @@ export const AiTutorChat = ({ open, onOpenChange, onUnreadChange }: AiTutorChatP
 
   // (review picker is now triggered only from the in-header Review button)
 
+  const tutorActions = useCreditActionId();
   const streamAiResponse = useCallback(async (
     msg: string,
     history: Array<{ role: string; content: string }>,
@@ -796,6 +800,7 @@ export const AiTutorChat = ({ open, onOpenChange, onUnreadChange }: AiTutorChatP
     setId: string | null,
   ) => {
     setLoading(true);
+    const actionKey = JSON.stringify([sessionId, examId, setId, msg]);
     const assistantId = `assistant-${Date.now()}`;
     setMessages(prev => [...prev, {
       id: assistantId,
@@ -819,6 +824,7 @@ export const AiTutorChat = ({ open, onOpenChange, onUnreadChange }: AiTutorChatP
           },
           body: JSON.stringify({
             message: msg,
+            actionId: await tutorActions.start(actionKey),
             conversationHistory: history,
             selectedExamId: examId ?? undefined,
             selectedSetId: setId ?? undefined,
@@ -854,7 +860,10 @@ export const AiTutorChat = ({ open, onOpenChange, onUnreadChange }: AiTutorChatP
           const trimmed = line.trim();
           if (!trimmed.startsWith('data:')) continue;
           const data = trimmed.slice(5).trim();
-          if (data === '[DONE]') break;
+          if (data === '[DONE]') {
+            await tutorActions.complete(actionKey);
+            break;
+          }
           try {
             const parsed = JSON.parse(data);
             if (parsed.token) {
@@ -879,7 +888,7 @@ export const AiTutorChat = ({ open, onOpenChange, onUnreadChange }: AiTutorChatP
     } finally {
       setLoading(false);
     }
-  }, [open, splitViewOpen, sessionId, selectedTitle]);
+  }, [open, splitViewOpen, sessionId, selectedTitle, tutorActions]);
 
   const sendMessage = useCallback(async (text?: string) => {
     const msg = (text ?? input).trim();

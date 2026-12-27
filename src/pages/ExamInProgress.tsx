@@ -1,3 +1,4 @@
+import { CreditQuote } from "@/components/CreditQuote";
 import { AnswerField } from '@/components/answer/AnswerField';
 import { MIXED_FORMAT, joinAnswer, restoreField, singleLatex, splitAnswer } from '../../supabase/functions/_shared/math-response';
 import {unifiedPlottingData} from '@/lib/ocr-unified-plotting';
@@ -1012,7 +1013,7 @@ const ExamInProgress = () => {
   // surface its retry/wait message and let the student retry deliberately.
   const submitExamWithRetry = async (selfMarkScores: Record<string, number>, expectedChoiceRevision?: number): Promise<any> => {
     const {data,error} = await supabase.functions.invoke('submit-exam', {
-      body:{examId,timeTakenSeconds:Math.max(0, Math.floor((Date.now() - startTime.current) / 1000)),selfMarkScores,
+      body:{examId,...(timerEnabled && remainingTime.current === 0 && {timerExpired:true}),timeTakenSeconds:Math.max(0, Math.floor((Date.now() - startTime.current) / 1000)),selfMarkScores,
         ...(expectedChoiceRevision !== undefined && {expectedChoiceRevision})},
     });
     if(error) {
@@ -1413,6 +1414,7 @@ const ExamInProgress = () => {
     return <div className="max-w-xl mx-auto p-8 space-y-4">
       <h1 className="text-xl font-semibold">Your exam is being marked</h1>
       <p>Your answers are saved. Please wait, then check again. If marking was interrupted, retry becomes available after five minutes.</p>
+      <CreditQuote action="exam_marking" />
       <Button onClick={() => window.location.reload()}>Check marking status</Button>
       {Date.now()-new Date(submission.marking_started_at ?? 0).getTime()>=300_000 &&
         <Button onClick={() => submitExam()}>Retry marking saved answers</Button>}
@@ -1584,6 +1586,7 @@ const ExamInProgress = () => {
         <main className="mx-auto max-w-xl space-y-4 p-6">
           <h2 className="text-xl font-bold">{isAutoSubmit ? "Time is up" : "Marking interrupted"}</h2>
           <p>Your exam is locked. Retry submission using your saved answers and choices.</p>
+          <CreditQuote action="exam_marking" />
           <Button disabled={choiceSaveFailed} onClick={() => submitExam()}>Retry submission</Button>
         </main>
       ) : <>
@@ -2007,6 +2010,7 @@ const ExamInProgress = () => {
               <p className="text-sm text-muted-foreground">
                 Once submitted, you cannot change your answers. Your exam will be automatically graded.
               </p>
+              <CreditQuote action="exam_marking" />
               {timerEnabled && timeRemaining > 0 && (
                 <p className="text-sm text-muted-foreground">
                   Time remaining: <strong>{formatTime(timeRemaining)}</strong>

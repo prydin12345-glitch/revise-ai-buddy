@@ -9,7 +9,7 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-Deno.serve(withAIQuota('ai-tutor-chat', async (req) => {
+Deno.serve(withAIQuota('ai-tutor-chat', async (req, requestAI, credits) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -499,7 +499,7 @@ TARGET-MARK ANCHOR (MANDATORY): if a specific mark or level was requested (e.g. 
       { role: 'user', content: message },
     ];
 
-    const aiResponse = await fetch(
+    const aiResponse = await requestAI(
       'https://ai.gateway.lovable.dev/v1/chat/completions',
       {
         method: 'POST',
@@ -513,6 +513,7 @@ TARGET-MARK ANCHOR (MANDATORY): if a specific mark or level was requested (e.g. 
           max_tokens: maxTokens,
           temperature: 0.7,
           stream: true,
+          stream_options: { include_usage: true },
         }),
       }
     );
@@ -572,15 +573,17 @@ TARGET-MARK ANCHOR (MANDATORY): if a specific mark or level was requested (e.g. 
         const decoder = new TextDecoder();
         let buffer = '';
 
-        const finalize = async () => {
-          if (fullResponse) {
-            await supabase.from('ai_tutor_messages').insert({
+        const finalize = async (complete: boolean) => {
+          if (complete && fullResponse.trim()) {
+            const {error} = await supabase.from('ai_tutor_messages').insert({
               user_id: user.id,
               role: 'assistant',
               content: fullResponse,
               session_id: sessionId ?? null,
             });
+            if (error) throw error;
           }
+          await credits?.finish(complete && !!fullResponse.trim());
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           controller.close();
         };
@@ -599,7 +602,7 @@ TARGET-MARK ANCHOR (MANDATORY): if a specific mark or level was requested (e.g. 
               if (!trimmed.startsWith('data:')) continue;
               const data = trimmed.slice(5).trim();
               if (data === '[DONE]') {
-                await finalize();
+                await finalize(true);
                 return;
               }
 
@@ -616,8 +619,9 @@ TARGET-MARK ANCHOR (MANDATORY): if a specific mark or level was requested (e.g. 
             }
           }
 
-          await finalize();
+          await finalize(false);
         } catch (err) {
+          await credits?.finish(false);
           console.error('Stream error:', err);
           try { controller.close(); } catch {}
         }

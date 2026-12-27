@@ -1,3 +1,5 @@
+import { providerFetch } from "../_shared/provider-usage.ts";
+import { StudentCredits } from "../_shared/student-credits.ts";
 import { MIXED_FORMAT, assessedWork, mathResponseInstructions, singleLatex } from '../_shared/math-response.ts';
 import { markingLabels, profileLanguage, profileMarkingFetch } from '../_shared/profile-language.ts';
 import {paperPlanForAttempt} from '../_shared/course-selection.ts';
@@ -41,6 +43,7 @@ serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
+  let credits: StudentCredits | undefined;
   try {
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) {
@@ -110,16 +113,19 @@ serve(async (req) => {
     const isOcrUnifiedBiology=isOcrAlevelBiology&&gradeSet.generation_context?.paper_id==='paper_3';
     if(isOcrUnifiedBiology||isPearsonBiologyB)biologyMarkingInstructions(gradeSet.generation_context);
 
+    const requestAI = providerFetch(rateLimitClient, user.id, 'grade-practice-question', questionId);
     const contracts = await loadResponseContracts(rateLimitClient, 'practice', [question]);
     const responseContract = contracts.get(questionId);
     // Converted responses deliberately have no legacy answer key. Their
     // separately stored private contract is checked by loadResponseContracts.
     if((isOcrUnifiedBiology||isPearsonBiologyB)&&!responseContract)assertBiologyPractice([question],gradeSet.generation_context);
+    credits = new StudentCredits(rateLimitClient, user.id, 'practice_marking', question.id);
     if (responseContract) {
       const paidFetch: typeof fetch = async (url, init) => {
         const quota = await enforceRateLimit(rateLimitClient,user.id,'grade-practice-response-model',{dailyLimit:300,burstLimit:60});
         if (!quota.allowed) throw new ExamRequestError(quota.status ?? 429, quota.message);
-        const response = await fetch(url,{...init,signal:AbortSignal.timeout(45_000)});
+        await credits!.reserve();
+        const response = await requestAI(url,{...init,signal:AbortSignal.timeout(45_000)});
         if (response.ok) {
           const usage = await response.clone().json();
           await logAIUsage(rateLimitClient,{userId:user.id,feature:'practice_marking',model:'google/gemini-2.5-flash',inputTokens:usage.usage?.prompt_tokens ?? 0,outputTokens:usage.usage?.completion_tokens ?? 0,cacheHit:false});
@@ -128,6 +134,7 @@ serve(async (req) => {
       };
       const result = await gradePracticeResponse(rateLimitClient,user.id,responseContract,question,responseRevision,
         responseRubricMarker(question,responseResources(question,responseContract.definition),Deno.env.get('LOVABLE_API_KEY'),profileMarkingFetch(paidFetch, plan), language), language);
+      await credits.finish(true);
       return new Response(JSON.stringify({...result,responseResult:result}),{headers:{...corsHeaders,'Content-Type':'application/json'}});
     }
 
@@ -1516,7 +1523,8 @@ serve(async (req) => {
     });
 
     // Call Lovable AI with function calling
-    const markingFetch = profileMarkingFetch(fetch, plan);
+    await credits.reserve();
+    const markingFetch = profileMarkingFetch(requestAI, plan);
     const aiResponse = await markingFetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -1586,6 +1594,7 @@ serve(async (req) => {
       throw saveError;
     }
 
+    await credits.finish(true);
     // Update progress
     const { data: progress } = await supabase
       .from('practice_set_progress')
@@ -1627,6 +1636,7 @@ serve(async (req) => {
     );
 
   } catch (error) {
+    await credits?.finish(false);
     console.error('Error in grade-practice-question:', error);
     const errorMessage = error instanceof Error ? error.message : 'Internal server error';
     return new Response(
