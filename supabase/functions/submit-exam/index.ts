@@ -1,3 +1,4 @@
+import { MIXED_FORMAT, assessedWork, markingText, mathResponseInstructions } from '../_shared/math-response.ts';
 import { proseOnly } from '../_shared/programming-content.ts';
 import { markingLabels, profileLanguage, profileMarkingFetch } from '../_shared/profile-language.ts';
 import { isMathematicsSubject } from '../_shared/subject-detection.ts';
@@ -184,8 +185,8 @@ serve(async (req) => {
     }
 
     // Create maps for text answers, latex answers, and table answers
-    const answerMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.answer_text]) || []);
-    const latexAnswerMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.answer_latex]) || []);
+    const answerMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.answer_format===MIXED_FORMAT ? markingText(a.answer_text??'') : a.answer_text]) || []);
+    const latexAnswerMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.answer_format===MIXED_FORMAT ? null : a.answer_latex]) || []);
     const answerFormatMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.answer_format]) || []);
     const tableAnswerMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.table_answers]) || []);
     
@@ -566,7 +567,7 @@ serve(async (req) => {
         try {
           const policy = markingGuidance(question);
           const work = {
-            text: studentAnswer,
+            ...(answerFormat===MIXED_FORMAT ? assessedWork(studentAnswer) : {text:studentAnswer}),
             ...(hasLatexAnswer && { latex: studentLatex, format: answerFormat }),
             ...(hasTableAnswers && { table: formattedTableAnswers }),
           };
@@ -582,6 +583,7 @@ serve(async (req) => {
             referenceKey: question.correct_answer, marks: question.marks, studentWork: work,
           });
           if(essay){systemPrompt=essay.system+FEEDBACK_FORMATTING_RULE;userPrompt=essay.user;}
+          if(answerFormat===MIXED_FORMAT)systemPrompt+='\n'+mathResponseInstructions+'\n';
           systemPrompt += sharedMaterialRule + MARKING_QUALITY_RULES + policy.instructions;
           // Only earlier work from this eligible parent may support follow-through.
           // These are data, never answers to substitute for missing current work.

@@ -1,3 +1,4 @@
+import { fieldHasContent, equationIsIncomplete, readRuns } from './math-response.ts';
 /** Version 1 transport contract. Public definitions NEVER include marking keys.
  * Identifiers are authored once and persisted; labels/order are presentation. */
 export type InputField = {
@@ -228,7 +229,9 @@ export function parseResponseEnvelope(value: unknown, definition: ResponseDefini
 export function responseCompleteness(d: ResponseDefinition, response: ResponseEnvelope): 'empty' | 'partial' | 'complete' {
     const r = parseResponseEnvelope(response, d, response.questionId);
     if (r.kind === 'text')
-        return r.value.text.trim() ? 'complete' : r.value.working.trim() ? 'partial' : 'empty';
+        return fieldHasContent(r.value.text)
+          ? readRuns(r.value.text).some(run=>run.kind==='math' && equationIsIncomplete(run.value)) ? 'partial' : 'complete'
+          : fieldHasContent(r.value.working) ? 'partial' : 'empty';
     if (r.kind === 'choice' && d.kind === 'choice')
         return r.value.selectedIds.length >= d.minSelections ? 'complete' : r.value.selectedIds.length ? 'partial' : 'empty';
     if (r.kind === 'grid' && d.kind === 'grid') {

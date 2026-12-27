@@ -1,3 +1,4 @@
+import { markingText } from './math-response.ts';
 import { sumMarks } from './mark-total.ts';
 import { parseResponseDefinition, parseResponseEnvelope, parsePrivateResponseKey, type ResponseDefinition, type ResponseEnvelope, type PrivateResponseKey } from './response-contract.ts';
 import { markingLabels } from './profile-language.ts';
@@ -56,7 +57,7 @@ export async function markResponse(input: {
       case 'number': correct = Boolean(fieldValue.trim()) && Number.isFinite(Number(fieldValue)) && Math.abs(Number(fieldValue) - unit.rule.expected) <= unit.rule.tolerance + Number.EPSILON * Math.max(1, Math.abs(unit.rule.expected)); break;
       case 'rubric': {
         const answers = Object.fromEntries(unit.targetIds.map(id => [id, response.kind === 'text'
-          ? [response.value.working, response.value.text].filter(Boolean).join('\n')
+          ? [response.value.working, response.value.text].map(markingText).filter(Boolean).join('\n')
           : response.kind === 'fields' || response.kind === 'cloze' ? response.value.fields[id] ?? '' : '']));
         if (Object.values(answers).some(value => value.trim())) rubricRequests.push({ unitId: unit.id, maxMarks: unit.marks, guidance: unit.rule.guidance, answers });
         break;

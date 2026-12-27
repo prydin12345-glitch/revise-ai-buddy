@@ -1,3 +1,4 @@
+import { MIXED_FORMAT, assessedWork, mathResponseInstructions, singleLatex } from '../_shared/math-response.ts';
 import { markingLabels, profileLanguage, profileMarkingFetch } from '../_shared/profile-language.ts';
 import {paperPlanForAttempt} from '../_shared/course-selection.ts';
 import {loadResponseContracts,gradePracticeResponse} from '../_shared/response-service.ts';
@@ -74,7 +75,7 @@ serve(async (req) => {
     }
     // ───────────────────────────────────────────────────────────────────
 
-    const { questionId, setId, answerText, workingOut, responseRevision } = await req.json();
+    const { questionId, setId, answerText, answerFormat, workingOut, responseRevision } = await req.json();
 
     // Subject-aware marking: fetch the set's subject so English isn't graded
     // by a "mathematics tutor" persona (the root of pedantic retrieval
@@ -1490,6 +1491,13 @@ serve(async (req) => {
       );
     }
 
+    const mixed = answerFormat===MIXED_FORMAT;
+    const work = mixed ? assessedWork(typeof answerText==='string'?answerText:'') : {answer:answerText??'',working:workingOut??''};
+    if(mixed && !work.answer && !work.working) {
+      return new Response(JSON.stringify({error:'Enter an answer or partial working.'}),{
+        status:422,headers:{...corsHeaders,'Content-Type':'application/json'}
+      });
+    }
     // Grade the original saved response. A client-supplied normalization must
     // never replace the work the student actually submitted.
     // Practice may store the headline and the mark allocation separately.
@@ -1499,12 +1507,12 @@ serve(async (req) => {
     const systemPrompt = [
       'Grade this practice response. Interpret Unicode and LaTeX literally. Accept meaning-preserving paraphrases where exact wording is not assessed.',
       FEEDBACK_FORMATTING_RULE, MARKING_QUALITY_RULES,
-      biologyMarkingInstructions(gradeSet.generation_context), policy.instructions,
+      mixed ? mathResponseInstructions : '', biologyMarkingInstructions(gradeSet.generation_context), policy.instructions,
     ].join('\n');
     const userPrompt = JSON.stringify({
       subject: gradeSubject, question: question.question_text, latex: question.question_latex,
       referenceKey: scheme, options: question.options, marks: question.marks,
-      studentWork: { answer: answerText ?? '', working: workingOut ?? '' },
+      studentWork: work,
     });
 
     // Call Lovable AI with function calling
@@ -1560,7 +1568,8 @@ serve(async (req) => {
         set_id: setId,
         question_id: questionId,
         answer_text: answerText || '',
-        working_out: workingOut,
+        working_out: mixed ? '' : workingOut,
+        answer_latex: mixed && !work.working ? singleLatex(work.answer) : null,
         score: gradingResult.score,
         method_marks: gradingResult.methodMarks ?? null,
         accuracy_marks: gradingResult.accuracyMarks ?? null,
