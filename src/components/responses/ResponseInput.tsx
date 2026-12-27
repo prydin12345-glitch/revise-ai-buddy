@@ -1,3 +1,4 @@
+import { AnswerField } from '@/components/answer/AnswerField';
 import { TextWithCode } from '@/components/CodeBlock';
 import { containsCode } from '@/lib/programming-content';
 import { useId } from 'react';
@@ -24,8 +25,8 @@ export function ResponseInput({ questionId, definition, value, onChange, disable
   const response = value ? parseResponseEnvelope(value, d, questionId) : emptyResponse(d, questionId);
   const change = (next: ResponseEnvelope) => { if (!disabled) onChange?.(parseResponseEnvelope(next, d, questionId)); };
   if (d.kind === 'text' && response.kind === 'text') return <div className="space-y-3">
-    <label className="block space-y-1"><span>Your answer</span><textarea className={`${inputClass} block min-h-28 w-full`} maxLength={d.maxLength} value={response.value.text} disabled={disabled} onChange={e => change({...response,value:{...response.value,text:e.target.value}})} /></label>
-    <label className="block space-y-1"><span className="text-sm text-muted-foreground">Working or explanation (optional)</span><textarea className={`${inputClass} block min-h-20 w-full`} maxLength={50000} value={response.value.working} disabled={disabled} onChange={e => change({...response,value:{...response.value,working:e.target.value}})} /></label>
+    <div>Your answer<AnswerField fieldId={questionId+':text'} label="Your answer" maxLength={d.maxLength} value={response.value.text} disabled={disabled} onChange={text=>change({...response,value:{...response.value,text}})}/></div>
+    <div>Working or explanation (optional)<AnswerField fieldId={questionId+':work'} label="Working or explanation (optional)" maxLength={50000} value={response.value.working} disabled={disabled} onChange={working=>change({...response,value:{...response.value,working}})}/></div>
   </div>;
   if (d.kind === 'choice' && response.kind === 'choice') {
     const selected = response.value.selectedIds;

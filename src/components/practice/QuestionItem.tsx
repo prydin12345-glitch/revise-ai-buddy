@@ -1,20 +1,19 @@
+import { AnswerField } from '@/components/answer/AnswerField';
 import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
 /**
  * QuestionItem - Renders a single question within a grouped question display.
  * Used by TakePracticeQuiz to display multiple sub-questions (e.g., 5a, 5b, 5c) on one page.
  */
-import React, { useRef, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
-import { Calculator, CheckCircle2, Loader2 } from 'lucide-react';
+import { CheckCircle2, Loader2 } from 'lucide-react';
 import { MathRenderer } from '@/components/MathRenderer';
 import { AssessmentBiologyFigure } from '@/components/biology/AssessmentBiologyFigure';
 import { MathsFigurePanel } from '@/components/maths';
 import { EconomicsFigurePanel } from '@/components/economics/EconomicsFigurePanel';
 import { AssessmentPhysicsFigure } from '@/components/physics/AssessmentPhysicsFigure';
-import { MathInsertKeypad, normalizeUnicodeForGrading } from '@/components/quiz/MathInsertKeypad';
 import { 
   ReferenceDiagram,
   GraphInterpretationQuestion,
@@ -93,8 +92,6 @@ interface QuestionItemProps {
   answer: UserAnswer;
   subjectColor: string;
   isFirst: boolean;
-  showMathKeypad: boolean;
-  onToggleMathKeypad: () => void;
   onAnswerChange: (questionId: string, answer: UserAnswer) => void;
   onSubmitAnswer: (questionId: string) => void;
   isGrading: boolean;
@@ -127,8 +124,6 @@ export function QuestionItem({
   answer,
   subjectColor,
   isFirst,
-  showMathKeypad,
-  onToggleMathKeypad,
   onAnswerChange,
   onSubmitAnswer,
   isGrading,
@@ -141,7 +136,6 @@ export function QuestionItem({
   onAngleMeasurementsChange,
   isReviewMode = false,
 }: QuestionItemProps) {
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const reviewAdvised = hasMarkingWarning(answer.feedback);
 
   const handleTextChange = (newText: string) => {
@@ -473,87 +467,9 @@ export function QuestionItem({
         )}
         
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-muted-foreground">Your Answer</span>
-            <Button
-              variant={showMathKeypad ? "secondary" : "ghost"}
-              size="icon"
-              onClick={onToggleMathKeypad}
-              disabled={answer.submitted}
-              title="Math symbols"
-            >
-              <Calculator className="w-4 h-4" />
-            </Button>
-          </div>
-          <Textarea 
-            ref={textareaRef}
-            value={answer.answer} 
-            onChange={(e) => handleTextChange(e.target.value)}
-            disabled={answer.submitted} 
-            className="min-h-[120px] lg:min-h-[140px] text-base text-foreground" 
-            placeholder={question.has_math ? "Type your answer here… (use the calculator icon for symbols)" : "Type your answer here…"}
-          />
-          
-          {showMathKeypad && !answer.submitted && (
-            <MathInsertKeypad
-              isOpen={true}
-              onClose={onToggleMathKeypad}
-              onInsert={(text, caretOffset) => {
-                const textarea = textareaRef.current;
-                if (!textarea) return;
-                
-                const start = textarea.selectionStart;
-                const end = textarea.selectionEnd;
-                const before = answer.answer.substring(0, start);
-                const after = answer.answer.substring(end);
-                const newValue = before + text + after;
-                
-                handleTextChange(newValue);
-                
-                requestAnimationFrame(() => {
-                  textarea.focus();
-                  const insertEnd = start + text.length;
-                  const newPos = caretOffset ? insertEnd - caretOffset : insertEnd;
-                  textarea.setSelectionRange(newPos, newPos);
-                });
-              }}
-              onNavigate={(direction) => {
-                const textarea = textareaRef.current;
-                if (!textarea) return;
-                const pos = textarea.selectionStart;
-                const newPos = direction === 'left' 
-                  ? Math.max(0, pos - 1) 
-                  : Math.min(answer.answer.length, pos + 1);
-                textarea.focus();
-                textarea.setSelectionRange(newPos, newPos);
-              }}
-              onDelete={() => {
-                const textarea = textareaRef.current;
-                if (!textarea) return;
-                const start = textarea.selectionStart;
-                const end = textarea.selectionEnd;
-                
-                if (start === end && start > 0) {
-                  const before = answer.answer.substring(0, start - 1);
-                  const after = answer.answer.substring(end);
-                  handleTextChange(before + after);
-                  requestAnimationFrame(() => {
-                    textarea.focus();
-                    textarea.setSelectionRange(start - 1, start - 1);
-                  });
-                } else if (start !== end) {
-                  const before = answer.answer.substring(0, start);
-                  const after = answer.answer.substring(end);
-                  handleTextChange(before + after);
-                  requestAnimationFrame(() => {
-                    textarea.focus();
-                    textarea.setSelectionRange(start, start);
-                  });
-                }
-              }}
-              subjectColor={subjectColor}
-            />
-          )}
+          <span className="text-sm font-medium text-muted-foreground">Your Answer</span>
+          <AnswerField fieldId={question.id+':answer'} label="Your answer" value={answer.answer} onChange={handleTextChange}
+            disabled={answer.submitted} rows={5} placeholder="Type your answer here…"/>
         </div>
       </div>
     );

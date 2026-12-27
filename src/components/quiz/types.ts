@@ -26,6 +26,7 @@ export interface PracticeQuestion {
 export interface UserAnswer {
   answer: string;
   answerLatex?: string;
+  finalAnswer?: string;
   workingOut?: string;
   submitted: boolean;
   isCorrect?: boolean;

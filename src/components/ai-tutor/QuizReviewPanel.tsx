@@ -1,3 +1,4 @@
+import { SavedAnswer } from '@/components/answer/SavedAnswer';
 import { sumMarks } from "@/lib/mark-total";
 import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
 import { useState, useEffect, useMemo, useRef, useCallback, type KeyboardEvent } from 'react';
@@ -366,7 +367,7 @@ export const QuizReviewPanel = ({
                           </div>
                         </div>
                         <div className={`bg-[hsl(var(--surface-panel-2))] border-l-2 ${insetBorder} rounded-r-md px-3 py-2 text-[13px] text-foreground whitespace-pre-wrap leading-snug`}>
-                          {q.studentAnswer || <span className="italic text-muted-foreground">No answer recorded</span>}
+                          {q.studentAnswer ? <SavedAnswer value={q.studentAnswer}/> : <span className="italic text-muted-foreground">No answer recorded</span>}
                         </div>
                       </div>
 

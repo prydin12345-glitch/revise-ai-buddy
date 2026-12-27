@@ -18,8 +18,6 @@ interface PracticeQuizHeaderProps {
   setSidebarOpen: (open: boolean) => void;
   hideNavigation: boolean;
   toggleHideNavigation: () => void;
-  showMathKeypad: boolean;
-  onToggleMathKeypad: () => void;
   toggleFlag: () => void;
   workedSolutionVisible: boolean;
   onToggleSolution: () => void;
@@ -47,8 +45,6 @@ const PracticeQuizHeader: React.FC<PracticeQuizHeaderProps> = ({
   setSidebarOpen,
   hideNavigation,
   toggleHideNavigation,
-  showMathKeypad,
-  onToggleMathKeypad,
   toggleFlag,
   workedSolutionVisible,
   onToggleSolution,
@@ -100,8 +96,6 @@ const PracticeQuizHeader: React.FC<PracticeQuizHeaderProps> = ({
             {!isReviewMode && (
               <QuestionOptionsMenu
                 mode="practice"
-                showMathKeypad={showMathKeypad}
-                onToggleMathKeypad={onToggleMathKeypad}
                 hideNavigation={hideNavigation}
                 onToggleNavigation={toggleHideNavigation}
                 isFlagged={isFlagged}

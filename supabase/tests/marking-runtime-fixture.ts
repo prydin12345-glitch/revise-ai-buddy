@@ -47,7 +47,7 @@ export async function runMarker(entry: Entry, options: Scenario) {
     id: String(i + 1), question_number: String(i + 1), question_type: "short_answer", ...q,
   }));
   const answers = rows.map((row, i) => ({
-    question_id: questions[i].id, answer_text: row.answer, answer_latex: row.answer_latex, table_answers: row.table_answers,
+    question_id: questions[i].id, answer_text: row.answer, answer_latex: row.answer_latex, answer_format: row.answer_format, table_answers: row.table_answers,
   }));
   const calls: { name: string; args: any }[] = [], writes: { table: string; op: string; value: any }[] = [], requests: any[] = [];
   const exam = { id: examId, user_id: user, subject_id: subject, generation_context: options.context ?? null };

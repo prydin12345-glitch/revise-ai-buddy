@@ -1,3 +1,8 @@
+import { AnswerField } from '@/components/answer/AnswerField';
+import { hasPracticeAnswer, practiceDraft, practiceSubmission, restorePracticeDraft } from '@/lib/practice-answer';
+import { restoreField, splitAnswer } from '../../supabase/functions/_shared/math-response';
+import { DownloadAnswer } from '@/components/answer/SavedAnswer';
+import { AnswerSlate } from '@/components/quiz/AnswerSlate';
 import { sumMarks } from "@/lib/mark-total";
 import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
 import {OcrUnifiedPaperLabel} from '@/components/exams/OcrUnifiedPaperLabel';
@@ -24,7 +29,6 @@ import { InsertPanel } from "@/components/insert/InsertPanel";
 import { isQuantitativeSubject } from "@/lib/subjectKind";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { NuclearEquationInput } from "@/components/nuclear/NuclearEquationInput";
 import {
   isNuclearEquationQuestion,
@@ -55,8 +59,6 @@ import {
   Lightbulb
 } from "lucide-react";
 import { MathRenderer } from "@/components/MathRenderer";
-import { MathInsertKeypad } from "@/components/quiz/MathInsertKeypad";
-import { useTextareaInsert } from "@/hooks/useTextareaInsert";
 import { QuestionOptionsMenu } from "@/components/quiz/QuestionOptionsMenu";
 import { OnDemandRationaleBox } from "@/components/quiz/OnDemandRationaleBox";
 import { 
@@ -164,6 +166,7 @@ interface UserAnswer {
   answer: string; // Plain text or converted from latex — the working / primary body
   answerLatex?: string; // LaTeX representation (canonical for math)
   workingOut?: string;
+  splitFields?: boolean;
   finalAnswer?: string; // Distinct final-answer field for multi-mark (>=3) questions
   submitted: boolean;
   isCorrect?: boolean;
@@ -234,7 +237,7 @@ const TakePracticeQuiz = () => {
   const [subjectColor, setSubjectColor] = useState("#3B82F6");
   const [timeElapsed, setTimeElapsed] = useState(0);
   const [showResults, setShowResults] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1024);
   const [hideNavigation, setHideNavigation] = useState(false);
   const [flaggedQuestions, setFlaggedQuestions] = useState<Set<string>>(new Set());
   const [unsavedDrawingQuestions, setUnsavedDrawingQuestions] = useState<Set<string>>(new Set());
@@ -381,14 +384,22 @@ const TakePracticeQuiz = () => {
       console.error("Submission error:", error);
       toast.error("Failed to submit quiz");
     }
+    setIsReviewMode(true);
     setShowResults(true);
   }, [setId, timeElapsed]);
 
-  const handleSubmitAll = useCallback(async () => {
+  async function handleSubmitAll() {
+    if(isGrading || isReviewMode)return;
     setIsGrading(true);
     try{
+      if(saveTimeoutRef.current)clearTimeout(saveTimeoutRef.current);
+      await writes.current;
       await structuredDrafts.flushAll();
       for(const question of questions){
+        const draft=userAnswers[question.id];
+        if(!question.response_definition && draft && !draft.submitted && hasPracticeAnswer(draft) && !draft.workingOut?.startsWith('drawing:')){
+          if(!await gradeDraft(question,draft))return;
+        }
         if(question.response_definition && !userAnswers[question.id]?.submitted && (structuredDrafts.get(question.id)?.completeness()??'empty')!=='empty')await submitStructuredQuestion(question);
       }
     }catch(error){toast.error((error as Error).message);return;}finally{setIsGrading(false);}
@@ -446,7 +457,7 @@ const TakePracticeQuiz = () => {
     }
 
     await finaliseSubmitAll();
-  }, [questions, userAnswers, persistDrawingScore, finaliseSubmitAll]);
+  }
 
   const handlePracticeSelfMarkComplete = useCallback(async (scores: Record<string, number>) => {
     for (const [qid, score] of Object.entries(scores)) {
@@ -486,7 +497,6 @@ const TakePracticeQuiz = () => {
   const [workedSolutionVisible, setWorkedSolutionVisible] = useState(false);
   const [isGrading, setIsGrading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [showMathKeypad, setShowMathKeypad] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
   const [isRegenerating, setIsRegenerating] = useState(false);
   const [showRetrySetDialog, setShowRetrySetDialog] = useState(false);
@@ -501,7 +511,6 @@ const TakePracticeQuiz = () => {
   const [angleMeasurements, setAngleMeasurements] = useState<Array<{ id: string; segmentId1: string; segmentId2: string; angleDegrees: number; labelOffset?: { x: number; y: number } }>>([]);
   const [resourcePack, setResourcePack] = useState<ResourcePack | null>(null);
   const [resourcesExpanded, setResourcesExpanded] = useState(false);
-  const answerTextareaRef = useRef<HTMLTextAreaElement>(null);
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const draftOwner = useRef<string | null>(null);
   const localDraftKey = useCallback((questionId: string) => draftOwner.current && setId ? practiceRecoveryKey(draftOwner.current, setId, questionId) : null, [setId]);
@@ -524,138 +533,59 @@ const TakePracticeQuiz = () => {
     return () => clearInterval(interval);
   }, []);
 
-  // Debounced save function for answer changes
-  const debouncedSave = useCallback(async (questionId: string, answerData: { answer: string; answerLatex?: string }) => {
-    const saveOwner = draftOwner.current;
-    if (!saveOwner) return;
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current);
-    }
-    
-    // Always save to sessionStorage as fallback immediately
-    try {
-      const draftKey = localDraftKey(questionId);
-      if (draftKey) sessionStorage.setItem(draftKey, JSON.stringify({
-        text: answerData.answer,
-        latex: answerData.answerLatex,
-        timestamp: Date.now()
-      }));
-    } catch (e) {
-      console.warn('[Draft] Failed to save to sessionStorage:', e);
-    }
-    
-    saveTimeoutRef.current = setTimeout(async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user || user.id !== saveOwner) return;
-
-      // Build draft answers from current state plus this update
-      const draftAnswers: Record<string, { text: string; latex?: string }> = {};
-      Object.entries(userAnswers).forEach(([qId, answer]) => {
-        if (!answer.submitted && (answer.answer.trim() || answer.answerLatex?.trim())) {
-          draftAnswers[qId] = { 
-            text: answer.answer, 
-            latex: answer.answerLatex 
-          };
-        }
-      });
-      // Add current update
-      if (answerData.answer.trim() || answerData.answerLatex?.trim()) {
-        draftAnswers[questionId] = { 
-          text: answerData.answer, 
-          latex: answerData.answerLatex 
-        };
+  // session_data is one JSON column per quiz. Serialize whole snapshots so
+  // a delayed save for one question cannot replace a later edit on another.
+  const latest=useRef({userAnswers,timeElapsed,currentIndex,sidebarOpen,hideNavigation,flaggedQuestions});
+  latest.current={userAnswers,timeElapsed,currentIndex,sidebarOpen,hideNavigation,flaggedQuestions};
+  const writes=useRef(Promise.resolve());
+  const flushPractice=useCallback(()=>{
+    if(saveTimeoutRef.current)clearTimeout(saveTimeoutRef.current);
+    const owner=draftOwner.current;
+    if(!owner || !setId || isReviewMode || showResults || isGrading)return writes.current;
+    const snapshot=latest.current;
+    const drafts=Object.fromEntries(Object.entries(snapshot.userAnswers)
+      .filter(([,a])=>!a.submitted && (a.answer || a.finalAnswer || a.answerLatex))
+      .map(([id,a])=>[id,practiceDraft(a)]));
+    const save=writes.current.then(async()=>{
+      const { data:{user} }=await supabase.auth.getUser();
+      if(user?.id!==owner)throw Error('Sign in again to save this draft.');
+      const {error}=await supabase.from('practice_set_progress').upsert({
+        user_id:owner,set_id:setId,current_question_index:snapshot.currentIndex,
+        flagged_question_ids:Array.from(snapshot.flaggedQuestions),
+        time_spent_seconds:snapshot.timeElapsed,last_accessed_at:new Date().toISOString(),
+        session_data:{draft_answers:drafts,timer_elapsed:snapshot.timeElapsed,
+          navigation_state:{sidebar_open:snapshot.sidebarOpen,hide_navigation:snapshot.hideNavigation}}
+      },{onConflict:'user_id,set_id'});
+      if(error)throw error;
+      for(const [id,a] of Object.entries(snapshot.userAnswers)){
+        const key=practiceRecoveryKey(owner,setId,id);
+        try{
+          const local=JSON.parse(sessionStorage.getItem(key)||'null');
+          if(local && local.text===a.answer && (local.finalAnswer??'')===(a.finalAnswer??'') &&
+             local.latex===a.answerLatex)sessionStorage.removeItem(key);
+        }catch{/* storage is optional */}
       }
+    });
+    writes.current=save.catch(()=>{});
+    return save;
+  },[setId,isReviewMode,showResults,isGrading]);
 
-      const { data: currentProgress } = await supabase
-        .from('practice_set_progress')
-        .select('questions_attempted, questions_correct')
-        .eq('user_id', user.id)
-        .eq('set_id', setId)
-        .single();
+  const debouncedSave = useCallback((questionId:string,patch:Partial<UserAnswer>)=>{
+    const state=latest.current;
+    const answer={...state.userAnswers[questionId],...patch};
+    state.userAnswers={...state.userAnswers,[questionId]:answer};
+    const key=localDraftKey(questionId);
+    try{if(key)sessionStorage.setItem(key,JSON.stringify({...practiceDraft(answer),timestamp:Date.now()}))}catch{/* optional */}
+    if(saveTimeoutRef.current)clearTimeout(saveTimeoutRef.current);
+    saveTimeoutRef.current=setTimeout(()=>void flushPractice().catch(()=>toast.error('Draft not synced. Keep this tab open and retry saving.')),1500);
+  },[localDraftKey,flushPractice]);
 
-      const { error } = await supabase.from('practice_set_progress').upsert({
-        user_id: user.id,
-        set_id: setId,
-        session_data: { 
-          draft_answers: draftAnswers,
-          timer_elapsed: timeElapsed
-        },
-        time_spent_seconds: timeElapsed,
-        last_accessed_at: new Date().toISOString(),
-        questions_attempted: currentProgress?.questions_attempted || 0,
-        questions_correct: currentProgress?.questions_correct || 0
-      }, {
-        onConflict: 'user_id,set_id'
-      });
-
-      if (!error) {
-        // Clear sessionStorage draft on successful save
-        try {
-          const key = localDraftKey(questionId);
-          if (key) {
-            const local = JSON.parse(sessionStorage.getItem(key) || 'null');
-            if (local?.text === answerData.answer && local?.latex === answerData.answerLatex) sessionStorage.removeItem(key);
-          }
-        } catch (e) {
-          // Ignore
-        }
-      }
-
-      console.log("Debounce-saved answer for question:", questionId);
-    }, 1500); // 1.5 second debounce
-  }, [userAnswers, timeElapsed, setId, localDraftKey]);
-
-  useEffect(() => () => { if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current); }, [setId]);
-
-  // Auto-save draft answers every 30 seconds
-  useEffect(() => {
-    const autoSaveInterval = setInterval(async () => {
-      const hasDrafts = Object.values(userAnswers).some(
-        a => !a.submitted && a.answer.trim()
-      );
-      
-      if (!hasDrafts && timeElapsed === 0) return;
-
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
-      const draftAnswers: Record<string, { text: string }> = {};
-      Object.entries(userAnswers).forEach(([questionId, answer]) => {
-        if (!answer.submitted && answer.answer.trim()) {
-          draftAnswers[questionId] = { text: answer.answer };
-        }
-      });
-
-      // Get current counts from database
-      const { data: currentProgress } = await supabase
-        .from('practice_set_progress')
-        .select('questions_attempted, questions_correct')
-        .eq('user_id', user.id)
-        .eq('set_id', setId)
-        .single();
-
-      await supabase.from('practice_set_progress').upsert({
-        user_id: user.id,
-        set_id: setId,
-        session_data: { 
-          draft_answers: draftAnswers,
-          timer_elapsed: timeElapsed
-        },
-        time_spent_seconds: timeElapsed,
-        last_accessed_at: new Date().toISOString(),
-        // Preserve existing counts
-        questions_attempted: currentProgress?.questions_attempted || 0,
-        questions_correct: currentProgress?.questions_correct || 0
-      }, {
-        onConflict: 'user_id,set_id'
-      });
-
-      console.log("Auto-saved:", { timer: timeElapsed, drafts: Object.keys(draftAnswers).length });
-      
-    }, 30000);
-
-    return () => clearInterval(autoSaveInterval);
-  }, [userAnswers, timeElapsed, setId]);
+  useEffect(()=>{
+    const timer=setInterval(()=>{
+      if(Object.keys(latest.current.userAnswers).length)void flushPractice().catch(()=>toast.error('Draft not synced.'));
+    },30000);
+    return ()=>{clearInterval(timer);if(saveTimeoutRef.current)clearTimeout(saveTimeoutRef.current)};
+  },[flushPractice]);
 
   // Reset graph join mode when question changes (navigation)
   useEffect(() => {
@@ -737,7 +667,7 @@ const TakePracticeQuiz = () => {
 
       setQuizTitle(quizSet.set_name);
       setPaperContext(quizSet.generation_context);
-      setQuizSubjectName(String((quizSet as any).subject_name ?? (quizSet as any).subject ?? ""));
+      setQuizSubjectName(String((quizSet as any).subject_name ?? (quizSet as any).subject ?? quizSet.subject_id ?? ""));
       setInsertFigures(Array.isArray((quizSet as any).insert_figures) ? (quizSet as any).insert_figures : []);
       setSubjectColor(quizSet.subject_id || "#3B82F6");
 
@@ -901,8 +831,12 @@ const TakePracticeQuiz = () => {
           }
           
           const isDrawing = typeof ans.answer_text === 'string' && ans.answer_text.startsWith('drawing:');
+          const saved=restoreField(ans.answer_text,ans.answer_latex);
+          const pair=splitAnswer(saved);
           initialAnswers[ans.question_id] = {
-            answer: isDrawing ? '' : (ans.answer_text || ''),
+            answer: isDrawing ? '' : pair?.working ?? saved,
+            finalAnswer: pair?.answer ?? '',
+            splitFields: !!pair && !!pair.working,
             workingOut: isDrawing ? ans.answer_text : (ans.working_out || ''),
             submitted: !isDrawing && ans.score !== null && ans.submitted_at !== null,
             score: ans.score === null ? undefined : Number(ans.score),
@@ -961,10 +895,10 @@ const TakePracticeQuiz = () => {
             Object.entries(sessionData.draft_answers).forEach(([questionId, draft]: [string, any]) => {
               // Only restore draft if question hasn't been submitted
               if (initialAnswers[questionId] && !initialAnswers[questionId].submitted) {
-                // Handle new format (object with text) or old format (string)
-                const draftText = typeof draft === 'object' && draft !== null ? (draft.text || "") : (typeof draft === 'string' ? draft : "");
-                initialAnswers[questionId].answer = draftText;
-                
+                const restored=restorePracticeDraft(draft);
+                if(!restored)return;
+                Object.assign(initialAnswers[questionId],restored);
+                const draftText=restored.answer;
                 // Rehydrate graph plotting state from draft JSON
                 const graphResponse = parseGraphResponse(draftText);
                 if (graphResponse && graphResponse._type === 'graph_plotting') {
@@ -982,7 +916,7 @@ const TakePracticeQuiz = () => {
           // Restore navigation state
           if (sessionData.navigation_state) {
             const navState = sessionData.navigation_state;
-            setSidebarOpen(navState.sidebar_open ?? true);
+            setSidebarOpen(window.innerWidth >= 1024 && (navState.sidebar_open ?? true));
             setHideNavigation(navState.hide_navigation ?? false);
           }
         }
@@ -1011,13 +945,15 @@ const TakePracticeQuiz = () => {
             // Only use draft if question hasn't been submitted
             if (initialAnswers[question.id] && !initialAnswers[question.id].submitted) {
               // Check if sessionStorage draft has content and DB has no answer
-              const hasDbAnswer = initialAnswers[question.id].answer?.trim();
+              const hasDbAnswer = hasPracticeAnswer(initialAnswers[question.id]);
               const savedAt = Date.parse(progress?.updated_at || progress?.created_at || '') || 0;
               if (typeof draft.text !== 'string' || !Number.isFinite(draft.timestamp)) continue;
               if (!hasDbAnswer || draft.timestamp > savedAt) {
                 console.log(`[Draft] Restoring unsaved answer for ${question.id} from sessionStorage`);
-                const draftText = draft.text || '';
-                initialAnswers[question.id].answer = draftText;
+                const restored=restorePracticeDraft(draft);
+                if(!restored)continue;
+                Object.assign(initialAnswers[question.id],restored);
+                const draftText=restored.answer;
                 
                 // Rehydrate graph plotting state from sessionStorage draft
                 const graphResponse = parseGraphResponse(draftText);
@@ -1063,8 +999,17 @@ const TakePracticeQuiz = () => {
   }
 
   const handleSubmitAnswer = async () => {
-    const currentQuestion = questions[currentIndex];
-    const currentAnswer = userAnswers[currentQuestion.id];
+    if(isGrading || isReviewMode)return;
+    const q=questions[currentIndex];
+    setIsGrading(true);
+    try{
+      if(saveTimeoutRef.current)clearTimeout(saveTimeoutRef.current);
+      await writes.current;
+      await gradeDraft(q,userAnswers[q.id]);
+    }finally{setIsGrading(false)}
+  };
+  async function gradeDraft(currentQuestion:Question,currentAnswer:UserAnswer) {
+    if(currentAnswer.submitted)return true;
     if(currentQuestion.response_definition){
       setIsGrading(true);
       try{await submitStructuredQuestion(currentQuestion);}catch(error){toast.error((error as Error).message);}finally{setIsGrading(false);}
@@ -1132,20 +1077,18 @@ const TakePracticeQuiz = () => {
     
     // Standard validation for non-graph questions
     if (!isGraphInterpretation && !isGraphPlotting) {
-      if (!currentAnswer.answer.trim() && !hasTableGridAnswer && !hasTableGridInputs) {
+      if (!hasPracticeAnswer(currentAnswer) && !hasTableGridAnswer && !hasTableGridInputs) {
         toast.error("Please provide an answer");
         return;
       }
     }
 
-    setIsGrading(true);
     try {
       const { data, error } = await supabase.functions.invoke('grade-practice-question', {
         body: {
           questionId: currentQuestion.id,
           setId: setId,
-          answerText: currentAnswer.answer,
-          workingOut: currentAnswer.workingOut || ''
+          ...practiceSubmission(currentAnswer, currentAnswer.splitFields===true)
         }
       });
 
@@ -1155,8 +1098,8 @@ const TakePracticeQuiz = () => {
       }
 
       // Update local state with grading results
-      setUserAnswers({
-        ...userAnswers,
+      setUserAnswers(prev=>({
+        ...prev,
         [currentQuestion.id]: {
           ...currentAnswer,
           submitted: true,
@@ -1171,7 +1114,9 @@ const TakePracticeQuiz = () => {
           graphMarkingData: data.markingData?.perFieldResults ? data.markingData : 
                             data.markingData?.perPointResults ? data.markingData : currentAnswer.graphMarkingData
         }
-      });
+      }));
+      const key=localDraftKey(currentQuestion.id);
+      try{if(key)sessionStorage.removeItem(key)}catch{/* optional */}
 
       // Now that this question is answered, fetch its full version (including
       // worked_solution / rationale / correct_answer) for the review UI.
@@ -1199,13 +1144,13 @@ const TakePracticeQuiz = () => {
       }
 
       toast.success(data.score === currentQuestion.marks && !hasMarkingWarning(data.feedback) ? "Perfect! ✓" : `${data.score}/${currentQuestion.marks} marks`);
+      return true;
     } catch (error: any) {
       console.error("Error:", error);
       toast.error(error.message || "Grading failed");
-    } finally {
-      setIsGrading(false);
+      return false;
     }
-  };
+  }
 
   const handleQuitAndSave = async () => {
     setIsSaving(true);
@@ -1215,48 +1160,7 @@ const TakePracticeQuiz = () => {
       if (!user) throw new Error("Not authenticated");
 
       await structuredDrafts.flushAll();
-      // Prepare draft answers (only unanswered questions)
-      const draftAnswers: Record<string, string> = {};
-      Object.entries(userAnswers).forEach(([questionId, answer]) => {
-        if (!answer.submitted && answer.answer.trim()) {
-          draftAnswers[questionId] = answer.answer;
-        }
-      });
-
-      // Get current progress counts from database (don't recalculate from state)
-      const { data: currentProgress } = await supabase
-        .from('practice_set_progress')
-        .select('questions_attempted, questions_correct')
-        .eq('user_id', user.id)
-        .eq('set_id', setId)
-        .single();
-
-      // Upsert progress - preserve existing counts, update session state
-      const { error } = await supabase
-        .from('practice_set_progress')
-        .upsert({
-          user_id: user.id,
-          set_id: setId,
-          current_question_index: currentIndex,
-          flagged_question_ids: Array.from(flaggedQuestions),
-          time_spent_seconds: timeElapsed,
-          // Preserve existing counts from database
-          questions_attempted: currentProgress?.questions_attempted || 0,
-          questions_correct: currentProgress?.questions_correct || 0,
-          last_accessed_at: new Date().toISOString(),
-          session_data: {
-            draft_answers: draftAnswers,
-            timer_elapsed: timeElapsed,
-            navigation_state: {
-              sidebar_open: sidebarOpen,
-              hide_navigation: hideNavigation
-            }
-          }
-        }, {
-          onConflict: 'user_id,set_id'
-        });
-
-      if (error) throw error;
+      await flushPractice();
 
       setShowQuitDialog(false);
       
@@ -1584,7 +1488,7 @@ const TakePracticeQuiz = () => {
   const getQuestionButtonStyle = (question: Question) => {
     const answer = userAnswers[question.id];
     // Check both plain text and latex for having an answer
-    const hasAnswer = Boolean(answer?.answer?.trim() || answer?.answerLatex?.trim());
+    const hasAnswer = hasPracticeAnswer(answer);
     const isFlagged = flaggedQuestions.has(question.id);
     const currentQuestionId = questions[currentIndex]?.id;
     const isCurrent = currentQuestionId === question.id;
@@ -1779,7 +1683,7 @@ const TakePracticeQuiz = () => {
     navigationAnswers[question.id] = {...userAnswers[question.id],submitted:false,
       answer:draft && draft.completeness() !== 'empty' ? JSON.stringify(draft.response) : ''};
   }
-  const answeredCount = Object.values(navigationAnswers).filter(a => a.answer.trim() || a.answerLatex?.trim()).length;
+  const answeredCount = Object.values(navigationAnswers).filter(hasPracticeAnswer).length;
   const unansweredCount = questions.length - answeredCount;
   const totalScore = sumMarks(questions.map(q => userAnswers[q.id]?.score ?? 0));
   const totalPossible = questions.reduce((sum, q) => sum + q.marks, 0);
@@ -1841,8 +1745,6 @@ const TakePracticeQuiz = () => {
             {!isReviewMode && (
               <QuestionOptionsMenu
                 mode="practice"
-                showMathKeypad={showMathKeypad}
-                onToggleMathKeypad={() => setShowMathKeypad(prev => !prev)}
                 hideNavigation={hideNavigation}
                 onToggleNavigation={toggleHideNavigation}
                 isFlagged={flaggedQuestions.has(currentQuestion.id)}
@@ -1882,7 +1784,7 @@ const TakePracticeQuiz = () => {
           questions={questions as any}
           currentIndex={currentIndex}
           setCurrentIndex={setCurrentIndex}
-          userAnswers={userAnswers as any}
+          userAnswers={navigationAnswers as any}
           flaggedQuestions={flaggedQuestions}
           subjectColor={subjectColor}
           sidebarOpen={sidebarOpen}
@@ -2836,154 +2738,28 @@ const TakePracticeQuiz = () => {
                       }
                     }
 
-                    // Default: grounded Answer Slate — Proposal B
-                    return (
-                      <div className="answer-slate" aria-label="Answer area">
-                        <div className="flex items-center justify-between mb-3">
-                          {isQuantitativeSubject(quizSubjectName) ? (
-                          <div
-                            role="tablist"
-                            aria-label="Answer mode"
-                            className="inline-flex items-center p-0.5 rounded-token-sm bg-background border border-border text-[12px]"
-                          >
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={!showMathKeypad}
-                              disabled={currentAnswer.submitted}
-                              onClick={() => setShowMathKeypad(false)}
-                              className={`px-3 py-1 rounded-[6px] font-medium transition-colors ${!showMathKeypad ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"}`}
-                            >
-                              Text
-                            </button>
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={showMathKeypad}
-                              disabled={currentAnswer.submitted}
-                              onClick={() => setShowMathKeypad(true)}
-                              className={`px-3 py-1 rounded-[6px] font-medium transition-colors ${showMathKeypad ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"}`}
-                            >
-                              Math
-                            </button>
-                          </div>
-                          ) : <span />}
-                          <span className="text-[11px] uppercase tracking-wider text-muted-foreground tabular-nums">
-                            {currentQuestion.marks} {currentQuestion.marks === 1 ? "mark" : "marks"}
-                          </span>
-                        </div>
-                        {isQuantitativeSubject(quizSubjectName) && currentQuestion.marks >= 3 && (
-                          <div className="slate-zone-label mb-1.5">Working</div>
-                        )}
-                        <Textarea
-                          ref={answerTextareaRef}
-                          value={currentAnswer.answer}
-                          onChange={(e) => {
-                            const newAnswer = { ...currentAnswer, answer: e.target.value };
-                            setUserAnswers({ ...userAnswers, [currentQuestion.id]: newAnswer });
-                            debouncedSave(currentQuestion.id, { answer: e.target.value });
-                          }}
-                          onBlur={() => {
-                            debouncedSave(currentQuestion.id, { answer: currentAnswer.answer });
-                          }}
-                          disabled={currentAnswer.submitted}
-                          className={`${currentQuestion.marks <= 2 ? "min-h-[100px]" : currentQuestion.marks <= 4 ? "min-h-[160px]" : currentQuestion.marks <= 7 ? "min-h-[220px]" : "min-h-[300px]"} text-[15px] leading-relaxed text-foreground bg-background rounded-token-sm border-border resize-y`}
-                          placeholder={isQuantitativeSubject(quizSubjectName) && currentQuestion.marks >= 3 ? "Show every step of your working here." : "Write your answer here."}
-                        />
-
-                        {/* Final answer — dedicated single-line for multi-mark questions */}
-                        {isQuantitativeSubject(quizSubjectName) && currentQuestion.marks >= 3 && (
-                          <div className="slate-final mt-4">
-                            <div className="slate-zone-label mb-1.5">Final answer</div>
-                            <input
-                              type="text"
-                              value={currentAnswer.finalAnswer ?? ""}
-                              onChange={(e) => {
-                                const newAnswer = { ...currentAnswer, finalAnswer: e.target.value };
-                                setUserAnswers({ ...userAnswers, [currentQuestion.id]: newAnswer });
-                                debouncedSave(currentQuestion.id, { finalAnswer: e.target.value } as any);
-                              }}
-                              disabled={currentAnswer.submitted}
-                              placeholder="Your final answer"
-                              className="w-full h-11 px-3 text-[15px] font-medium text-foreground bg-background border border-border rounded-token-sm focus:outline-none focus:ring-2 focus:ring-ring/40"
-                            />
-                          </div>
-                        )}
-
-
-                        {/* Docked math keypad — slides in below the slate */}
-                        {isQuantitativeSubject(quizSubjectName) && showMathKeypad && !currentAnswer.submitted && (
-                          <div className="docked-keypad mt-3" role="toolbar" aria-label="Math keypad">
-                            <MathInsertKeypad
-                              isOpen={true}
-                              onClose={() => setShowMathKeypad(false)}
-                              onInsert={(text, caretOffset) => {
-                                const textarea = answerTextareaRef.current;
-                                if (!textarea) return;
-                                const start = textarea.selectionStart;
-                                const end = textarea.selectionEnd;
-                                const before = currentAnswer.answer.substring(0, start);
-                                const after = currentAnswer.answer.substring(end);
-                                const newValue = before + text + after;
-                                const newAnswer = { ...currentAnswer, answer: newValue };
-                                setUserAnswers({ ...userAnswers, [currentQuestion.id]: newAnswer });
-                                debouncedSave(currentQuestion.id, { answer: newValue });
-                                requestAnimationFrame(() => {
-                                  textarea.focus();
-                                  const insertEnd = start + text.length;
-                                  const newPos = caretOffset ? insertEnd - caretOffset : insertEnd;
-                                  textarea.setSelectionRange(newPos, newPos);
-                                });
-                              }}
-                              onNavigate={(direction) => {
-                                const textarea = answerTextareaRef.current;
-                                if (!textarea) return;
-                                const pos = textarea.selectionStart;
-                                const newPos = direction === 'left'
-                                  ? Math.max(0, pos - 1)
-                                  : Math.min(currentAnswer.answer.length, pos + 1);
-                                textarea.focus();
-                                textarea.setSelectionRange(newPos, newPos);
-                              }}
-                              onDelete={() => {
-                                const textarea = answerTextareaRef.current;
-                                if (!textarea) return;
-                                const start = textarea.selectionStart;
-                                const end = textarea.selectionEnd;
-                                if (start === end && start > 0) {
-                                  const before = currentAnswer.answer.substring(0, start - 1);
-                                  const after = currentAnswer.answer.substring(end);
-                                  const newValue = before + after;
-                                  const newAnswer = { ...currentAnswer, answer: newValue };
-                                  setUserAnswers({ ...userAnswers, [currentQuestion.id]: newAnswer });
-                                  debouncedSave(currentQuestion.id, { answer: newValue });
-                                  requestAnimationFrame(() => {
-                                    textarea.focus();
-                                    textarea.setSelectionRange(start - 1, start - 1);
-                                  });
-                                } else if (start !== end) {
-                                  const before = currentAnswer.answer.substring(0, start);
-                                  const after = currentAnswer.answer.substring(end);
-                                  const newValue = before + after;
-                                  const newAnswer = { ...currentAnswer, answer: newValue };
-                                  setUserAnswers({ ...userAnswers, [currentQuestion.id]: newAnswer });
-                                  debouncedSave(currentQuestion.id, { answer: newValue });
-                                  requestAnimationFrame(() => {
-                                    textarea.focus();
-                                    textarea.setSelectionRange(start, start);
-                                  });
-                                }
-                              }}
-                              subjectColor={subjectColor}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    );
+                    const split=currentAnswer.splitFields || !!currentAnswer.finalAnswer || (isQuantitativeSubject(quizSubjectName) && currentQuestion.marks>=3);
+                    const edit=(values:Partial<UserAnswer>)=>{
+                      const patch={...values,splitFields:split};
+                      setUserAnswers(prev=>({...prev,[currentQuestion.id]:{...prev[currentQuestion.id],...patch}}));
+                      debouncedSave(currentQuestion.id,patch);
+                    };
+                    const locked=currentAnswer.submitted || isGrading || isReviewMode;
+                    return <AnswerSlate marks={currentQuestion.marks} mode="text" onModeChange={()=>{}} showModeToggle={false}
+                      workingSlot={<AnswerField fieldId={currentQuestion.id+':primary'} label={split?'Working':'Your answer'}
+                        value={currentAnswer.answer} onChange={answer=>edit({answer,answerLatex:undefined})}
+                        placeholder={split?'Show every step of your working here.':'Write your answer here.'}
+                        rows={Math.max(3,Math.min(10,currentQuestion.marks))} disabled={locked}/>}
+                      finalSlot={split && <AnswerField fieldId={currentQuestion.id+':final'} label="Final answer"
+                        value={currentAnswer.finalAnswer ?? ''} onChange={finalAnswer=>edit({finalAnswer})}
+                        placeholder="Your final answer" rows={1} disabled={locked}/>}/>;
                   })()}
                   </>}
                   </QuizQuestionErrorBoundary>
 
+                  {currentAnswer.submitted && !currentQuestion.response_definition &&
+                    (currentAnswer.splitFields || currentAnswer.finalAnswer || currentAnswer.answer.includes('\\(')) &&
+                    <DownloadAnswer value={practiceSubmission(currentAnswer,currentAnswer.splitFields).answerText}/>}
                   {/* Feedback section after submission */}
                   {currentAnswer.submitted && (
                     <Card className="border-l-4 mt-4" style={{ borderLeftColor: (currentAnswer.score || 0) === currentQuestion.marks ? '#22c55e' : (currentAnswer.score || 0) > 0 ? '#f59e0b' : '#ef4444' }}>
@@ -3060,8 +2836,7 @@ const TakePracticeQuiz = () => {
                         <Button
                           onClick={handleSubmitAnswer}
                           disabled={isGrading || (currentQuestion.response_definition ? (structuredDrafts.get(currentQuestion.id)?.completeness()??'empty')==='empty' : (
-                            !currentAnswer.answer.trim() &&
-                            !(currentAnswer.finalAnswer && currentAnswer.finalAnswer.trim()) &&
+                            !hasPracticeAnswer(currentAnswer) &&
                             !(currentAnswer.tableGridAnswers && Object.values(currentAnswer.tableGridAnswers).some(arr => arr.length > 0)) &&
                             !(currentAnswer.tableGridInputs && Object.values(currentAnswer.tableGridInputs).some(obj => Object.values(obj).some(v => v !== '' && v !== 0)))
                           ))}
