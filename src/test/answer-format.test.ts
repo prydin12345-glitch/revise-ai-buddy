@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { isQuantitativeSubject, resolvePracticeSubjectName } from '@/lib/subjectKind';
 import {
   equation,
   equationIsIncomplete,
@@ -120,4 +121,35 @@ it('distinguishes fixed template tokens from an identical student numerator', ()
   for (const n of ['10', 'd', '0']) {
     expect(fieldHasContent(equation('\\frac{' + n + '}{' + h + '}'))).toBe(true);
   }
+});
+
+const subjectId = 'fe379f06-0222-4e61-8777-4bc935a5a88f';
+
+it('uses the saved practice subject name before a catalogue lookup', async () => {
+  const lookup = vi.fn(async () => 'Chemistry');
+  for (const set of [
+    { subject_id: 'History' },
+    { subject_id: subjectId, subject_name: 'History' },
+    { subject_id: subjectId, subject: 'History' },
+    { subject_id: subjectId, generation_context: { subject_name: 'History' } },
+  ]) {
+    expect(await resolvePracticeSubjectName(set, lookup)).toBe('History');
+  }
+  expect(lookup).not.toHaveBeenCalled();
+});
+
+it('looks up a subject by its UUID when the saved context contains the same identifier', async () => {
+  const lookup = vi.fn(async () => 'Mathematics');
+  const name = await resolvePracticeSubjectName({
+    subject_id: subjectId,
+    generation_context: { subject_name: subjectId },
+  }, lookup);
+  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(lookup).toHaveBeenCalledWith(subjectId);
+  expect(isQuantitativeSubject(name)).toBe(true);
+});
+
+it('keeps an unresolved subject usable as prose when the catalogue is offline', async () => {
+  const offline = async () => { throw new Error('Offline'); };
+  expect(await resolvePracticeSubjectName({ subject_id: subjectId }, offline)).toBe('');
 });

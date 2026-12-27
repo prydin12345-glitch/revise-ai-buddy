@@ -14,9 +14,10 @@ def new_page(browser, route="", width=1200):
     page = browser.new_page(viewport={"width": width, "height": 844}, is_mobile=mobile,
                             has_touch=mobile, permissions=["clipboard-read", "clipboard-write"])
     page.set_default_timeout(8000)
+    page.set_default_navigation_timeout(60000)
     page.route("**/*", lambda r: r.continue_() if r.request.url.startswith("http://127.0.0.1:5197/") else r.abort())
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(BASE + route, timeout=60000)
+    page.goto(BASE + route)
     page.locator("[data-field]").first.wait_for()
     return page
 
@@ -105,6 +106,83 @@ def sitting(browser):
     print("PASS exam entry, edit, copy, independent parts, resume, submission, review")
 
 
+def practice_header(page):
+    header = page.locator("header")
+    title = header.locator("h1")
+    indicator = header.get_by_text("Question 1(a)", exact=True)
+    timer = header.get_by_role("timer")
+    menu = header.get_by_role("button", name="Question options")
+    controls = [title, indicator, timer, menu]
+    boxes = []
+    for control in controls:
+        expect(control).to_be_in_viewport(ratio=1)
+        box = control.bounding_box()
+        for prior in boxes:
+            overlap_x = min(box["x"] + box["width"], prior["x"] + prior["width"]) - max(box["x"], prior["x"])
+            overlap_y = min(box["y"] + box["height"], prior["y"] + prior["height"]) - max(box["y"], prior["y"])
+            assert overlap_x <= 0 or overlap_y <= 0, (prior, box)
+        boxes.append(box)
+    assert indicator.evaluate("el => el.scrollWidth <= el.clientWidth")
+    if page.viewport_size["width"] < 640:
+        assert title.evaluate("el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'")
+    print("PASS", page.viewport_size["width"], "px practice title, indicator, timer and menu do not overlap")
+
+
+def practice_layout(browser, width):
+    page = new_page(browser, "?fixture=uuid-math#practice", width)
+    practice_header(page)
+    assert page.evaluate("!!localStorage.subjectLookup")
+    expect(field(page, "a:primary").get_by_label("Working", exact=True)).to_be_visible()
+    final = field(page, "a:final")
+    expect(final.get_by_label("Final answer", exact=True)).to_be_visible()
+    keys(final, "Equation")
+    final.locator("math-field").wait_for()
+    pad = final.get_by_role("group", name="Equation keyboard")
+    hide = pad.get_by_role("button", name="Hide keyboard")
+    tabs = pad.get_by_role("button", name="Greek", exact=True).locator("..")
+    expect(hide).to_be_in_viewport(ratio=1)
+    # Check hit testing before Playwright has a chance to scroll the control into view.
+    assert tabs.evaluate("el => el.scrollLeft === 0")
+    assert hide.evaluate("""el => {
+      const r = el.getBoundingClientRect();
+      return [r.left+1, r.right-1].every(x => el.contains(document.elementFromPoint(x, r.top+r.height/2)));
+    }""")
+    initial_x = hide.bounding_box()["x"]
+    keys(final, "Hide keyboard")
+    expect(pad).to_have_count(0)
+    keys(final, "Equation")
+    tabs.evaluate("el => el.scrollLeft = el.scrollWidth")
+    if width == 393:
+        assert tabs.evaluate("el => el.scrollLeft > 0")
+    keys(final, "Greek")
+    expect(pad.get_by_role("button", name="Greek", exact=True)).to_have_attribute("aria-pressed", "true")
+    keys(final, "alpha")
+    equation(final, r"\alpha")
+    assert hide.bounding_box()["x"] == initial_x
+    expect(hide).to_be_in_viewport(ratio=1)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    keys(final, "Hide keyboard")
+    expect(pad).to_have_count(0)
+    print("PASS", width, "px UUID Maths, pinned close control, Greek input and no page overflow")
+    page.close()
+
+
+def practice_subjects(browser):
+    for fixture, split, looked_up in [
+        ("uuid-history", False, True),
+        ("uuid-short", False, True),
+        ("uuid-context", True, False),
+        ("uuid-missing", False, True),
+    ]:
+        page = new_page(browser, "?fixture=" + fixture + "#practice", 393)
+        assert page.evaluate("!!localStorage.subjectLookup") == looked_up, fixture
+        expect(field(page, "a:final")).to_have_count(int(split))
+        label = "Working" if split else "Your answer"
+        expect(field(page, "a:primary").get_by_label(label, exact=True)).to_be_editable()
+        page.close()
+    print("PASS UUID History, two-mark Maths, saved subject name and missing catalogue fallback")
+
+
 def practice(browser, mobile):
     page = new_page(browser, "#practice", 390 if mobile else 1200)
     work, final = field(page, "a:primary"), field(page, "a:final")
@@ -174,6 +252,9 @@ def external(browser):
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"),args=["--no-sandbox"])
     try:
+        practice_layout(browser, 393)
+        practice_layout(browser, 1200)
+        practice_subjects(browser)
         sitting(browser)
         practice(browser, False)
         practice(browser, True)
