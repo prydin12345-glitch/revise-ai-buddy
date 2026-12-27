@@ -26,7 +26,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { InsertPanel } from "@/components/insert/InsertPanel";
-import { isQuantitativeSubject } from "@/lib/subjectKind";
+import { isQuantitativeSubject, resolvePracticeSubjectName } from "@/lib/subjectKind";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { NuclearEquationInput } from "@/components/nuclear/NuclearEquationInput";
@@ -36,14 +36,10 @@ import {
   extractEquationFromQuestionText,
 } from "@/components/nuclear/nuclear-equation-detector";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import {
   ChevronLeft,
   ChevronRight,
-  Clock,
-  Menu,
-  Flag,
   CheckCircle2,
   XCircle,
   MoreVertical,
@@ -59,7 +55,7 @@ import {
   Lightbulb
 } from "lucide-react";
 import { MathRenderer } from "@/components/MathRenderer";
-import { QuestionOptionsMenu } from "@/components/quiz/QuestionOptionsMenu";
+import PracticeQuizHeader from "@/components/quiz/PracticeQuizHeader";
 import { OnDemandRationaleBox } from "@/components/quiz/OnDemandRationaleBox";
 import { 
   TableGridQuestion, 
@@ -667,7 +663,10 @@ const TakePracticeQuiz = () => {
 
       setQuizTitle(quizSet.set_name);
       setPaperContext(quizSet.generation_context);
-      setQuizSubjectName(String((quizSet as any).subject_name ?? (quizSet as any).subject ?? quizSet.subject_id ?? ""));
+      setQuizSubjectName(await resolvePracticeSubjectName(quizSet, async id => {
+        const { data } = await supabase.from("subjects").select("name").eq("id", id).maybeSingle();
+        return data?.name;
+      }));
       setInsertFigures(Array.isArray((quizSet as any).insert_figures) ? (quizSet as any).insert_figures : []);
       setSubjectColor(quizSet.subject_id || "#3B82F6");
 
@@ -1693,90 +1692,43 @@ const TakePracticeQuiz = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-background w-full">
-      {/* Sticky Header - reorganized layout */}
-      <header className={`sticky top-0 z-50 border-b bg-card/95 backdrop-blur transition-transform duration-300 ${hideNavigation ? '-translate-y-full' : 'translate-y-0'}`}>
-        <div className="flex items-center justify-between h-14 px-4 lg:px-6 w-full">
-          {/* Left: Hamburger + Title */}
-          <div className="flex items-center gap-3 min-w-0 flex-shrink">
-            <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(!sidebarOpen)} className="lg:hidden flex-shrink-0">
-              <Menu className="h-5 w-5" />
-            </Button>
-            <div className="min-w-0"><h1 className="font-semibold text-base lg:text-lg truncate max-w-[200px] lg:max-w-[300px]">{quizTitle}</h1><OcrUnifiedPaperLabel context={paperContext}/></div>
-            {insertFigures.length > 0 && (
-              <Button
-                variant={showFigures ? "default" : "outline"}
-                size="sm"
-                onClick={() => setShowFigures(!showFigures)}
-                className="flex-shrink-0"
-              >
-                {showFigures ? "Questions" : `Figures (${insertFigures.length})`}
-              </Button>
-            )}
-          </div>
-
-          {/* Center: Question number (e.g., "Question 2c") */}
-          <div className="flex items-center gap-4 absolute left-1/2 -translate-x-1/2">
-            <Badge variant="outline" className="text-sm lg:text-base px-3 py-1.5 whitespace-nowrap">
-              Question {currentQuestion.question_number}
-            </Badge>
-            {flaggedQuestions.has(currentQuestion.id) && (
-              <Badge className="gap-1 bg-yellow-500 hover:bg-yellow-600 hidden sm:flex">
-                <Flag className="w-3 h-3" />Flagged
-              </Badge>
-            )}
-          </div>
-
-          {/* Right: Timer + Menu (hidden in review mode) */}
-          <div className="flex items-center gap-2 lg:gap-3 flex-shrink-0">
-            {/* Review Mode Badge */}
-            {isReviewMode && (
-              <Badge variant="secondary" className="bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                Review Mode
-              </Badge>
-            )}
-            {/* Timer - only show when NOT in review mode */}
-            {!isReviewMode && (
-              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-muted text-sm">
-                <Clock className="w-4 h-4" />
-                <span className="font-mono">{formatTime(timeElapsed)}</span>
-              </div>
-            )}
-            {/* Options Menu - only show when NOT in review mode */}
-            {!isReviewMode && (
-              <QuestionOptionsMenu
-                mode="practice"
-                hideNavigation={hideNavigation}
-                onToggleNavigation={toggleHideNavigation}
-                isFlagged={flaggedQuestions.has(currentQuestion.id)}
-                onToggleFlag={toggleFlag}
-                onShowSolution={reviewAdvised ? undefined : () => setWorkedSolutionVisible(!workedSolutionVisible)}
-                solutionVisible={workedSolutionVisible}
-                onQuitAndSave={() => guardNavigation(() => setShowQuitDialog(true))}
-                onSubmitAll={() => guardNavigation(() => setShowSubmitDialog(true))}
-                disabled={currentAnswer.submitted}
-                showProtractor={showProtractor}
-                onToggleProtractor={() => setShowProtractor(prev => !prev)}
-                onRetryQuestion={currentQuestion.response_definition ? undefined : handleRetryQuestion}
-                onRegenerateQuestion={currentQuestion.response_definition ? undefined : handleRegenerateQuestion}
-                onRetryEntireSet={questions.some(q => q.response_definition) ? undefined : () => setShowRetrySetDialog(true)}
-                isRetrying={isRetrying}
-                isRegenerating={isRegenerating}
-              />
-            )}
-          </div>
-        </div>
-
-        {/* Progress bar directly under header */}
-        <div className="px-4 lg:px-6 pb-2">
-          <Progress value={(answeredCount / questions.length) * 100} className="h-2" />
-        </div>
-      </header>
-
-      {hideNavigation && (
-        <Button variant="ghost" size="icon" className="fixed top-4 left-4 z-[60] bg-card shadow-lg" onClick={toggleHideNavigation}>
-          <Menu className="w-5 h-5" />
-        </Button>
-      )}
+      <PracticeQuizHeader
+        quizTitle={quizTitle}
+        paperLabel={<OcrUnifiedPaperLabel context={paperContext} />}
+        figuresButton={insertFigures.length > 0 && (
+          <Button
+            variant={showFigures ? "default" : "outline"}
+            size="sm"
+            onClick={() => setShowFigures(!showFigures)}
+            className="flex-shrink-0"
+          >
+            {showFigures ? "Questions" : `Figures (${insertFigures.length})`}
+          </Button>
+        )}
+        currentQuestionNumber={currentQuestion.question_number}
+        isFlagged={flaggedQuestions.has(currentQuestion.id)}
+        isReviewMode={isReviewMode}
+        elapsedLabel={formatTime(timeElapsed)}
+        answeredCount={answeredCount}
+        totalQuestions={questions.length}
+        sidebarOpen={sidebarOpen}
+        setSidebarOpen={setSidebarOpen}
+        hideNavigation={hideNavigation}
+        toggleHideNavigation={toggleHideNavigation}
+        toggleFlag={toggleFlag}
+        onToggleSolution={reviewAdvised ? undefined : () => setWorkedSolutionVisible(!workedSolutionVisible)}
+        workedSolutionVisible={workedSolutionVisible}
+        onQuitAndSave={() => guardNavigation(() => setShowQuitDialog(true))}
+        onSubmitAll={() => guardNavigation(() => setShowSubmitDialog(true))}
+        isSubmitted={currentAnswer.submitted}
+        showProtractor={showProtractor}
+        onToggleProtractor={() => setShowProtractor(prev => !prev)}
+        onRetryQuestion={currentQuestion.response_definition ? undefined : handleRetryQuestion}
+        onRegenerateQuestion={currentQuestion.response_definition ? undefined : handleRegenerateQuestion}
+        onRetryEntireSet={questions.some(q => q.response_definition) ? undefined : () => setShowRetrySetDialog(true)}
+        isRetrying={isRetrying}
+        isRegenerating={isRegenerating}
+      />
 
       <div className="flex flex-1 w-full">
         {/* Sidebar — Proposal C "Paper Index" */}

@@ -127,18 +127,32 @@ export function MathPad({ field, close }: { field: () => MathfieldElement | unde
       aria-label='Equation keyboard'
       onPointerDown={(e) => e.preventDefault()}
     >
-      <div className='flex items-center gap-1 overflow-x-auto'>
-        {Object.keys(layout).map((t) => (
-          <button
-            type='button'
-            key={t}
-            aria-pressed={tab === t}
-            onClick={() => setTab(t)}
-          >
-            {t}
-          </button>
-        ))}
-        <button type='button' aria-label='Hide keyboard' className='ml-auto' onClick={close}>
+      <div className='flex items-center gap-1'>
+        <div className='flex min-w-0 flex-1 items-center gap-1 overflow-x-auto'>
+          {Object.keys(layout).map((t) => (
+            <button
+              type='button'
+              key={t}
+              aria-pressed={tab === t}
+              onClick={(event) => {
+                setTab(t);
+                event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              }}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+        <button
+          type='button'
+          aria-label='Hide keyboard'
+          className='shrink-0 min-w-9'
+          onClick={(event) => {
+            // The containing equation reopens the pad on clicks inside the field.
+            event.stopPropagation();
+            close();
+          }}
+        >
           <X size={16} />
         </button>
       </div>
