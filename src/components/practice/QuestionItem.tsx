@@ -1,3 +1,4 @@
+import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
 /**
  * QuestionItem - Renders a single question within a grouped question display.
  * Used by TakePracticeQuiz to display multiple sub-questions (e.g., 5a, 5b, 5c) on one page.
@@ -141,6 +142,7 @@ export function QuestionItem({
   isReviewMode = false,
 }: QuestionItemProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const reviewAdvised = hasMarkingWarning(answer.feedback);
 
   const handleTextChange = (newText: string) => {
     onAnswerChange(question.id, { ...answer, answer: newText });
@@ -201,7 +203,7 @@ export function QuestionItem({
               }}
               readOnly={answer.submitted}
               subjectColor={subjectColor}
-              showCorrectAnswers={answer.submitted && !!answer.feedback}
+              showCorrectAnswers={answer.submitted && !!answer.feedback && !reviewAdvised}
               correctAnswers={effectiveCorrectAnswers}
               correctInputs={effectiveCorrectInputs}
               markingData={answer.markingData}
@@ -242,7 +244,7 @@ export function QuestionItem({
             });
           }}
           readOnly={answer.submitted}
-          showCorrectAnswers={answer.submitted && !!answer.feedback}
+          showCorrectAnswers={answer.submitted && !!answer.feedback && !reviewAdvised}
           subjectColor={subjectColor}
         />
       );
@@ -263,7 +265,7 @@ export function QuestionItem({
             });
           }}
           readOnly={answer.submitted}
-          showCorrectAnswers={answer.submitted && !!answer.feedback}
+          showCorrectAnswers={answer.submitted && !!answer.feedback && !reviewAdvised}
           markingData={answer.bearingsMarkingData}
         />
       );
@@ -288,7 +290,7 @@ export function QuestionItem({
             });
           }}
           readOnly={answer.submitted}
-          showCorrectAnswers={answer.submitted && !!answer.feedback}
+          showCorrectAnswers={answer.submitted && !!answer.feedback && !reviewAdvised}
           markingData={answer.graphMarkingData?.perFieldResults ? {
             perFieldResults: answer.graphMarkingData.perFieldResults,
             totalScore: answer.score || 0,
@@ -305,7 +307,7 @@ export function QuestionItem({
       const plottingAnswer = graphData.plottingAnswer;
       
       // Generate expectedCurveSeries for review mode
-      const isInReview = answer.submitted && !!answer.feedback;
+      const isInReview = answer.submitted && !!answer.feedback && !reviewAdvised;
       const expectedCurveSeries: GraphSeries[] = (() => {
         if (!isInReview || !plottingAnswer) return [];
         
@@ -576,7 +578,7 @@ export function QuestionItem({
         <MathRenderer content={question.question_text} hasMath={question.has_math} />
       </div>
 
-      <AssessmentBiologyFigure question={question} solutionsReleased={answer?.submitted && typeof answer?.score === 'number' && !!question.correct_answer && (workedSolutionVisible || isReviewMode)} />
+      <AssessmentBiologyFigure question={question} solutionsReleased={!reviewAdvised && answer?.submitted && typeof answer?.score === 'number' && !!question.correct_answer && (workedSolutionVisible || isReviewMode)} />
 
       <MathsFigurePanel
         questionText={question.question_text ?? ''}
@@ -625,15 +627,15 @@ export function QuestionItem({
         <Card className="border-l-4" style={{ borderLeftColor: (answer.score || 0) === question.marks ? 'hsl(var(--success))' : (answer.score || 0) > 0 ? 'hsl(var(--warning))' : 'hsl(var(--destructive))' }}>
           <CardContent className="p-4 space-y-3">
             <div className="flex items-center gap-3">
-              <span className="font-semibold text-base">{answer.score?.toFixed(1)} / {question.marks} marks</span>
+              <span className="font-semibold text-base">{answer.score ?? "—"} / {question.marks} marks</span>
             </div>
             <div className="border-t pt-3">
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">Feedback</p>
               <div className="text-sm leading-relaxed">
-                <MathRenderer content={answer.feedback || ""} />
+                <MarkingFeedback text={answer.feedback || ""} maths />
               </div>
             </div>
-            {workedSolutionVisible && question.worked_solution && (
+            {workedSolutionVisible && !reviewAdvised && question.worked_solution && (
               <div className="mt-3 pt-3 border-t">
                 <div className="flex items-center gap-2 mb-2">
                   <CheckCircle2 className="w-4 h-4 text-green-600" />

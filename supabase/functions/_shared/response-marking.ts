@@ -1,3 +1,4 @@
+import { sumMarks } from './mark-total.ts';
 import { parseResponseDefinition, parseResponseEnvelope, parsePrivateResponseKey, type ResponseDefinition, type ResponseEnvelope, type PrivateResponseKey } from './response-contract.ts';
 import { markingLabels } from './profile-language.ts';
 
@@ -74,7 +75,7 @@ export async function markResponse(input: {
       Object.assign(units.find(unit => unit.unitId === result.unitId)!, { score: result.score, feedback: result.feedback });
     }
   }
-  const score = units.reduce((sum, unit) => sum + unit.score, 0);
+  const score = sumMarks(units.map(unit => unit.score));
   return { version: 1, definitionRevision: definition.revision, score, maxMarks: key.maxMarks, isCorrect: score === key.maxMarks, feedback: `${score}/${key.maxMarks} ${labels.points}.`, units };
 }
 

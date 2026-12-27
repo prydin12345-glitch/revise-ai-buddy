@@ -1,3 +1,4 @@
+import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
 import { PaperLanguageResult, type LanguageResult } from "@/components/exams/PaperLanguageResult";
 import {ResponseReview} from '@/components/responses/ResponseReview';
 import {ResponseResources} from '@/components/responses/ResponseResources';
@@ -314,7 +315,7 @@ const StudentExamReview = () => {
                   </div>}
 
                   {/* Correct Answer (for MCQ/short answer) */}
-                  {!notSelected && question.correctAnswer && (
+                  {!notSelected && !hasMarkingWarning(answer?.feedback) && question.correctAnswer && (
                     <div>
                       <p className="text-sm font-medium text-muted-foreground mb-1">Correct Answer</p>
                       <div className="p-3 rounded-md bg-green-500/10 border border-green-500/20">
@@ -329,7 +330,7 @@ const StudentExamReview = () => {
                     <div>
                       <p className="text-sm font-medium text-muted-foreground mb-1">AI Feedback</p>
                       <div className="p-3 rounded-md bg-blue-500/10 border border-blue-500/20">
-                        <p className="text-sm whitespace-pre-wrap">{answer.feedback}</p>
+                        <MarkingFeedback text={answer.feedback} />
                       </div>
                     </div>
                   )}

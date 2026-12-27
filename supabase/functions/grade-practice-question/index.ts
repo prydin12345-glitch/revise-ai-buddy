@@ -1,4 +1,4 @@
-import { markingLabels, profileLanguage, profileMarkingFetch, useCurriculumStyle } from '../_shared/profile-language.ts';
+import { markingLabels, profileLanguage, profileMarkingFetch } from '../_shared/profile-language.ts';
 import {paperPlanForAttempt} from '../_shared/course-selection.ts';
 import {loadResponseContracts,gradePracticeResponse} from '../_shared/response-service.ts';
 import {responseResources} from '../_shared/response-resources.ts';
@@ -6,17 +6,29 @@ import {responseRubricMarker} from '../_shared/response-rubric.ts';
 import {logAIUsage} from '../_shared/usage-logger.ts';
 import {ExamRequestError} from '../_shared/exam-access.ts';
 import {OCR_ALEVEL_BIOLOGY_ID,EDEXCEL_ALEVEL_BIOLOGY_B_ID} from '../_shared/assessment-tier.ts';
+import { markedFeedback, markingFields, markingGuidance, readMarkingCall } from '../_shared/marking-guidance.ts';
 import {validatedGrade} from '../_shared/marking-result.ts';
 import {assertBiologyPractice} from '../_shared/biology-practice.ts';
 import {markSingleChoice} from '../_shared/single-choice-marking.ts';
 import {usesPhysicsGenerationContract} from '../_shared/physics-generation-policy.ts';
 import { biologyMarkingInstructions, biologyQuestionResourceContext } from '../_shared/biology-marking.ts';
-import { AQA_ALEVEL_BIOLOGY_ID } from '../_shared/assessment-tier.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { markSketch, type GraphPoint, type KeyFeatures, evaluateFormulaAtX } from "../_shared/math-engine.ts";
-import { sanitiseFeedback, FEEDBACK_FORMATTING_RULE, MARKING_QUALITY_RULES } from "../_shared/sanitise-feedback.ts";
+import { FEEDBACK_FORMATTING_RULE, MARKING_QUALITY_RULES } from "../_shared/sanitise-feedback.ts";
 import { enforceRateLimit, rateLimitResponse } from "../_shared/rate-limiter.ts";
+
+/** Saved table answers are exact entries or explicit aliases. Reject partial
+ * words and numeric prefixes rather than guessing an unrecorded tolerance. */
+function matchesSavedCell(actual: unknown, expected: unknown, numeric: boolean): boolean {
+  const normalize = (v: unknown) => typeof v === 'string' || typeof v === 'number'
+    ? String(v).trim().replace(/\s+/g, ' ').toLowerCase() : '';
+  const a = normalize(actual), b = normalize(expected);
+  if (!a || !b) return false;
+  if (!numeric) return a === b;
+  const number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/;
+  return number.test(a) && number.test(b) && Number.isFinite(Number(a)) && Number(a) === Number(b);
+}
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -62,7 +74,7 @@ serve(async (req) => {
     }
     // ───────────────────────────────────────────────────────────────────
 
-    const { questionId, setId, answerText, normalizedAnswer, workingOut, responseRevision } = await req.json();
+    const { questionId, setId, answerText, workingOut, responseRevision } = await req.json();
 
     // Subject-aware marking: fetch the set's subject so English isn't graded
     // by a "mathematics tutor" persona (the root of pedantic retrieval
@@ -76,15 +88,12 @@ serve(async (req) => {
     const gradeSubject = String(plan?.profileIdentity?.subject ?? gradeSet.subject_id ?? '');
     const language = profileLanguage(plan?.profileIdentity);
     const labels = markingLabels(language);
-    const useSavedStyle = useCurriculumStyle(plan?.profileIdentity);
     if (isProfileTemplate) {
       if (!plan) throw new Error('Profile MCQ marking requires the protected saved template.');
       biologyMarkingInstructions(gradeSet.generation_context);
     }
     const isPearsonBiologyB = gradeSet.generation_context?.course_id === EDEXCEL_ALEVEL_BIOLOGY_B_ID;
-    const isAlevelBiology = gradeSet.generation_context?.course_id === AQA_ALEVEL_BIOLOGY_ID;
     const isOcrAlevelBiology = gradeSet.generation_context?.course_id === OCR_ALEVEL_BIOLOGY_ID;
-    const isHumanitiesMarking = /english|literature|history|religio|sociolog|politics|philosoph/i.test(gradeSubject);
 
     // Fetch question details
     const { data: question, error: questionError } = await supabase
@@ -117,7 +126,7 @@ serve(async (req) => {
         return response;
       };
       const result = await gradePracticeResponse(rateLimitClient,user.id,responseContract,question,responseRevision,
-        responseRubricMarker(question,responseResources(question,responseContract.definition),Deno.env.get('LOVABLE_API_KEY'),profileMarkingFetch(paidFetch, plan)), language);
+        responseRubricMarker(question,responseResources(question,responseContract.definition),Deno.env.get('LOVABLE_API_KEY'),profileMarkingFetch(paidFetch, plan), language), language);
       return new Response(JSON.stringify({...result,responseResult:result}),{headers:{...corsHeaders,'Content-Type':'application/json'}});
     }
 
@@ -127,7 +136,9 @@ serve(async (req) => {
     if((isNewPhysics||isProfileTemplate||isOcrAlevelBiology||isPearsonBiologyB)&&question.question_type==='mcq'){
       biologyMarkingInstructions(gradeSet.generation_context);
       if(Number(question.marks)!==1)throw new Error('Single-select MCQ mark allocation is invalid.');
-      const result=markSingleChoice(question,answerText,language);
+      const part = plan?.parts.find(p => p.questionNumber === question.question_number);
+      const binary = part?.responseType === 'mcq_single' && part.mcqStyle === 'true_false';
+      const result=markSingleChoice(question,answerText,language,binary);
       const {error:saveError}=await supabase.from('practice_question_answers').upsert({
         user_id:user.id,set_id:setId,question_id:questionId,answer_text:answerText||'',working_out:workingOut,
         score:result.score,is_correct:result.isCorrect,feedback:result.feedback,
@@ -1096,15 +1107,19 @@ serve(async (req) => {
       }
     }
 
-    // If we have a bearings result, save and return
-    if (bearingsResult) {
-      await supabase.from('practice_question_answers').upsert({
+    // Keep each deterministic interaction's own partial-credit rules.
+    const interactive = bearingsResult ?? graphResult;
+    if (interactive) {
+      if (!Number.isFinite(interactive.score) || interactive.score < 0 || interactive.score > question.marks)
+        throw Error('Invalid interactive score');
+      const { error: saveError } = await supabase.from('practice_question_answers').upsert({
         user_id: user.id, set_id: setId, question_id: questionId,
         answer_text: answerText || '', working_out: workingOut,
-        score: bearingsResult.score, is_correct: bearingsResult.isCorrect,
-        feedback: bearingsResult.feedback, submitted_at: new Date().toISOString(), updated_at: new Date().toISOString()
+        score: interactive.score, is_correct: interactive.isCorrect,
+        feedback: interactive.feedback, submitted_at: new Date().toISOString(), updated_at: new Date().toISOString()
       }, { onConflict: 'user_id,question_id' });
       
+      if (saveError) throw saveError;
       const { data: allAnswers } = await supabase.from('practice_question_answers').select('is_correct').eq('user_id', user.id).eq('set_id', setId);
       await supabase.from('practice_set_progress').upsert({
         user_id: user.id, set_id: setId,
@@ -1114,34 +1129,11 @@ serve(async (req) => {
       }, { onConflict: 'user_id,set_id' });
       
       return new Response(JSON.stringify({
-        score: bearingsResult.score, feedback: bearingsResult.feedback,
-        isCorrect: bearingsResult.isCorrect, markingData: bearingsResult.markingData
+        score: interactive.score, feedback: interactive.feedback,
+        isCorrect: interactive.isCorrect, markingData: interactive.markingData
       }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
-    // If we have a graph result, save and return
-    if (graphResult) {
-      await supabase.from('practice_question_answers').upsert({
-        user_id: user.id, set_id: setId, question_id: questionId,
-        answer_text: answerText || '', working_out: workingOut,
-        score: graphResult.score, is_correct: graphResult.isCorrect,
-        feedback: graphResult.feedback, submitted_at: new Date().toISOString(), updated_at: new Date().toISOString()
-      }, { onConflict: 'user_id,question_id' });
-      
-      const { data: allAnswers } = await supabase.from('practice_question_answers').select('is_correct').eq('user_id', user.id).eq('set_id', setId);
-      await supabase.from('practice_set_progress').upsert({
-        user_id: user.id, set_id: setId,
-        questions_attempted: allAnswers?.length || 0,
-        questions_correct: allAnswers?.filter((a: any) => a.is_correct).length || 0,
-        last_accessed_at: new Date().toISOString(), updated_at: new Date().toISOString()
-      }, { onConflict: 'user_id,set_id' });
-      
-      return new Response(JSON.stringify({
-        score: graphResult.score, feedback: graphResult.feedback,
-        isCorrect: graphResult.isCorrect, markingData: graphResult.markingData
-      }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
-    }
-    
     if (isTableGrid && answerText) {
       try {
         const parsed = JSON.parse(answerText);
@@ -1266,23 +1258,18 @@ serve(async (req) => {
           console.log('[table-grading] Detected tableType:', tableType, 'columnKinds:', columnKinds);
           
           // Handle TEXT_ENTRY and NUMERIC_ENTRY tables
-          if ((tableType === 'text_entry' || tableType === 'numeric_entry') || 
-              (Object.keys(studentInputs).length > 0 && Object.keys(studentAnswers).length === 0)) {
-            console.log('[table-grading] Grading as input table. studentInputs:', studentInputs);
-            
-            // Count filled cells and grade
-            const rowIds = Object.keys(studentInputs);
-            const totalRows = rowIds.length || Object.keys(correctInputs || {}).length || 1;
-            const marksPerRow = question.marks / Math.max(totalRows, 1);
+          if (correctInputs && Object.keys(correctInputs).length) {
+            const rowIds = Object.keys(correctInputs);
+            const marksPerRow = question.marks / rowIds.length;
             let totalScore = 0;
             const rowResults: Record<string, { correct: boolean; earned: number; max: number; details: string; status: 'correct' | 'incorrect' | 'missed' | 'partial' }> = {};
             const feedbackLines: string[] = [];
-            const allRowIds = new Set([...Object.keys(studentInputs), ...Object.keys(correctInputs || {})]);
+            const allRowIds = new Set(rowIds);
             
             for (const rowId of allRowIds) {
               const studentRowInputs = studentInputs[rowId] || {};
               const correctRowInputs = correctInputs?.[rowId] || {};
-              const colIndices = new Set([...Object.keys(studentRowInputs), ...Object.keys(correctRowInputs)]);
+              const colIndices = Object.keys(correctRowInputs);
               
               let cellsCorrect = 0;
               let cellsTotal = Object.keys(correctRowInputs).length || 1;
@@ -1296,44 +1283,8 @@ serve(async (req) => {
                 if (studentVal !== undefined && studentVal !== '' && studentVal !== null) {
                   hasAnyAnswer = true;
                   
-                  // Normalize student answer
-                  const normalizedStudent = String(studentVal).trim().toLowerCase().replace(/\s+/g, ' ');
-                  
-                  if (tableType === 'numeric_entry') {
-                    // Numeric comparison with tolerance
-                    const numStudent = parseFloat(String(studentVal));
-                    const numCorrect = parseFloat(String(correctVal));
-                    const tolerance = 0.01; // 1% tolerance
-                    if (!isNaN(numStudent) && !isNaN(numCorrect)) {
-                      if (Math.abs(numStudent - numCorrect) <= Math.abs(numCorrect * tolerance) || 
-                          Math.abs(numStudent - numCorrect) < 0.001) {
-                        cellsCorrect++;
-                      }
-                    }
-                  } else {
-                    // Text comparison (case-insensitive) - support array of acceptable answers
-                    let isCorrect = false;
-                    
-                    if (Array.isArray(correctVal)) {
-                      // correctVal is an array of acceptable synonyms
-                      isCorrect = correctVal.some((acceptable: string) => {
-                        const normalizedAcceptable = String(acceptable).trim().toLowerCase().replace(/\s+/g, ' ');
-                        return normalizedStudent === normalizedAcceptable || 
-                               normalizedStudent.includes(normalizedAcceptable) ||
-                               normalizedAcceptable.includes(normalizedStudent);
-                      });
-                    } else if (correctVal) {
-                      // Single correct value
-                      const normalizedCorrect = String(correctVal).trim().toLowerCase().replace(/\s+/g, ' ');
-                      isCorrect = normalizedStudent === normalizedCorrect ||
-                                  normalizedStudent.includes(normalizedCorrect) ||
-                                  normalizedCorrect.includes(normalizedStudent);
-                    }
-                    
-                    if (isCorrect) {
-                      cellsCorrect++;
-                    }
-                  }
+                  const accepted = Array.isArray(correctVal) ? correctVal : [correctVal];
+                  if (accepted.some(value => matchesSavedCell(studentVal, value, tableType === 'numeric_entry'))) cellsCorrect++;
                 }
               }
               
@@ -1390,9 +1341,9 @@ serve(async (req) => {
             const sanitizedAnswers: Record<string, number[]> = {};
             for (const [rowId, selections] of Object.entries(studentAnswers)) {
               if (tableType === 'tf_single' || tableType === 'grid_single') {
-                sanitizedAnswers[rowId] = selections.length > 0 ? [selections[0]] : [];
+                sanitizedAnswers[rowId] = selections.length === 1 ? selections : [];
               } else {
-                sanitizedAnswers[rowId] = selections;
+                sanitizedAnswers[rowId] = [...new Set(selections)];
               }
             }
             
@@ -1476,6 +1427,8 @@ serve(async (req) => {
     
     // If we have a deterministic table grid result, use it directly
     if (tableGridResult) {
+      if (!Number.isFinite(tableGridResult.score) || tableGridResult.score < 0 || tableGridResult.score > question.marks)
+        throw Error('Invalid table score');
       // Save answer to database
       const { error: saveError } = await supabase
         .from('practice_question_answers')
@@ -1537,78 +1490,22 @@ serve(async (req) => {
       );
     }
 
-    // Use normalized answer for grading (Unicode math symbols converted to plain text)
-    // Fall back to original answerText if no normalized version provided
-    const answerForGrading = normalizedAnswer || answerText || '(No answer provided)';
-    
-    // Also include original answer with Unicode symbols for context
-    const displayAnswer = answerText || '(No answer provided)';
-
-    // Prepare grading prompt
-    const systemPrompt = useSavedStyle
-      ? 'Grade this saved practice question against its private answer and rubric. Explain the awarded score directly to the student, with precise mathematical notation where relevant.' + FEEDBACK_FORMATTING_RULE + MARKING_QUALITY_RULES
-      : `${isPearsonBiologyB ? `You are a Pearson Edexcel A Level Biology B 9BI0/01 examiner. Use saved point/method schemes for ordinary responses and Pearson best-fit contextual knowledge, application and reasoning levels for six-mark extended responses.` : isOcrAlevelBiology ? `You are an OCR A-level Biology A ${gradeSet.generation_context?.component_code} examiner. Use the saved task-specific key: OCR best-fit science/communication levels for six-mark extended responses, capped points for other written parts.` : isAlevelBiology ? `You are an AQA A-level Biology examiner grading this saved Paper ${gradeSet.generation_context?.paper_id==='paper_2'?'2':'1'} practice task against its private point-based key.` : isHumanitiesMarking
-      ? `You are an experienced ${gradeSubject || 'humanities'} examiner grading student work with levels-based mark schemes.`
-      : 'You are a supportive mathematics tutor grading student work.'} Your role is to:
-- Award partial credit generously for correct methods, even if the final answer is wrong
-- Provide constructive, encouraging feedback that addresses the student directly ("You")
-- Format LaTeX expressions clearly and include decimal equivalents where helpful
-- Explain what was done correctly and what needs adjustment
-- Use a warm, educational tone - never harsh or discouraging
-
-IMPORTANT: The student's answer may be provided in LaTeX format. Interpret LaTeX notation correctly:
-- \\frac{a}{b} means a/b (fraction)
-- ^{n} means "to the power of n"
-- \\sqrt{x} means square root of x
-- \\pi means π (pi)
-- \\theta means θ (theta)
-- \\sin, \\cos, \\tan are trigonometric functions
-
-FEEDBACK TONE GUIDELINES:
-- Full marks (100%): "Excellent! Your answer is completely correct."
-- High partial marks (70-99%): "Great work! You're on the right track. [explain minor issue]"
-- Medium partial marks (40-69%): "Good effort! You've got the main idea. [guide to completion]"
-- Low partial marks (1-39%): "You've made a good start. [explain correct approach]"
-- Zero marks: "Let's try a different approach. [guide toward solution without giving answer]"
-
-NEVER use: "Incorrect", "Wrong", "You failed", "This is incorrect"
-ALWAYS use: "Almost there", "Good effort", "Let's refine this", "You're close"
-
-For mathematical expressions in feedback:
-- Render LaTeX when appropriate but also provide decimal/simplified forms
-- Example: "x = π/6 (or 0.524 radians)"
-- Include brief explanations like "These values satisfy the equation within 0 ≤ x < 2π"
-${FEEDBACK_FORMATTING_RULE}${MARKING_QUALITY_RULES}`;
-
-    const markingRules = useSavedStyle ? '' : `
-
-MARK-FIRST DISCIPLINE (MANDATORY):
-1. ${isPearsonBiologyB ? "Decide the capped mark FIRST against the saved task-specific Pearson scheme; do not count isolated facts as automatic top level." : isOcrAlevelBiology ? "Decide the mark FIRST using the saved key. For a six-mark extended response, scientific content selects the best-fit level and communication selects the mark within it. Other parts use marking points and caps." : isAlevelBiology ? "Decide the mark FIRST against the task's individual marking points and cap, then justify it. Do not invent level descriptors." : 'Decide the mark FIRST against the level descriptors, THEN write feedback that justifies exactly that mark. Never write feedback and then pick a mark to match its tone.'}
-2. ${isPearsonBiologyB ? "Explain credited knowledge, contextual evidence and linked reasoning. Do not invent writing penalties or grade caps." : isOcrAlevelBiology ? "ALIGNMENT: feedback explains the credited science and reasoning. Do not invent level caps, automatic fact counts or separate writing penalties." : isAlevelBiology ? 'ALIGNMENT: feedback must explain the points credited and missed. Never apply an invented grade or level cap.' : 'ALIGNMENT: mark and feedback must agree mathematically. If your feedback identifies a fundamental misreading of the text or task, the mark MUST fall in the lower half of the levels — never award a top-level mark alongside a critique of core understanding.'}
-3. RETRIEVAL LENIENCY: for list/identify/retrieval questions, accept any paraphrase that preserves a correct point's meaning. Only demand exact wording when the question explicitly asks for a quotation.${isHumanitiesMarking ? `
-
-ENGLISH/HUMANITIES LEVEL BANDS (levels-based, not point-counting):
-- 8-mark analysis: Level 4 (7-8) perceptive & detailed; Level 3 (5-6) clear & relevant; Level 2 (3-4) some understanding; Level 1 (1-2) simple/limited.
-- 15-20 mark evaluation: the top level requires a perceptive, developed, well-supported judgement; a response built on a misreading of the text is capped at the second level from the bottom regardless of writing quality.
-- Extended writing (e.g. 40 marks): judge content & organisation (about 60% of the marks) and technical accuracy (about 40%) separately, then sum.
-- Interpret the tool fields as: method_marks = analysis/interpretation quality; accuracy_marks = technical accuracy and precision of textual support.` : ''}`;
-
-
-    const userPrompt = `Question: ${question.question_text}
-
-Correct Answer: ${question.correct_answer || 'See worked solution'}
-
-Student's Answer: ${answerForGrading}
-
-${workingOut ? `Student's Working:\n${workingOut}` : ''}
-
-Total Marks Available: ${question.marks}
-
-Grade this answer and provide detailed, constructive feedback. ${useSavedStyle ? 'Award partial credit according to the supplied rubric.' : `Award partial marks for:
-- Method marks: Correct approach, setup, and working (even if answer is wrong)
-- Accuracy marks: Correct final answer and precision`}
-
-Return your grading using the grade_practice_answer function.`;
+    // Grade the original saved response. A client-supplied normalization must
+    // never replace the work the student actually submitted.
+    // Practice may store the headline and the mark allocation separately.
+    const scheme = [...new Set([question.correct_answer, question.worked_solution]
+      .map(value => value?.trim()).filter(Boolean))].join('\n');
+    const policy = markingGuidance({ ...question, correct_answer: scheme });
+    const systemPrompt = [
+      'Grade this practice response. Interpret Unicode and LaTeX literally. Accept meaning-preserving paraphrases where exact wording is not assessed.',
+      FEEDBACK_FORMATTING_RULE, MARKING_QUALITY_RULES,
+      biologyMarkingInstructions(gradeSet.generation_context), policy.instructions,
+    ].join('\n');
+    const userPrompt = JSON.stringify({
+      subject: gradeSubject, question: question.question_text, latex: question.question_latex,
+      referenceKey: scheme, options: question.options, marks: question.marks,
+      studentWork: { answer: answerText ?? '', working: workingOut ?? '' },
+    });
 
     // Call Lovable AI with function calling
     const markingFetch = profileMarkingFetch(fetch, plan);
@@ -1621,7 +1518,7 @@ Return your grading using the grade_practice_answer function.`;
       body: JSON.stringify({
         model: 'google/gemini-2.5-flash',
         messages: [
-          { role: 'system', content: systemPrompt + markingRules + '\n' + biologyMarkingInstructions(gradeSet.generation_context) },
+          { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt + biologyQuestionResourceContext(gradeSet.generation_context, question, {guided:!isOcrAlevelBiology&&!isPearsonBiologyB}) }
         ],
         tools: [{
@@ -1631,28 +1528,7 @@ Return your grading using the grade_practice_answer function.`;
             description: 'Grade a student practice answer with partial marking',
             parameters: {
               type: 'object',
-              properties: {
-                score: {
-                  type: 'number',
-                  description: 'Total score awarded (0 to question.marks)'
-                },
-                method_marks: {
-                  type: 'number',
-                  description: 'Marks for correct method/approach'
-                },
-                accuracy_marks: {
-                  type: 'number',
-                  description: 'Marks for correct final answer'
-                },
-                feedback: {
-                  type: 'string',
-                  description: 'Constructive, encouraging feedback for the student. Include what they did well and what to improve. Format LaTeX with decimal equivalents.'
-                },
-                is_correct: {
-                  type: 'boolean',
-                  description: 'True if answer is fully correct (score === marks)'
-                }
-              },
+              properties: markingFields(question.marks, policy.increment, true),
               required: ['score', 'feedback', 'is_correct'],
               additionalProperties: false
             }
@@ -1672,21 +1548,9 @@ Return your grading using the grade_practice_answer function.`;
       throw new Error(`AI grading failed: ${aiResponse.status}`);
     }
 
-    const aiData = await aiResponse.json();
-    const toolCall = aiData.choices?.[0]?.message?.tool_calls?.[0];
-    
-    if (!toolCall) {
-      throw new Error('No grading result from AI');
-    }
-
-    const gradingResult = JSON.parse(toolCall.function.arguments);
-    if(isOcrUnifiedBiology||isPearsonBiologyB){
-      const checked=validatedGrade({...gradingResult,isCorrect:gradingResult.is_correct,
-        ...(gradingResult.method_marks==null?{}:{methodMarks:gradingResult.method_marks}),
-        ...(gradingResult.accuracy_marks==null?{}:{accuracyMarks:gradingResult.accuracy_marks})},Number(question.marks));
-      gradingResult.score=checked.score;gradingResult.is_correct=checked.isCorrect;
-    }
-    gradingResult.feedback = sanitiseFeedback(gradingResult.feedback);
+    const raw = readMarkingCall(await aiResponse.json(), 'grade_practice_answer');
+    const gradingResult = validatedGrade(raw, question.marks, { scheme, increment: policy.increment });
+    const feedback = markedFeedback(gradingResult, question.marks, scheme, language, policy.audit);
 
     // Save answer to database (with both latex and text)
     const { error: saveError } = await supabase
@@ -1698,10 +1562,10 @@ Return your grading using the grade_practice_answer function.`;
         answer_text: answerText || '',
         working_out: workingOut,
         score: gradingResult.score,
-        method_marks: gradingResult.method_marks || null,
-        accuracy_marks: gradingResult.accuracy_marks || null,
-        is_correct: gradingResult.is_correct,
-        feedback: gradingResult.feedback,
+        method_marks: gradingResult.methodMarks ?? null,
+        accuracy_marks: gradingResult.accuracyMarks ?? null,
+        is_correct: gradingResult.isCorrect,
+        feedback,
         submitted_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       }, {
@@ -1745,10 +1609,10 @@ Return your grading using the grade_practice_answer function.`;
     return new Response(
       JSON.stringify({
         score: gradingResult.score,
-        methodMarks: gradingResult.method_marks,
-        accuracyMarks: gradingResult.accuracy_marks,
-        feedback: gradingResult.feedback,
-        isCorrect: gradingResult.is_correct
+        methodMarks: gradingResult.methodMarks,
+        accuracyMarks: gradingResult.accuracyMarks,
+        feedback,
+        isCorrect: gradingResult.isCorrect
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

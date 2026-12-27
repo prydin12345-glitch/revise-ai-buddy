@@ -127,3 +127,36 @@ it.each(["student", "tutor", "hidden"])("shows the awarded total and language we
     review.submission = original;
   }
 });
+
+it.each(["student", "tutor", "hidden"])("retains fractional awards and releases scheme warnings only with marks for %s", async viewer => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const { submission, existingAnswers, questions } = review;
+  const warning = "Review advised. The mark scheme may be inconsistent.";
+  try {
+    review.scoresHidden = viewer === "hidden";
+    review.submission = { ...submission, total_score: 87.25 };
+    review.questions = questions.map(q => q.id === "q4" ? { ...q, correct_answer: "Old, suspect key" } : q);
+    review.existingAnswers = existingAnswers.map(a => a.question_id === "q4"
+      ? { ...a, score: 3.25, feedback: "⚠ [Examly] " + warning + "\n\nA valid alternative method." }
+      : a.question_id === "q3" ? { ...a, feedback: "⚠ [Examly] Unselected issue\n\nDo not release." } : a);
+    render(<MemoryRouter initialEntries={["/exam/paper/learner"]}><Routes>
+      <Route path="/exam/:examId/:studentId" element={viewer === "tutor" ? <StudentExamReview /> : <ExamReview />} />
+    </Routes></MemoryRouter>);
+    if (review.scoresHidden) {
+      expect(await screen.findByText("Scores Hidden")).toBeVisible();
+      expect(screen.queryByText("87.25/120")).toBeNull();
+      expect(screen.queryByText("3.25/36")).toBeNull();
+      expect(screen.queryByText(warning)).toBeNull();
+      expect(screen.queryByText("A valid alternative method.")).toBeNull();
+    } else {
+      expect(await screen.findByText("87.25/120")).toBeInTheDocument();
+      expect(screen.getByText(viewer === "tutor" ? "3.25/36 marks" : "3.25/36")).toBeVisible();
+      expect(screen.getByText(warning)).toBeVisible();
+      expect(screen.getByText("A valid alternative method.")).toBeVisible();
+      if (viewer === "student") expect(screen.getByTitle("Score: 3.25/36")).toBeInTheDocument();
+    }
+    expect(screen.queryByText(/Unselected issue|Old, suspect key/)).toBeNull();
+  } finally {
+    Object.assign(review, { submission, existingAnswers, questions });
+  }
+});

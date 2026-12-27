@@ -40,7 +40,7 @@ export function profileMarkingFetch(fetcher: typeof fetch, plan?: PaperPlan | nu
     if (typeof system?.content !== "string") throw Error("Missing marking instructions.");
     if (language && !system.content.includes(language)) system.content += "\n" + language;
     if (!system.content.includes("SAVED TEMPLATE SCOPE (server-owned)")) system.content += "\n" + scopeText;
-    system.content += "\nApply the supplied key, rubric and mark caps. Translate all feedback, including examples and direct forms of address, into the saved assessment language. Do not invent grading bands, bonuses or penalties.";
+    system.content += "\nUse the supplied rubric and mark caps. Check the key independently against the task. Translate all feedback, including examples and direct forms of address, into the saved assessment language. Do not invent grading bands, bonuses or penalties.";
     return fetcher(url, { ...init, body: JSON.stringify(body) });
   };
 }

@@ -1,3 +1,4 @@
+import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
 import { useState, useEffect, useMemo, useRef, useCallback, type KeyboardEvent } from 'react';
 import { Loader2, MessageSquare, ChevronDown, Sparkles, ArrowDown } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
@@ -100,10 +101,10 @@ export const ExamReviewPanel = ({
 
         if (data) {
           const mapped = data
-            .filter((a: any) => a.exam_questions)
+            .filter((a: any) => a.exam_questions && a.score != null)
             .map((a: any) => {
               const q = a.exam_questions;
-              const awarded = Number(a.score ?? 0);
+              const awarded = Number(a.score);
               const total = Number(q.marks ?? 1);
               const numStr = String(q.question_number ?? '0');
               const numSort = parseFloat(numStr.replace(/[^0-9.]/g, '')) || 0;
@@ -113,7 +114,7 @@ export const ExamReviewPanel = ({
                 questionNumberSort: numSort,
                 questionText: q.question_text ?? '',
                 studentAnswer: a.answer_text ?? '',
-                correctAnswer: q.correct_answer ?? q.rationale ?? '',
+                correctAnswer: hasMarkingWarning(a.feedback) ? '' : q.correct_answer ?? q.rationale ?? '',
                 score: awarded,
                 totalMarks: total,
                 isCorrect: a.is_correct === true || awarded >= total,
@@ -387,7 +388,7 @@ export const ExamReviewPanel = ({
                       </div>
 
                       {/* Mark scheme — only if marks lost */}
-                      {s !== 'correct' && (
+                      {s !== 'correct' && !hasMarkingWarning(q.feedback) && (
                         <div>
                           <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-success mb-1.5">
                             Mark scheme
@@ -406,7 +407,7 @@ export const ExamReviewPanel = ({
                           </div>
                           <div className="border border-dashed border-border rounded-md px-3 py-2 text-[13px] text-foreground/85 leading-snug flex items-start gap-2">
                             <Sparkles className="w-3.5 h-3.5 text-primary flex-shrink-0 mt-0.5" />
-                            <span>{q.feedback}</span>
+                            <MarkingFeedback text={q.feedback} />
                           </div>
                         </div>
                       )}

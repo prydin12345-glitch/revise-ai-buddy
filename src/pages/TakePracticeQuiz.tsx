@@ -1,3 +1,5 @@
+import { sumMarks } from "@/lib/mark-total";
+import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
 import {OcrUnifiedPaperLabel} from '@/components/exams/OcrUnifiedPaperLabel';
 import { practiceRecoveryKey } from "@/lib/setup-draft";
 import {useResponseDrafts} from '@/hooks/useResponseDrafts';
@@ -53,7 +55,7 @@ import {
   Lightbulb
 } from "lucide-react";
 import { MathRenderer } from "@/components/MathRenderer";
-import { MathInsertKeypad, normalizeUnicodeForGrading } from "@/components/quiz/MathInsertKeypad";
+import { MathInsertKeypad } from "@/components/quiz/MathInsertKeypad";
 import { useTextareaInsert } from "@/hooks/useTextareaInsert";
 import { QuestionOptionsMenu } from "@/components/quiz/QuestionOptionsMenu";
 import { OnDemandRationaleBox } from "@/components/quiz/OnDemandRationaleBox";
@@ -904,8 +906,8 @@ const TakePracticeQuiz = () => {
             workingOut: isDrawing ? ans.answer_text : (ans.working_out || ''),
             submitted: !isDrawing && ans.score !== null && ans.submitted_at !== null,
             score: ans.score === null ? undefined : Number(ans.score),
-            methodMarks: ans.method_marks ? Number(ans.method_marks) : undefined,
-            accuracyMarks: ans.accuracy_marks ? Number(ans.accuracy_marks) : undefined,
+            methodMarks: ans.method_marks != null ? Number(ans.method_marks) : undefined,
+            accuracyMarks: ans.accuracy_marks != null ? Number(ans.accuracy_marks) : undefined,
             feedback: ans.feedback ? ans.feedback.replace(/<!--MARKING_DATA:.*?-->/g, '') : "",
             isCorrect: ans.is_correct || false,
             tableGridAnswers,
@@ -1052,7 +1054,7 @@ const TakePracticeQuiz = () => {
     if(!session || session.completeness()==='empty')throw new Error('Please provide an answer.');
     await structuredDrafts.flush(question.id);
     const {data,error}=await supabase.functions.invoke('grade-practice-question',{body:{setId,questionId:question.id,responseRevision:session.revision}});
-    if(error || !data || typeof data.score!=='number' || !Number.isFinite(data.score))throw new Error('Marking did not finish. Your saved answer is retained; check its status or retry.');
+    if(error || !data || typeof data.score!=='number' || !Number.isFinite(data.score) || data.score < 0 || data.score > question.marks)throw new Error('Marking did not finish. Your saved answer is retained; check its status or retry.');
     setUserAnswers(prev=>({...prev,[question.id]:{...prev[question.id],answer:JSON.stringify(session.response),submitted:true,score:data.score,isCorrect:data.isCorrect,feedback:data.feedback}}));
     setQuestions(prev=>prev.map(q=>q.id===question.id?{...q,response_result:data.responseResult}:q));
     const {data:review,error:reviewError}=await supabase.functions.invoke('question-response',{body:{action:'questions',source:'practice',parentId:setId,questionId:question.id}});
@@ -1138,28 +1140,19 @@ const TakePracticeQuiz = () => {
 
     setIsGrading(true);
     try {
-      // Normalize the answer for AI grading (convert Unicode math to plain text)
-      const normalizedAnswer = normalizeUnicodeForGrading(currentAnswer.answer);
-      
-      // DEBUG: Log payload being sent
-      console.log('[GraphSubmit] Sending to grader:', {
-        questionId: currentQuestion.id,
-        answerText: currentAnswer.answer,
-        questionType: currentQuestion.question_type,
-      });
-      
-      // Send both original and normalized answer to the grader
       const { data, error } = await supabase.functions.invoke('grade-practice-question', {
         body: {
           questionId: currentQuestion.id,
           setId: setId,
           answerText: currentAnswer.answer,
-          normalizedAnswer: normalizedAnswer,
           workingOut: currentAnswer.workingOut || ''
         }
       });
 
       if (error) throw error;
+      if (!Number.isFinite(data?.score) || data.score < 0 || data.score > currentQuestion.marks) {
+        throw new Error("Marking did not return a valid score. Your answer is retained.");
+      }
 
       // Update local state with grading results
       setUserAnswers({
@@ -1205,7 +1198,7 @@ const TakePracticeQuiz = () => {
         });
       }
 
-      toast.success(data.score === currentQuestion.marks ? "Perfect! ✓" : `${data.score}/${currentQuestion.marks} marks`);
+      toast.success(data.score === currentQuestion.marks && !hasMarkingWarning(data.feedback) ? "Perfect! ✓" : `${data.score}/${currentQuestion.marks} marks`);
     } catch (error: any) {
       console.error("Error:", error);
       toast.error(error.message || "Grading failed");
@@ -1766,6 +1759,7 @@ const TakePracticeQuiz = () => {
   const safeIndex = Math.min(Math.max(currentIndex, 0), questions.length - 1);
   const currentQuestion = questions[safeIndex];
   const currentAnswer = userAnswers[currentQuestion.id] || { answer: "", answerLatex: "", submitted: false };
+  const reviewAdvised = hasMarkingWarning(currentAnswer.feedback) || currentQuestion.response_result?.units.some(unit => hasMarkingWarning(unit.feedback));
   
   /**
    * Find which group the current question belongs to
@@ -1787,7 +1781,7 @@ const TakePracticeQuiz = () => {
   }
   const answeredCount = Object.values(navigationAnswers).filter(a => a.answer.trim() || a.answerLatex?.trim()).length;
   const unansweredCount = questions.length - answeredCount;
-  const totalScore = Object.values(userAnswers).reduce((sum, ans) => sum + (ans.score || 0), 0);
+  const totalScore = sumMarks(questions.map(q => userAnswers[q.id]?.score ?? 0));
   const totalPossible = questions.reduce((sum, q) => sum + q.marks, 0);
   const fullyCorrectCount = Object.entries(userAnswers).filter(([id, a]) => a.submitted && a.score === questions.find(q => q.id === id)?.marks).length;
   const partialCreditCount = Object.entries(userAnswers).filter(([id, a]) => a.submitted && (a.score || 0) > 0 && a.score !== questions.find(q => q.id === id)?.marks).length;
@@ -1853,7 +1847,7 @@ const TakePracticeQuiz = () => {
                 onToggleNavigation={toggleHideNavigation}
                 isFlagged={flaggedQuestions.has(currentQuestion.id)}
                 onToggleFlag={toggleFlag}
-                onShowSolution={() => setWorkedSolutionVisible(!workedSolutionVisible)}
+                onShowSolution={reviewAdvised ? undefined : () => setWorkedSolutionVisible(!workedSolutionVisible)}
                 solutionVisible={workedSolutionVisible}
                 onQuitAndSave={() => guardNavigation(() => setShowQuitDialog(true))}
                 onSubmitAll={() => guardNavigation(() => setShowSubmitDialog(true))}
@@ -2038,7 +2032,7 @@ const TakePracticeQuiz = () => {
                   })()}
 
                   {/* Biology figure panel */}
-                  <AssessmentBiologyFigure question={currentQuestion} solutionsReleased={isReviewMode && typeof currentAnswer?.score === 'number' && !!currentQuestion.correct_answer} />
+                  <AssessmentBiologyFigure question={currentQuestion} solutionsReleased={!reviewAdvised && isReviewMode && typeof currentAnswer?.score === 'number' && !!currentQuestion.correct_answer} />
 
                   <EconomicsFigurePanel
                     questionText={currentQuestion.question_text ?? ''}
@@ -2214,7 +2208,7 @@ const TakePracticeQuiz = () => {
                               }}
                               readOnly={currentAnswer.submitted}
                               subjectColor={subjectColor}
-                              showCorrectAnswers={currentAnswer.submitted && !!currentAnswer.feedback}
+                              showCorrectAnswers={currentAnswer.submitted && !!currentAnswer.feedback && !reviewAdvised}
                               correctAnswers={effectiveCorrectAnswers}
                               correctInputs={effectiveCorrectInputs}
                               markingData={currentAnswer.markingData}
@@ -2270,7 +2264,7 @@ const TakePracticeQuiz = () => {
                               debouncedSave(currentQuestion.id, { answer: serialized });
                             }}
                             readOnly={currentAnswer.submitted}
-                            showCorrectAnswers={currentAnswer.submitted && !!currentAnswer.feedback}
+                            showCorrectAnswers={currentAnswer.submitted && !!currentAnswer.feedback && !reviewAdvised}
                             subjectColor={subjectColor}
                           />
                         </div>
@@ -2297,7 +2291,7 @@ const TakePracticeQuiz = () => {
                               debouncedSave(currentQuestion.id, { answer: serialized });
                             }}
                             readOnly={currentAnswer.submitted}
-                            showCorrectAnswers={currentAnswer.submitted && !!currentAnswer.feedback}
+                            showCorrectAnswers={currentAnswer.submitted && !!currentAnswer.feedback && !reviewAdvised}
                             markingData={currentAnswer.bearingsMarkingData}
                           />
                         </div>
@@ -2325,7 +2319,7 @@ const TakePracticeQuiz = () => {
                               debouncedSave(currentQuestion.id, { answer: serialized });
                             }}
                             readOnly={currentAnswer.submitted}
-                            showCorrectAnswers={currentAnswer.submitted && !!currentAnswer.feedback}
+                            showCorrectAnswers={currentAnswer.submitted && !!currentAnswer.feedback && !reviewAdvised}
                             markingData={currentAnswer.graphMarkingData?.perFieldResults ? {
                               perFieldResults: currentAnswer.graphMarkingData.perFieldResults,
                               totalScore: currentAnswer.score || 0,
@@ -2361,7 +2355,7 @@ const TakePracticeQuiz = () => {
                         /\busing\s+the\s+same\s+(original\s+)?graph\b/i.test(currentQuestion.question_text) ||
                         /\bfrom\s+part\s*\(?[a-zA-Z]\)?/i.test(currentQuestion.question_text);
                       
-                      const isInReviewMode = currentAnswer.submitted && !!currentAnswer.feedback;
+                      const isInReviewMode = currentAnswer.submitted && !!currentAnswer.feedback && !reviewAdvised;
                       
                       // For sub-questions that reference "the same original graph from part (a)",
                       // we need to look up the parent question's reference series
@@ -2801,7 +2795,7 @@ const TakePracticeQuiz = () => {
                               debouncedSave(currentQuestion.id, { answer: serializedToSave });
                             }}
                             readOnly={currentAnswer.submitted}
-                            showCorrectAnswers={currentAnswer.submitted && !!currentAnswer.feedback}
+                            showCorrectAnswers={currentAnswer.submitted && !!currentAnswer.feedback && !reviewAdvised}
                             markingData={currentAnswer.graphMarkingData?.perPointResults ? {
                               perPointResults: currentAnswer.graphMarkingData.perPointResults,
                               totalScore: currentAnswer.score || 0,
@@ -2828,7 +2822,7 @@ const TakePracticeQuiz = () => {
                               <NuclearEquationInput
                                 terms={data.terms}
                                 correctAnswer={data.correctAnswer}
-                                showCorrect={!!currentAnswer?.submitted}
+                                showCorrect={!!currentAnswer?.submitted && !reviewAdvised}
                                 disabled={!!currentAnswer?.submitted}
                                 onAnswerChange={(answer) => {
                                   const newAnswer = { ...currentAnswer, answer };
@@ -2995,21 +2989,15 @@ const TakePracticeQuiz = () => {
                     <Card className="border-l-4 mt-4" style={{ borderLeftColor: (currentAnswer.score || 0) === currentQuestion.marks ? '#22c55e' : (currentAnswer.score || 0) > 0 ? '#f59e0b' : '#ef4444' }}>
                       <CardContent className="p-5 lg:p-6 space-y-4">
                         <div className="flex items-center gap-3">
-                          <span className="font-semibold text-lg">{currentAnswer.score?.toFixed(1)} / {currentQuestion.marks} marks</span>
-                          {/* Hidden M/A marks - kept in DOM for debugging but not visible */}
-                          {currentAnswer.methodMarks !== undefined && (
-                            <span className="sr-only" data-method-marks={currentAnswer.methodMarks?.toFixed(1)} data-accuracy-marks={currentAnswer.accuracyMarks?.toFixed(1)}>
-                              M: {currentAnswer.methodMarks?.toFixed(1)} | A: {currentAnswer.accuracyMarks?.toFixed(1)}
-                            </span>
-                          )}
+                          <span className="font-semibold text-lg">{currentAnswer.score ?? "—"} / {currentQuestion.marks} marks</span>
                         </div>
                         <div className="border-t pt-4">
                           <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">Feedback</p>
                           <div className="text-sm lg:text-base leading-relaxed">
-                            <MathRenderer content={currentAnswer.feedback || ""} />
+                            <MarkingFeedback text={currentAnswer.feedback || ""} maths />
                           </div>
                         </div>
-                        {workedSolutionVisible && currentQuestion.worked_solution && (
+                        {workedSolutionVisible && !reviewAdvised && currentQuestion.worked_solution && (
                           <div className="mt-4 pt-4 border-t">
                             <div className="flex items-center gap-2 mb-3">
                               <CheckCircle2 className="w-4 h-4 text-green-600" />
@@ -3021,7 +3009,7 @@ const TakePracticeQuiz = () => {
                           </div>
                         )}
                         {/* MCQ Rationale Insight Box — on-demand in review/submitted mode */}
-                        {currentQuestion.question_type === 'mcq' && (currentAnswer.submitted || isReviewMode) && (
+                        {currentQuestion.question_type === 'mcq' && !reviewAdvised && (currentAnswer.submitted || isReviewMode) && (
                           <OnDemandRationaleBox question={currentQuestion} subjectName={quizTitle} />
                         )}
                       </CardContent>
@@ -3209,7 +3197,7 @@ const TakePracticeQuiz = () => {
             <div className="space-y-6 py-4">
               <div className="grid grid-cols-2 gap-4">
                 <Card className="p-6 text-center bg-green-50 dark:bg-green-950">
-                  <div className="text-4xl font-bold text-green-600 dark:text-green-400">{totalScore.toFixed(1)}</div>
+                  <div className="text-4xl font-bold text-green-600 dark:text-green-400">{totalScore}/{totalPossible}</div>
                   <div className="text-sm text-muted-foreground mt-2">Total Score</div>
                 </Card>
                 <Card className="p-6 text-center bg-blue-50 dark:bg-blue-950">

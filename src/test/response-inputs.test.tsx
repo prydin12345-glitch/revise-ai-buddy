@@ -71,3 +71,18 @@ it('retains both a conflicting local edit and the newer server revision without 
  const newer:any=structuredClone(f.envelope);newer.value.fields.tube_x='starch';session.initialise({definition:f.definition,response:newer,revision:3});session.restoreRecovery({version:1,revision:1,response:f.envelope,pending:null});
  expect(session.status).toBe('conflict');expect(session.response).toEqual(f.envelope);await expect(session.flush()).rejects.toThrow(/conflict/);expect(transport).not.toHaveBeenCalled();
 });
+
+it("releases structured warnings alongside the marked unit without endorsing a flagged key", () => {
+  const f = responseFixture("text");
+  const question: any = { id, response_definition: f.definition, response_key: f.key, response_result: {
+    units: [{ unitId: "u1", targetIds: ["answer"], score: 1, maxMarks: 2,
+      feedback: "⚠ [Examly] Review advised.\n\nThe response identifies the process." }],
+  } };
+  const view = render(<ResponseReview question={question} answerText={JSON.stringify(f.envelope)} solutionsReleased={false} />);
+  expect(screen.queryByText("Review advised.")).toBeNull();
+  view.rerender(<ResponseReview question={question} answerText={JSON.stringify(f.envelope)} solutionsReleased />);
+  expect(screen.getByText("Review advised.")).toBeVisible();
+  expect(screen.getByText("The response identifies the process.")).toBeVisible();
+  expect(screen.getByText(/1\/2/)).toBeVisible();
+  expect(screen.queryByText(/PRIVATE/)).toBeNull();
+});
