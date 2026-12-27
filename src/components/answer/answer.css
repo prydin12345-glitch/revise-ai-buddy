@@ -1,0 +1,97 @@
+.answer-editor {
+  min-width: 0;
+  text-align: left;
+  color: hsl(var(--foreground));
+}
+.answer-editor textarea,
+.answer-editor math-field {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 4px 0;
+  padding: 10px 12px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  background: hsl(var(--background));
+  color: inherit;
+  scroll-margin-block: 96px;
+}
+.answer-editor math-field {
+  padding: 0;
+  font-size: 21px;
+  --primary: hsl(var(--primary));
+}
+.answer-editor math-field::part(content) {
+  min-height: 52px;
+  padding: 9px 12px;
+}
+.answer-editor math-field::part(menu-toggle),
+.answer-editor math-field::part(virtual-keyboard-toggle) {
+  display: none;
+}
+.answer-editor textarea:focus,
+.answer-editor math-field:focus-within {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 1px;
+}
+.answer-editor button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-weight: 500;
+  font-size: 12px;
+  padding: 5px 8px;
+  min-height: 32px;
+  border-radius: 7px;
+  touch-action: manipulation;
+  color: hsl(var(--primary));
+  white-space: nowrap;
+}
+.answer-pad {
+  background: hsl(var(--muted));
+  border-radius: 12px;
+  border: 1px solid hsl(var(--border));
+  margin-block: 6px;
+  padding: 8px;
+  max-height: 46dvh;
+  overflow: auto;
+}
+.answer-pad .grid button {
+  color: inherit;
+  background: hsl(var(--background));
+  border: 1px solid hsl(var(--border));
+  box-shadow: 0 1px 1px #0001;
+  font-size: clamp(13px,2vw,17px);
+  padding: 3px;
+  min-height: 38px;
+}
+.answer-editor button:hover,
+.answer-editor button:focus-visible {
+  background: hsl(var(--primary)/.12);
+}
+.answer-editor button:active,
+.answer-editor button[aria-pressed=true] {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+}
+@media (max-width:600px) {
+  .answer-pad {
+    padding: 4px;
+  }
+  .answer-pad .grid button {
+    font-size: 13px;
+  }
+  .answer-editor button {
+    padding-inline: 5px;
+  }
+  .answer-editor textarea {
+    font-size: 16px;
+  }
+}
+@media print {
+  .answer-pad,
+  .answer-editor button {
+    display: none;
+  }
+}
