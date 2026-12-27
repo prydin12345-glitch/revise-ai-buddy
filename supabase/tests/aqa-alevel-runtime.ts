@@ -208,7 +208,7 @@ export async function practice(name:string,cached=false,invalid=false,paper:'pap
       :args.path.includes('zod@')?'export const z=globalThis.z;':args.path.includes('pdfjs')?'export const getDocument=()=>{throw Error("No PDF in fixture")};':'export const serve=()=>{};'}));
   }}]});
   const runtime:any={module:{exports:{}},exports:{},z,client,Request,Response,Headers,URL,TextEncoder,TextDecoder,crypto,setTimeout,clearTimeout,AbortController,AbortSignal,
-    console:{log(){},warn(){},error(...args:any[]){errors.push(args);}},Deno:{env:{get:()=> 'test-only'}},EdgeRuntime:{waitUntil(){}},
+    console:{log(){},info(){},warn(){},error(...args:any[]){errors.push(args);}},Deno:{env:{get:()=> 'test-only'}},EdgeRuntime:{waitUntil(){}},
     fetch:async(_url:any,options:any)=>{const body=JSON.parse(options.body);calls.push(body);if(!body.tools)return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify(custom?.responseProposal??{skip:'Keep written task.'})}}]}));return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{tool_calls:[{function:{name:'generate_practice_questions',arguments:JSON.stringify({questions})}}]}}]}));}};
   vm.runInNewContext(bundle.outputFiles[0].text,runtime);
   await runtime.module.exports.generateQuestionsInBackground('set','owner',set);
