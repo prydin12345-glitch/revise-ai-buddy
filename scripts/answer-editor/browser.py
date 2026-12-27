@@ -1,0 +1,179 @@
+"""Start node scripts/answer-editor/server.mjs, then run with Python Playwright + Chromium."""
+import json
+import os
+import re
+import shutil
+from playwright.sync_api import sync_playwright, expect
+
+BASE = "http://127.0.0.1:5197/scripts/answer-editor/"
+errors = []
+
+
+def new_page(browser, route="", width=1200):
+    mobile = width < 1000
+    page = browser.new_page(viewport={"width": width, "height": 844}, is_mobile=mobile,
+                            has_touch=mobile, permissions=["clipboard-read", "clipboard-write"])
+    page.set_default_timeout(8000)
+    page.route("**/*", lambda r: r.continue_() if r.request.url.startswith("http://127.0.0.1:5197/") else r.abort())
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(BASE + route, timeout=60000)
+    page.locator("[data-field]").first.wait_for()
+    return page
+
+
+def field(page, key):
+    return page.locator('[data-field="' + key + '"]')
+
+
+def keys(editor, *names):
+    for name in names:
+        button = editor.get_by_role("button", name=name, exact=True)
+        if editor.page.viewport_size["width"] < 1000:
+            button.tap()
+        else:
+            button.click()
+
+
+def equation(editor, expected):
+    expect(editor.locator("math-field")).to_have_js_property("value", expected)
+
+
+def paste(editor, data):
+    editor.evaluate("""(target, formats)=>{
+      const data=new DataTransfer();
+      for (const [type,text] of Object.entries(formats)) data.setData(type,text);
+      target.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data, bubbles:true, cancelable:true,composed:true}));
+    }""", data)
+
+
+def sitting(browser):
+    page = new_page(browser)
+    a, final, b, last = [field(page, key) for key in ("a:primary", "a:final", "b:primary", "b:final")]
+    a.locator("textarea").fill("I found ")
+    keys(a, "Equation", "Fraction", "1", "Next slot", "Indexed root", "3", "Next slot", "8")
+    nested = r"\frac{1}{\sqrt[3]{8}}"
+    equation(a, nested)
+    keys(a, "Delete", "9", "Undo", "Redo")
+    equation(a, nested.replace("8", "9"))
+    keys(a, "Delete", "8", "Text")
+    a.locator("textarea").last.fill(" cm")
+    keys(final, "Equation", "2", "Power", "x", "Plus", "1")
+    equation(final, "2^{x+1}")
+    page.keyboard.press("Control+a")
+    page.keyboard.press("Control+c")
+    keys(b, "Equation")
+    b.locator("math-field").wait_for()
+    page.keyboard.press("Control+v")
+    equation(b, "2^{x+1}")
+    page.keyboard.press("Control+a")
+    page.keyboard.press("Backspace")
+    keys(b, "Calculus", "Definite integral", "Basic", "2", "Next slot", "1", "Next slot", "x", "Next slot", "x")
+    integral = r"\int_1^2x\,\mathrm{d}x"
+    equation(b, integral)
+    keys(last, "Equation", "Vectors", "Matrix", "Basic", "1", "Next slot", "2", "Next slot", "3", "Next slot", "4")
+    matrix = r"\begin{pmatrix}1 & 2\\ 3 & 4\end{pmatrix}"
+    equation(last, matrix)
+    page.keyboard.press("Enter")
+    assert page.evaluate("!localStorage.submitted")
+    assert last.locator("math-field").evaluate("el=>!el.menuItems.length && !el.constructor.computeEngine")
+    assert not page.get_by_role("button", name=re.compile("solve|evaluate|simplify", re.I)).count()
+    page.wait_for_function("()=>JSON.parse(localStorage.rows||'{}').b?.answer_text?.includes('4\\\\end')")
+    rows = json.loads(page.evaluate("localStorage.rows"))
+    assert rows['a']['answer_text'] == (
+        "Working:\nI found \\("+nested+"\\) cm\n\nFinal answer:\n\\(2^{x+1}\\)")
+    assert rows['a']['answer_latex'] is None
+    assert rows['b']['answer_text'] == "Working:\n\\("+integral+"\\)\n\nFinal answer:\n\\("+matrix+"\\)"
+    page.reload()
+    for editor, expected in [(a, nested), (final, "2^{x+1}"), (b, integral), (last, matrix)]:
+        equation(editor, expected)
+    expect(a.locator("textarea").last).to_have_value(" cm")
+    page.get_by_role("button", name="Submit exam", exact=True).first.click()
+    page.get_by_role("button", name="Submit Exam", exact=True).last.click()
+    page.wait_for_function("()=>!!localStorage.submitted")
+    expect(page.locator(".katex .katex-mathml annotation")).to_have_count(4)
+    assert nested in page.locator(".katex annotation").all_text_contents()
+    with page.expect_download() as event:
+        page.get_by_role("button",name="Download answer with LaTeX").first.click()
+    assert event.value.path().read_text() == rows["a"]["answer_text"]
+    page.close()
+    print("PASS exam entry, edit, copy, independent parts, resume, submission, review")
+
+
+def practice(browser, mobile):
+    page = new_page(browser, "#practice", 390 if mobile else 1200)
+    work, final = field(page, "a:primary"), field(page, "a:final")
+    if mobile:
+        keys(final, "Equation", "Fraction")
+        expect(page.get_by_role("button", name="Submit answer")).to_be_disabled()
+        expect(final.get_by_role("status").filter(has_text="Unfinished")).to_contain_text("Unfinished")
+        keys(final, "1", "Next slot", "2")
+        equation(final, r"\frac12")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+        expect(final.locator("math-field")).to_be_in_viewport()
+        work.locator("textarea").fill("I divided by two")
+        result = r"\(\frac12\)"
+    else:
+        final.locator("textarea").fill("0.5 m")
+        result = "0.5 m"
+    page.wait_for_function("()=>JSON.parse(localStorage.progress||'{}').session_data?.draft_answers?.a?.finalAnswer===expected".replace('expected', json.dumps(result)))
+    page.evaluate("sessionStorage.clear()")
+    page.reload()
+    if mobile:
+        equation(final, r"\frac12")
+        expect(work.locator("textarea")).to_have_value("I divided by two")
+        page.get_by_role("button", name="Submit answer").click()
+    else:
+        expect(final.locator("textarea")).to_have_value(result)
+        page.get_by_role("button", name="Submit all", exact=True).first.click()
+        page.get_by_role("button", name="Submit Quiz", exact=True).click()
+    page.wait_for_function("()=>!!localStorage.calls")
+    calls = json.loads(page.evaluate("localStorage.calls"))
+    assert len(calls) == 1
+    assert calls[0]["answerText"] == "Working:\n"+("I divided by two" if mobile else "")+"\n\nFinal answer:\n"+result
+    assert calls[0]["workingOut"] == ""
+    page.reload()
+    if mobile:
+        expect(final.locator(".katex annotation")).to_have_text(r"\frac12")
+    else:
+        expect(final.locator("textarea")).to_have_value(result)
+    print("PASS practice autosave, grade, review", "phone equations" if mobile else "desktop final-only text")
+    page.close()
+
+
+def external(browser):
+    page = new_page(browser, width=820)
+    a, b, c = [field(page, key) for key in ("a:primary", "a:final", "b:primary")]
+    for editor, data, expected in [
+        (a, {"application/mathml+xml":"<math><mfrac><mn>1</mn><msqrt><mi>x</mi></msqrt></mfrac></math>"},r"\frac{1}{\sqrt{x}}"),
+        (b, {"text/html":r'<img onerror="window.bad=1"><math><annotation encoding="application/x-tex">\sqrt[3]{2}</annotation></math>'},r"\sqrt[3]{2}"),
+        (c, {"text/plain":"x²+π"},r"x^{2}+\pi")]:
+        area = editor.locator("textarea")
+        area.focus()
+        paste(area, data)
+        equation(editor, expected)
+    assert not page.evaluate("window.bad")
+    page.reload()
+    equation(c, r"x^{2}+\pi")
+    page.close()
+    page = new_page(browser, "#prose")
+    expect(page.locator("[data-field$=':final']")).to_have_count(0)
+    area=field(page, "a:primary").locator('textarea')
+    area.fill('Evidence supports the interpretation.')
+    page.reload()
+    expect(area).to_have_value('Evidence supports the interpretation.')
+    print("PASS tablet MathML, annotated HTML, Unicode, immediate draft restore, ordinary prose")
+    page.close()
+
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"),args=["--no-sandbox"])
+    try:
+        sitting(browser)
+        practice(browser, False)
+        practice(browser, True)
+        external(browser)
+        assert not errors, errors
+    finally:
+        if errors:
+            print(errors)
+        browser.close()
