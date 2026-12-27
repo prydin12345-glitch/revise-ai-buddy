@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { displaySeries } from '../../../supabase/functions/_shared/graph-curve';
 import { chartAxisLabels } from '../../../supabase/functions/_shared/chart-axis-labels';
 import {
   LineChart as RechartsLineChart,
@@ -9,6 +10,7 @@ import {
   Tooltip,
   Legend,
   ResponsiveContainer,
+  ReferenceLine,
 } from 'recharts';
 
 /**
@@ -67,20 +69,22 @@ export const LineChart = ({ chartData, className = '' }: LineChartProps) => {
   const isMulti = datasets.length > 3;
   const chartHeight = isMulti ? 400 : 320;
 
-  // Merge all x values across datasets into a single sorted axis.
-  const merged = useMemo(() => {
-    const xSet = new Set<number>();
-    datasets.forEach(ds => ds.data.forEach(pt => xSet.add(Number(pt.x))));
-    const xs = Array.from(xSet).sort((a, b) => a - b);
-    return xs.map(x => {
-      const row: Record<string, number | null> = { x };
-      datasets.forEach(ds => {
-        const m = ds.data.find(p => Number(p.x) === x);
-        row[ds.label] = m ? Number(m.y) : null;
-      });
-      return row;
+  // Series may use different x values. Keep row keys independent of user
+  // labels such as "x" and "y = 0.5x", which can collide with data paths.
+  const { merged, curves } = useMemo(() => {
+    const rows = new Map<number, Record<string, number>>();
+    const curves = datasets.map((series, i) => {
+      const data = displaySeries(chartData, series);
+      for (const point of data) {
+        const x = Number(point.x);
+        const row = rows.get(x) ?? { x };
+        row["series" + i] = Number(point.y);
+        rows.set(x, row);
+      }
+      return data !== series.data;
     });
-  }, [datasets]);
+    return { merged: [...rows.values()].sort((a, b) => a.x - b.x), curves };
+  }, [chartData, datasets]);
 
   return (
     <figure className={`w-full my-4 ${className}`}>
@@ -112,14 +116,18 @@ export const LineChart = ({ chartData, className = '' }: LineChartProps) => {
               tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
               label={yLabel ? { value: yLabel, angle: -90, position: 'insideLeft', offset: 16, fill: 'hsl(var(--foreground))', fontSize: 11 } : undefined}
             />
-            <Tooltip
+            {curves.some(Boolean) && <>
+              <ReferenceLine x={0} stroke="hsl(var(--muted-foreground))" />
+              <ReferenceLine y={0} stroke="hsl(var(--muted-foreground))" />
+            </>}
+            {!curves.some(Boolean) && <Tooltip
               contentStyle={{
                 background: 'hsl(var(--card))',
                 border: '1px solid hsl(var(--border))',
                 borderRadius: 6,
                 fontSize: 12,
               }}
-            />
+            />}
             {datasets.length > 1 && (
               <Legend
                 layout={isMulti ? 'vertical' : 'horizontal'}
@@ -136,12 +144,13 @@ export const LineChart = ({ chartData, className = '' }: LineChartProps) => {
               <Line
                 key={ds.label}
                 type="linear"
-                dataKey={ds.label}
+                dataKey={"series" + i}
+                name={ds.label}
                 stroke={ds.color || DEFAULT_COLORS[i % DEFAULT_COLORS.length]}
                 strokeWidth={2}
                 strokeDasharray={ds.dashed ? '5 4' : undefined}
-                dot={{ r: 3 }}
-                connectNulls={false}
+                dot={curves[i] ? false : { r: 3 }}
+                connectNulls={ds.data.every(point => Number.isFinite(point.y))}
                 isAnimationActive={false}
               />
             ))}

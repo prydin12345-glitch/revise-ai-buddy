@@ -1,5 +1,5 @@
-import { assembleQuestionText, coerceMcqOptions, hasAssessedTask, normalizeRepairPart, validateQuestionCandidates, referencesResource } from './question-contract-validator.ts';
-import { protectProgrammingContent, proseOnly } from './programming-content.ts';
+import { assembleQuestionText, coerceMcqOptions, hasAssessedTask, normalizeRepairPart, validateQuestionCandidates, referencesResource, startsWithCommand } from './question-contract-validator.ts';
+import { protectProgrammingContent, proseOnly, programmingBlocks } from './programming-content.ts';
 import { resolveQuestionResources, isResourceChart } from './question-resources.ts';
 import type { BiologyScope } from './gcse-biology-scope.ts';
 import { canonicalMcqAnswer, isMcqType, readQuestionTask } from './model-question-normalization.ts';
@@ -29,6 +29,30 @@ export const repairNumberKey = (value: unknown): string => String(value ?? '').t
 const stable = (value: any): string => JSON.stringify(value === undefined ? null : value, (_key, item) =>
   item && typeof item === 'object' && !Array.isArray(item)
     ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
+
+// Only a clearly separate final instruction can be replaced independently.
+// Questions mixing givens with commands need the existing atomic group path.
+export function taskOnlyContext(original: string): string | null {
+  const text = original.trim();
+  const lastLine = text.slice(text.lastIndexOf('\n') + 1).trim();
+  const sentence = lastLine.split(/(?<=[.?!])\s+(?=\p{Lu})/u).at(-1) ?? '';
+  const tail = startsWithCommand(sentence.toLowerCase()) ? sentence : lastLine;
+  const leading = text.slice(0, text.length - tail.length).trimEnd();
+  const visible = proseOnly(text).trim();
+  if (!visible) return text;
+  const direct = startsWithCommand(tail.toLowerCase()) ||
+    /^by (?:drawing|plotting|sketching|using|considering)\b[^\n]+,\s*\w+/i.test(tail);
+  if (direct && !programmingBlocks(tail).length && hasAssessedTask(tail)) {
+    if (hasAssessedTask(leading) || /[.?!;]\s+\p{Lu}/u.test(tail) ||
+        /\b(?:if|given|assuming|when|suppose|where)\b/i.test(tail)) return null;
+    return leading;
+  }
+  // A failed command detector is not proof of context-only prose. Look
+  // for instructions hidden behind a long preamble or incomplete question.
+  if (hasAssessedTask(visible) || /[?¿]|(?:^|[.!\n]\s*)by (?:drawing|using|plotting|sketching)\b/i.test(visible) ||
+      visible.toLowerCase().split(/[,;:]\s+/).slice(1).some(startsWithCommand)) return null;
+  return text;
+}
 
 /** Models label the instruction inconsistently; accept the usual aliases. */
 const readRepairTask = (part: any, originalText = '', mode: RepairMode = 'task_only'): string => {
@@ -64,7 +88,7 @@ export function analyseGroupRepair(
   mode: RepairMode = targetNumbers.size ? 'task_only' : 'full_group',
   /** Server-only allowlist: trusted generic-plan resource=none parts with an invalid decorative circuit. */
   optionalResourceRemovals: Set<string> = new Set(),
-  policy: {physicsGeneration?:boolean; binaryQuestions?: Set<string>} = {},
+  policy: {physicsGeneration?:boolean; binaryQuestions?: Set<string>; sharedResources?: unknown} = {},
 ): RepairResult {
   const diagnostics: RepairDiagnostic[] = [];
   const replacements: Record<string, any> = {};
@@ -120,11 +144,22 @@ export function analyseGroupRepair(
     }
     let candidate: any;
     if (mode === 'task_only') {
-      const originalText = rowText;
+      const originalText = taskOnlyContext(rowText);
+      if (originalText === null) {
+        fail('ambiguous_task', 'The task and givens cannot safely be separated. Rewrite the complete group.', number); continue;
+      }
+      const oldTask = rowText.slice(originalText.length).trim();
+      // A replacement must not silently change the numbers or linked parts
+      // in a standalone task. Full-group repair can rederive dependent keys.
+      const givens = (value: string) => value.match(/-?\d+(?:\.\d+)?|\bpart\s*\([a-z]\)/gi) ?? [];
+      const revised = [originalText, task].filter(Boolean).join('\n\n');
+      if (oldTask && stable(givens(oldTask)) !== stable(givens(task))) {
+        fail('source_changed', 'A change to task givens or links requires a full group repair.', number); continue;
+      }
       const flat = (value: string) => protectProgrammingContent(value, s => s.replace(/\s+/g, ' ').trim());
       const contextChanged = typeof part.context === 'string' && part.context.trim() && flat(part.context) !== flat(originalText);
       const textChanged = typeof part.question_text === 'string' && part.question_text.trim()
-        && ![flat(originalText), flat(`${originalText}\n\n${task}`)].includes(flat(part.question_text));
+        && ![flat(rowText), flat(originalText), flat(revised), flat(task)].includes(flat(part.question_text));
       const resourceChanged = ['diagram_config', 'chart_data', 'diagramConfig', 'table_data'].some(field =>
         part[field] !== undefined && part[field] !== null && stable(part[field]) !== stable(row[field]));
       const emitsChoices = ['options', 'choices', 'answer_options', 'mcq_options', 'answers'].some(field => part[field] != null);
@@ -139,7 +174,7 @@ export function analyseGroupRepair(
       const correctedKey = privateKey.checks !== undefined
         ? physicsCalculationPrivateKey({...part, correct_answer:normalized!.correctAnswer}, isMcqType(row.question_type) ? canonicalMcqAnswer(privateKey.answer, coerceMcqOptions(row)) : privateKey.answer)
         : isMcqType(row.question_type) ? canonicalMcqAnswer(normalized!.correctAnswer, coerceMcqOptions(row)) : normalized!.correctAnswer;
-      candidate = { ...row, question_text: `${originalText}\n\n${task}`.trim(), correct_answer:correctedKey,
+      candidate = { ...row, question_text: revised, correct_answer:correctedKey,
         context: null, task: null, question_latex: null };
     } else {
       const text = normalized?.questionText ?? assembleQuestionText(part);
@@ -155,7 +190,7 @@ export function analyseGroupRepair(
         && !needsCircuitTopology(rowText) && !row.table_data && !isResourceChart(row.options);
       const mayRemove = !requiredParts.has(number) && onlyDecorativeCircuit
         && [...optionalResourceRemovals].some(value => repairNumberKey(value) === key);
-      const needsResource = requiredParts.has(number) || (!mayRemove && (!!row.diagram_config || !!row.table_data));
+      const needsResource = requiredParts.has(number) || (!mayRemove && (previousConfigs.length > 0 || !!row.table_data || isResourceChart(row.options)));
       // Use the validated, losslessly normalised chart, regardless of which
       // supported model alias carried it. Do not validate one copy then save
       // a different/raw copy, or drop a table_data/diagramConfig-only repair.
@@ -182,10 +217,10 @@ export function analyseGroupRepair(
         : normalized?.correctAnswer ?? row.correct_answer,
         options: normalized?.options ?? keptOptions,
         diagram_config: policy.physicsGeneration ? physicsResourceForStorage(part, diagram) : diagram, table_data: null, question_latex: null, context: null, task: null,
-        ...(removedDecoration ? {diagramConfig:null,chart_data:null,requires_resource:false} : {}) };
+        diagramConfig: null, chart_data: null, ...(removedDecoration ? {requires_resource:false} : {}) };
 
     }
-    const validation = validateQuestionCandidates([candidate], { scope, physicsGeneration:policy.physicsGeneration, binaryRepair:policy.binaryQuestions?.has(number) });
+    const validation = validateQuestionCandidates([candidate], { scope, sharedResources:policy.sharedResources, physicsGeneration:policy.physicsGeneration, binaryRepair:policy.binaryQuestions?.has(number) });
     if (!validation.ok) {
       for (const defect of validation.defects) fail(defect.code, defect.detail, number);
       continue;

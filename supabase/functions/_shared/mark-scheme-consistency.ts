@@ -1,15 +1,18 @@
-/** Narrow private-key contradictions, not a scientific or arithmetic verifier.
- * Only compares explicitly named final quantities against their own working.
- * Never evaluates model-provided code, algebra or an arbitrary expression. */
+import { conflictingFinal } from './maths-key-integrity.ts';
+import { proseOnly } from './programming-content.ts';
+
+/** Compare like-for-like named quantities and bounded closed expressions.
+ * Ambiguous prose, alternative routes and unsupported arithmetic are ignored. */
 export interface MarkSchemeConsistencyIssue {
   code: 'contradictory_mark_scheme';
   detail: string;
+  exact?: boolean;
 }
 const numberPattern = '[-+]?\\d+(?:\\.\\d+)?(?:\\s*(?:×|\\*|\\\\times)\\s*10\\s*(?:\\^?\\s*\\{?\\s*[-+]?\\d+\\s*\\}?)|[eE][-+]?\\d+)?';
 const unitPattern = '(?:kg|mol|Hz|Pa|Wb|Bq|Gy|Sv|eV|[gmsAKNJWTVCFΩ])(?:\\s*(?:\\^?\\s*[-+]?\\d+))?';
 const superscripts:Record<string,string>={'⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9','⁻':'-','⁺':'+'};
 function literalText(raw: string): string {
-  return raw.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+/g,run=>'^'+[...run].map(char=>superscripts[char]).join(''))
+  return proseOnly(raw).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+/g,run=>'^'+[...run].map(char=>superscripts[char]).join(''))
     .replace(/\\(?:mathrm|text|mathit)\s*\{([^{}]*)\}/g,'$1')
     .replace(/\\[,;! ]/g,' ').replace(/[$]/g,'').replace(/[−–]/g,'-');
 }
@@ -25,10 +28,14 @@ function numeric(literal:string):{value:number;rounding:number}|null{
 type Quantity={key:string;unit:string;literal:string;value:number;rounding:number};
 function quantities(text:string):Quantity[]{
   const out:Quantity[]=[];
-  const assignments=new RegExp('(?:^|[;\\n])\\s*(?:final(?:\\s+answer)?\\s*[:=]\\s*)?([A-Za-z][A-Za-z0-9_{}^/ ]{0,30}?)\\s*(?:=|:)\\s*(?:±\\s*)?('+numberPattern+')\\s*('+unitPattern+')?','g');
+  const assignments=new RegExp('(?:^|[;\\n])\\s*(?:final(?:\\s+answer)?\\s*[:=]\\s*)?([A-Za-z][A-Za-z0-9_{}^/ ]{0,30}?)\\s*(?:=|:)\\s*(?:±\\s*)?('+numberPattern+')[ \\t]*('+unitPattern+')?','g');
   for(const match of text.matchAll(assignments)){
     const label=match[1].trim(), parsed=numeric(match[2]);
     if(!parsed||label.split(/\s+/).length>4)continue;
+    // A number at the start of an expression is not a stated result.
+    const end=match.index!+match[0].length;
+    const suffix=text.slice(end,end+50).split(/[;\n]/,1)[0];
+    if (/^\s*(?:[+*/^−–π√×-]|\\(?:pi|sqrt|times|cdot)|\(|\.\d)/.test(suffix) || /^[a-z]/i.test(suffix) || /^[MAB]\d+$/i.test(label))continue;
     const before=text.slice(Math.max(0,match.index!-80),match.index);
     if(/\b(?:alternative|example|ECF|carried.forward|instead|if)\b/i.test(before))continue;
     out.push({key:label.includes(' ')?label.toLowerCase():label,unit:(match[3]??'').replace(/\s+/g,''),literal:match[2],...parsed});
@@ -45,15 +52,21 @@ export function markSchemeConsistencyIssues(raw:unknown):MarkSchemeConsistencyIs
   const answer=['correct_answer','expected_answer','answer','model_answer'].map(key=>part[key]).find(value=>typeof value==='string'&&value.trim()) as string|undefined;
   if(!answer)return [];
   const text=literalText(answer), marker=text.search(/\b(?:working(?:\s+out)?|method|mark(?:ing)?\s+scheme)\s*[:\n]/i);
-  const scheme=['mark_scheme','marking_scheme','rubric'].map(key=>part[key]).find(value=>typeof value==='string'&&value.trim()) as string|undefined;
+  const scheme=['mark_scheme','marking_scheme','rubric','worked_solution'].map(key=>part[key]).find(value=>typeof value==='string'&&value.trim()) as string|undefined;
   const finalText=marker>=0?text.slice(0,marker):text;
   const workingText=marker>=0?text.slice(marker):scheme?literalText(scheme):'';
-  if(!workingText)return [];
   const issues:MarkSchemeConsistencyIssue[]=[];
+  if(conflictingFinal([answer,scheme].filter(Boolean).join('\n')))
+    issues.push({code:'contradictory_mark_scheme',exact:true,detail:'The headline answer conflicts with the worked exact result. Recalculate the answer, final working and marks together.'});
+  if(!workingText)return issues;
   const finals=quantities(finalText), working=quantities(workingText);
   for(const final of finals){
-    const matching=working.filter(q=>q.key===final.key&&q.unit===final.unit);
-    const last=matching.at(-1);
+    const sameQuantity = (q: Quantity) => q.key === final.key && q.unit === final.unit;
+    // Multiple roots or candidate values can share a label. A single
+    // conclusive numerical conflict requires unambiguous endpoints.
+    const matching=working.filter(sameQuantity);
+    if (finals.filter(sameQuantity).length !== 1 || matching.length !== 1) continue;
+    const last=matching[0];
     if(last&&Math.abs(last.value-final.value)>Math.max(final.rounding,last.rounding,Math.abs(final.value)*1e-10)){
       issues.push({code:'contradictory_mark_scheme',detail:'The private final answer for '+final.key+' conflicts with its own numerical working. Recalculate the task, final answer, units and marking guidance together.'});
     }

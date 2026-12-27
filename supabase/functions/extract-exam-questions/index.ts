@@ -1,5 +1,5 @@
-import { questionPresentation } from "../_shared/question-presentation.ts";
-import { answerDisclosureDefects } from "../_shared/question-disclosure.ts";
+import { questionPresentation, publicInsertNote } from "../_shared/question-presentation.ts";
+
 import {seededVisualRows} from '../_shared/biology-visual-assessment.ts';
 import type {VisualPlannedPart} from '../_shared/biology-visual-assessment.ts';
 import { generateResponseFormats, responseProposalCaller, saveGeneratedExamDrafts } from '../_shared/response-generation.ts';
@@ -35,7 +35,7 @@ import { requestQuestionRepair, saveQuestionRepairs, describeRepairDiagnostics }
 import { planPaperDesign, paperDesignInstructions, intendedDifficulty } from '../_shared/paper-design.ts';
 import type { DifficultyMode } from '../_shared/difficulty-preference.ts';
 import { repeatedConceptDefects, coveredTasksNote, paperVarietyWarnings } from '../_shared/paper-repetition.ts';
-import type { RepairDiagnostic } from '../_shared/prepare-group-repair.ts';
+import { taskOnlyContext, type RepairDiagnostic } from '../_shared/prepare-group-repair.ts';
 import { normalizeGeneratedQuestion } from '../_shared/model-question-normalization.ts';
 import {usesPhysicsGenerationContract} from '../_shared/physics-generation-policy.ts';
 import {physicsGenerationInstructions, physicsResourceForStorage, physicsPrivateKeyForStorage} from '../_shared/physics-generation-contract.ts';
@@ -50,13 +50,13 @@ import { detectLiteraryText, buildLiteraryTextInstructions, buildExtractSafetyIn
 import { logAIUsage } from "../_shared/usage-logger.ts";
 import { enforceRateLimit, rateLimitResponse } from "../_shared/rate-limiter.ts";
 import { shouldSuppressDiagram } from "../_shared/diagram-suppression.ts";
-import { hasBrokenDiagramReference, scrubBrokenDiagramReferences, referencesExternalInsert } from "../_shared/question-text-scrubber.ts";
+
 import { validateCircuitConfig, buildComponentListForPrompt } from "../_shared/circuit-validation.ts";
 import { buildBlueprintPrompt, validatePaperBlueprint, buildStudiedTextsPrompt, describeFigureForPrompt, validateMapFigure, buildMapFigurePrompt, validateInsertFigures, buildInsertFiguresPrompt } from "../_shared/insert-figures.ts";
 import { sanitiseQuestionText } from "../_shared/plain-notation.ts";
 import { protectProgrammingContent, proseOnly } from "../_shared/programming-content.ts";
 import { MULTI_PART_GRAPH_INSTRUCTIONS, buildBiologyInstructions, buildMathsInstructions, buildPhysicsInstructions, mathsIntegrityInstructions } from "../_shared/prompt-templates.ts";
-import { isMathematicsSubject } from "../_shared/subject-detection.ts";
+
 import { resolveQuestionResources, coerceChart, isResourceChart } from '../_shared/question-resources.ts';
 import { isGcseBiology, GCSE_BIOLOGY_RULES, biologyScopeInstructions, biologyScopeFromContext, type BiologyScope } from '../_shared/gcse-biology-scope.ts';
 import { getSubjectSpecificInstructions } from "../_shared/exam-extraction-prompts.ts";
@@ -986,19 +986,6 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
 
   if (!usesContractOnlyGeneration) questions = repairFlatQuestionsToOriginalStructure(questions, detectedOriginalStructure);
 
-  // ── INSERT-REFERENCE FILTER ─────────────────────────────────────────────
-  // Drop questions that reference an external paper insert / resource booklet /
-  // separate sheet — the student has no access to that material.
-  const beforeInsertFilter = questions.length;
-  questions = questions.filter((q: any) => {
-    if (referencesExternalInsert(q.question_text ?? '')) {
-      console.log(`[Insert filter] Removed Q${q.question_number}: references external insert/resource`);
-      return false;
-    }
-    return true;
-  });
-  const insertFilteredCount = beforeInsertFilter - questions.length;
-
   // ── SIMILARITY DEDUPE AGAINST SOURCE PDF ────────────────────────────────
   // Remove any generated question that contains a 15-word phrase appearing
   // verbatim in the source PDF — these are near-copies, not inspired questions.
@@ -1019,11 +1006,8 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       return true;
     });
   }
-  const similarityFilteredCount = beforeSimilarity - questions.length;
-  console.log(`[count] after filters: ${questions.length} questions (insert-filter removed ${insertFilteredCount}, similarity removed ${similarityFilteredCount})`);
-  const totalFilteredCount = insertFilteredCount + similarityFilteredCount;
-
-
+  const totalFilteredCount = beforeSimilarity - questions.length;
+  console.log(`[count] after filters: ${questions.length} questions (similarity removed ${totalFilteredCount})`);
 
   // ── CIRCUIT CONFIG VALIDATION ─────────────────────────────────────────────
   // The AI proposes circuit diagramConfigs; this disposes. Anything that would
@@ -1039,13 +1023,11 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       console.warn(`Q${question.question_number} circuit: ${result.reasons.join('; ')}`);
     }
     if (!result.ok || result.config === null) {
-      // Unrenderable — drop the diagram and flag the text as possibly referencing it.
-      const scrubbed = scrubBrokenDiagramReferences(question.question_text || '');
+      // Keep the original reference for the shared answerability/repair gate.
       return {
         ...question,
         diagramConfig: null,
         diagram_config: null,
-        question_text: scrubbed,
         needs_review: true,
         extraction_confidence: Math.min(question.extraction_confidence ?? 1, 0.3),
       };
@@ -1061,7 +1043,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   if (HUMANITIES_RE.test(String(exam.subject_id || ''))) {
     let stripped = 0;
     for (const q of questions) {
-      if (q.diagramConfig || q.diagram_config || q.generated_diagram_url) {
+      if (/circuit/i.test(String(q.diagramConfig?.type ?? q.diagram_config?.type ?? ''))) {
         q.diagramConfig = null;
         q.diagram_config = null;
         q.generated_diagram_url = null;
@@ -1071,63 +1053,8 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
     if (stripped > 0) console.warn(`[diaggate] stripped ${stripped} technical diagram(s) from a ${exam.subject_id} paper — humanities papers never carry them`);
   }
 
-  // ── FIGURE-REFERENCE GATE (Phase 3) ──────────────────────────────────────
-  // Deterministic enforcement of the figure/question contract:
-  //  1. A question may only reference figures that actually exist in the insert.
-  //  2. Calculation demands may only target data_table figures — categorical
-  //     maps (colour bands) cannot support precise arithmetic. This was the
-  //     "unanswerable Q2(b)" class of failure.
-  const CALC_DEMAND_RE = /\bcalculat|difference between|to the nearest|percentage|per\s?cent\b|\bmean\b|\bmedian\b|\bsum of\b|how many (more|fewer|times)|times (greater|higher|larger)/i;
-  const figByNum = new Map(insertFigures.map((f: any) => [String(f.figureNumber), f]));
-  const beforeFigGate = questions.length;
-  questions = questions.filter((q: any) => {
-    if (usesContractOnlyGeneration) return true; // Question-local resources are checked by the shared gate.
-    const text = proseOnly(String(q.question_text || ''));
-    const refs = [...text.matchAll(/Figure\s+(\d+)/gi)].map((m) => m[1]);
-    const PHANTOM_RE = /shown in the (image|photograph|photo|diagram|figure)|in the (image|photograph|photo) (above|below|provided)/i;
-    if (refs.length === 0) {
-      if (PHANTOM_RE.test(text)) {
-        console.warn(`[figgate] Q${q.question_number} references an image/diagram that was never generated — dropped (phantom asset)`);
-        return false;
-      }
-      return true;
-    }
-    for (const n of refs) {
-      const fig = figByNum.get(n);
-      if (!fig) {
-        console.warn(`[figgate] Q${q.question_number} references Figure ${n}, which does not exist in the insert — dropped`);
-        return false;
-      }
-      if (fig.type === 'data_table') {
-        // Entity-match: any places named in a compare/for pattern must exist
-        // in the table (the Edinburgh-vs-Glasgow desync class of failure).
-        const tableWords = new Set(
-          fig.rows.flat().filter((cell: any) => typeof cell === 'string')
-            .flatMap((cell: string) => cell.split(/[^A-Za-z]+/)).filter(Boolean)
-            .map((w: string) => w.toLowerCase())
-        );
-        const pairs = [...text.matchAll(/(?:for|between)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+and\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)/g)];
-        for (const m of pairs) {
-          for (const name of [m[1], m[2]]) {
-            const missing = name.split(/\s+/).some((w) => !tableWords.has(w.toLowerCase()));
-            if (missing) {
-              console.warn(`[figgate] Q${q.question_number} names "${name}" which is not in table Figure ${n} — dropped (entity mismatch)`);
-              return false;
-            }
-          }
-        }
-      }
-      if (fig.type === 'map_points' && CALC_DEMAND_RE.test(text)) {
-        console.warn(`[figgate] Q${q.question_number} demands calculation from categorical map Figure ${n} — dropped (maps carry bands, not raw values)`);
-        return false;
-      }
-    }
-    return true;
-  });
-  if (beforeFigGate !== questions.length) {
-    console.log(`[figgate] removed ${beforeFigGate - questions.length} figure-contract violations`);
-  }
-
+  // Keep unresolved references and their slots intact. Both generation paths
+  // check the actual stored payload and inserts before bounded group repair.
   // ── MARK-CAP GATE (Phase 4) ──────────────────────────────────────────────
   // Skipped when a user blueprint is active — it is authoritative (it may
   // deliberately contain e.g. a 40-mark writing task).
@@ -1230,40 +1157,6 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
     });
     console.log(`[renumber] normalised ${renumbered}/${questions.length} question numbers across ${rootOrder.length} units (gapless letters + sequential parents)`);
   }
-
-  // Legitimate insert-figure references must NOT be treated as broken diagram
-  // references — that scrubber predates the insert system (it fired on valid
-  // Figure 1 questions in production audits).
-  const referencesValidInsertFigure = (text: string): boolean => {
-    const refs = [...String(text || '').matchAll(/Figure\s+(\d+)/gi)].map((m) => m[1]);
-    return refs.length > 0 && refs.every((n) => figByNum.has(n));
-  };
-
-  questions = questions.map((question: any) => {
-    if (usesContractOnlyGeneration || physicsGeneration) return question; // Never erase a task; validate/repair its actual resource.
-    const hasDiagram = !!(question.diagramConfig || question.diagram_config);
-    if (referencesValidInsertFigure(question.question_text || '')) {
-      return question; // valid insert reference — not a broken diagram ref
-    }
-    const hasBrokenRef = hasBrokenDiagramReference(question.question_text || '', hasDiagram ? question.diagramConfig || question.diagram_config : null);
-    if (!hasBrokenRef) {
-      return question;
-    }
-
-    console.error(
-      `Broken diagram reference detected in Q${question.question_number}: "${String(question.question_text || '').slice(0, 100)}..."`
-    );
-
-    const scrubbed = scrubBrokenDiagramReferences(question.question_text || '');
-    const stillBroken = hasBrokenDiagramReference(scrubbed, null) || scrubbed.length < 30;
-
-    return {
-      ...question,
-      question_text: scrubbed,
-      needs_review: true,
-      extraction_confidence: stillBroken ? 0.1 : Math.min(question.extraction_confidence ?? 1, 0.4),
-    };
-  });
 
   // ── POST-GENERATION VALIDATION: Reject maths-contaminated questions for custom subjects ──
   if (isCustomNicheForValidation) {
@@ -1649,7 +1542,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       generation_status: 'ai_generated',
       graph_description: q.graph_description || null,
       is_flagged: q.needs_review || false,
-      flag_reason: q.needs_review ? q.review_reason ?? 'Broken diagram reference auto-scrubbed; review required' : null,
+      flag_reason: q.needs_review ? q.review_reason ?? 'Review the generated question before publication.' : null,
       diagram_config: physicsGeneration ? physicsResourceForStorage(q, canonicalChart ?? graphWrapper ?? q.diagramConfig ?? q.diagram_config ?? null) : (() => {
         // Merge chart payload + correct_chart_data into diagram_config so MCQ
         // choices in `options` no longer collide with chart data.
@@ -3330,7 +3223,9 @@ async function enforceAnswerability(
   const stimulusIssues = (rows: any[]) => plan && isGenericPlan(plan)
     ? guidedStimulusPaperIssues(guidedStimulus, plan, rows) : [];
   const repairStimulusInstructions = (group: any[]) => {
-    if (!plan || !guidedStimulus.length) return '';
+    if (!plan || !guidedStimulus.length) {
+      return publicInsertNote(otherResources);
+    }
     const numbers = new Set(group.map(row => plannedPartKey(row.question_number)));
     return guidedStimulusInstructions(guidedStimulus,
       plan.parts.filter(part => numbers.has(plannedPartKey(part.questionNumber))));
@@ -3360,7 +3255,7 @@ async function enforceAnswerability(
           mode: 'full_group',
           designInstructions,
           coveredTasks: coveredTasksNote(rows.filter((row: any) => !ids.has(String(row.id ?? row.question_number)))),
-          sharedStimulus: repairStimulusInstructions(group),
+          sharedResources, sharedStimulus: repairStimulusInstructions(group),
           timeoutMs: aiBudget.remainingMs,
           targetNumbers: new Set<string>(group.filter((r: any) => groupRepeats.some(d => d.partId === String(r.id ?? r.question_number))).map((r: any) => String(r.question_number))),
         }, apiKey);
@@ -3430,17 +3325,18 @@ async function enforceAnswerability(
     );
     const groupIds = new Set(group.map((row: any) => String(row.id ?? row.question_number)));
     const groupDefects = result.defects.filter(defect => groupIds.has(defect.partId));
-    const taskOnly = groupDefects.length > 0 && groupDefects.every(defect => defect.code === 'missing_task');
+    const taskOnly = groupDefects.length > 0 && groupDefects.every(defect => defect.code === 'missing_task') &&
+      group.every((row:any) => !failedNumbers.has(String(row.question_number)) || taskOnlyContext(row.question_text ?? '') !== null);
     // A repeated task-only refusal means the model will not restate the
     // instruction in isolation; escalate to a full parent-group rewrite.
     const escalate = attempts[groupId] > 1;
-    const rederiveGroup = isMathematicsSubject(scope.subject) && groupDefects.some(defect => defect.code === 'invalid_calculation');
+    const rederiveGroup = groupDefects.some(defect => ['invalid_calculation', 'contradictory_mark_scheme'].includes(defect.code));
     const outcome = await requestQuestionRepair({
       group, subject, scope, plan, physicsGeneration, defects: describeDefects(groupDefects, group),
       mode: taskOnly && !escalate ? 'task_only' : 'full_group',
       targetNumbers: escalate || rederiveGroup ? new Set<string>(group.map((row: any) => String(row.question_number))) : failedNumbers as Set<string>,
       previousDiagnostics: lastRejections[groupId],
-      sharedStimulus: repairStimulusInstructions(group),
+      sharedResources, sharedStimulus: repairStimulusInstructions(group),
       designInstructions,
       coveredTasks: coveredTasksNote(drafts.filter((row:any) => !groupIds.has(String(row.id ?? row.question_number)))),
       timeoutMs: aiBudget.remainingMs,
@@ -3451,11 +3347,12 @@ async function enforceAnswerability(
       const proposed = drafts.map((row: any) => ({ ...row, ...(outcome.replacements[String(row.question_number)] ?? {}) }));
       // Do not save a replacement that still discloses the result or
       // introduces a new giveaway. Other groups can await their own repair.
-      const leaks = answerDisclosureDefects(proposed, sharedResources).filter(issue =>
-        groupIds.has(issue.partId) || !result.defects.some(d => d.code === issue.code && d.partId === issue.partId && d.detail === issue.detail));
-      const issues = [...stimulusIssues(proposed), ...leaks];
+      const changed = new Set(Object.values(outcome.replacements).map((row: any) => String(row.id ?? row.question_number)));
+      const defects = validateStructural(proposed).defects.filter(issue =>
+        changed.has(issue.partId) || !result.defects.some(d => d.code === issue.code && d.partId === issue.partId && d.detail === issue.detail));
+      const issues = [...stimulusIssues(proposed), ...defects];
       if (issues.length) {
-        console.warn(`[repair] group=${groupId} would disclose an answer or break shared material`);
+        console.warn(`[repair] group=${groupId} would fail merged paper validation`);
         lastRejections[groupId] = issues.slice(0, 5).map(({ code, detail }) => ({ code, detail }));
       } else {
         const saved = await saveQuestionRepairs(supabase, draftId, group, outcome.replacements);

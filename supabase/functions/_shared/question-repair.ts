@@ -18,7 +18,6 @@ import type { UnifiedPart } from './ocr-alevel-biology-paper3-contract.ts';
 import {chiSquaredTableShapeExample,ocrPaper3StatisticsInstructions} from './ocr-paper3-statistics-instructions.ts';
 import {expandPaper3SharedTables,paper3SharedDataInstructions,paper3SharedRepairExamples} from './ocr-paper3-shared-data.ts';
 import { mathsIntegrityInstructions } from './prompt-templates.ts';
-import { isMathematicsSubject } from './subject-detection.ts';
 import { validateMathsContentIntegrity } from './maths-content-integrity.ts';
 
 export interface RepairRequest {
@@ -36,6 +35,8 @@ export interface RepairRequest {
   designInstructions?: string;
   /** Approved public booklet material for this repair's planned parts. */
   sharedStimulus?: string;
+  /** Actual public assets for validating the candidate before merging. */
+  sharedResources?: unknown;
   /** Remaining shared request time, capped again by the transport. */
   timeoutMs?: number;
 }
@@ -114,6 +115,8 @@ export function buildQuestionRepairPrompt(input: RepairRequest): string {
     mathsIntegrityInstructions(input.scope.subject ?? input.subject),
     questionPresentation,
     'Blocking defects: ' + input.defects,
+    'Replace the defective instruction. Do not append it, put an old task in context or combine incompatible commands. Keep the facts, topic, linked parts, marks, response format and assessment rules. For graphical readings supply the required curves and ask for a single coherent estimate. Recompute all affected answers.',
+    'Resolve broken references using the matching visible resource and exact label. Only omit a false reference if the remaining givens fully determine the answer and the plan permits it. Never invent or substitute an unrelated visual. Do not delete a required resource, observation or constraint.',
     input.designInstructions ?? '',
     input.coveredTasks ?? '',
     input.sharedStimulus ?? '',
@@ -228,12 +231,12 @@ async function performQuestionRepair(input: RepairRequest, apiKey: string, reque
   const optionalResourceRemovals = new Set(input.plan && isGenericPlan(input.plan)
     ? plannedRepairParts(input).filter(part => part.resource === 'none').map(part => part.questionNumber) : []);
   const result = analyseGroupRepair(input.group, expanded.rows, input.scope, requiredParts, input.targetNumbers, input.mode, optionalResourceRemovals, {
-    physicsGeneration: input.physicsGeneration,
+    physicsGeneration: input.physicsGeneration, sharedResources: input.sharedResources,
     binaryQuestions: new Set(plannedRepairParts(input).filter(p => p.mcqStyle === "true_false").map(p => p.questionNumber)),
   });
   if (result.ok) {
     const proposed = input.group.map(row => ({...row, ...result.replacements[String(row.question_number)]}));
-    const mathsIssues = isMathematicsSubject(input.scope.subject ?? input.subject) ? validateMathsContentIntegrity(proposed) : [];
+    const mathsIssues = validateMathsContentIntegrity(proposed);
     if (mathsIssues.length) return {ok: false, replacements: {}, phase: 'validation',
       diagnostics: mathsIssues.map(issue => ({code: 'invalid_calculation', detail: issue.detail, partNumber: issue.questionNumber}))};
     // Choice totals are a whole-paper invariant. A repair contains one parent
@@ -254,7 +257,7 @@ export async function saveQuestionRepairs(supabase: any, examId: string, group: 
     const fix = replacements[String(row.question_number)];
     if (!fix) continue;
     const payload: any = {
-      original_question_text: row.question_text, question_text: fix.question_text, correct_answer: fix.correct_answer,
+      original_question_text: row.original_question_text ?? row.question_text, question_text: fix.question_text, correct_answer: fix.correct_answer,
       diagram_config: fix.diagram_config, table_data: fix.table_data, question_latex: null, generation_status: 'ai_generated',
     };
     if (fix.options !== undefined) payload.options = fix.options;

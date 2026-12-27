@@ -91,7 +91,7 @@ const historyTemplate = (): ProfileTemplate => ({
 it("checks the 105 printed marks separately from the 80 achievable marks and preserves every History alternative", () => {
   const template = historyTemplate(), plan = compileTemplate(template);
   const tasks = [
-    "Assess the reliability of the provided interpretations of imperial administration.",
+    "Assess how convincing the provided interpretations in Booklet Extract A, Booklet Extract B and Booklet Extract C are about imperial administration.",
     "Evaluate the significance of naval reform under Peter I.",
     "Assess the effectiveness of the Emancipation proposals under Catherine II.",
     "Discuss the influence of provincial officials on the collection of taxation.",
@@ -107,7 +107,17 @@ it("checks the 105 printed marks separately from the 80 achievable marks and pre
   expect(plan.choiceSections).toEqual([{ id: "b", title: "Section B — essays", answerCount: 2, parentIds: ["2", "3", "4"] }]);
   expect(plan.parts[0]).toMatchObject({ resource: "passage", passageCount: 3 });
   expect(templateInstructions(plan)).toContain("The whole printed question pool contains 105 marks.");
-  const options = { plan, expectedTotalMarks: 80, expectedPartCount: 4, checkRepetition: false };
+  const sharedResources = [
+    "Local government remained in the hands of provincial elites.",
+    "Central officials introduced new rules for provincial administration.",
+    "The impact of taxation varied between provinces.",
+  ].map((text, i) => ({
+    type: "text_extract", displayLabel: "Booklet Extract " + "ABC"[i], paragraphs: [text],
+    stimulusVersion: 1, stimulusPartIds: [plan.parts[0].partId],
+  }));
+  const options = { plan, sharedResources, expectedTotalMarks: 80, expectedPartCount: 4, checkRepetition: false };
+  expect(validateQuestionCandidates(rows, { ...options, sharedResources: sharedResources.slice(0, 2) }).defects)
+    .toContainEqual(expect.objectContaining({ code: "missing_required_resource", partId: "1" }));
   expect(validateQuestionCandidates(rows, options).defects).toEqual([]);
   expect(validateQuestionCandidates(rows.slice(0, 3), options).ok).toBe(false);
   const wrongGroup = rows.map((row, i) => i === 1 ? { ...row, root_question_number: "1" } : row);

@@ -33,9 +33,18 @@ describe("assessed instructions across languages", () => {
     "La suite est croissante. Vrai ou faux ?",
     "Indiquer si la proposition est vraie ou fausse.",
   ])("accepts a complete task through validation and repair: %s", task => {
-    const row = { question_number: "2a", marks: 2, task, correct_answer: "Synthetic key" };
+    const diagram_config = /du graphique/.test(task)
+      ? { type: "line_chart", datasets: [{label: "Suite", data: [{x: 0, y: 1}, {x: 1, y: 0.5}]}] }
+      : /tableau des effectifs|tabla de datos/.test(task)
+      ? { type: "data_table", headers: ["x", "n"], rows: [[1, 4], [2, "?"]] }
+      : undefined;
+    const row = { question_number: "2a", marks: 2, task, correct_answer: "Synthetic key", diagram_config };
     expect(hasAssessedTask(task)).toBe(true);
     expect(validateQuestionCandidates([row]).defects).toEqual([]);
+    if (diagram_config) {
+      expect(validateQuestionCandidates([{ ...row, diagram_config: null }]).defects.map(d => d.code))
+        .toEqual(["missing_required_resource"]);
+    }
     expect(normalizeRepairPart(row)).not.toBeNull();
   });
 

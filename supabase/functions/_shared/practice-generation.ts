@@ -1,6 +1,6 @@
+import { equations, graphText } from "./graph-curve.ts";
 import { questionPresentation } from "./question-presentation.ts";
-import { answerDisclosureDefects } from "./question-disclosure.ts";
-import { damagedProgram, proseOnly } from "./programming-content.ts";
+import { proseOnly } from "./programming-content.ts";
 import { profileLanguageInstructions, useCurriculumStyle } from "./profile-language.ts";
 import { generateResponseFormats, responseProposalCaller, commitGeneratedResponses } from './response-generation.ts';
 import { responseFormatsEnabled } from './response-format-policy.ts';
@@ -14,7 +14,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { z } from "https://esm.sh/zod@3.25.76";
 import { getDocument } from "https://esm.sh/pdfjs-serverless@0.2.1";
 import { validateNotes, formatNotesForPrompt, logNotesModeration } from "./notes-validator.ts";
-import { validateGraphQuestion, generateFallbackGraphSpec, logGraphValidation, parseLinearEquations } from "./graph-validator.ts";
+import { validateGraphQuestion, logGraphValidation } from "./graph-validator.ts";
 import { getRegionalPersona, getRegionAwareSubjectInstructions, getExamHardeningRules } from "./regional-personas.ts";
 import { buildGenerationContext, formatGenerationContextPrompt } from "./generation-context.ts";
 import { detectLiteraryText, buildLiteraryTextInstructions, buildExtractSafetyInstruction } from "./copyright-rules.ts";
@@ -32,11 +32,9 @@ import { validateCircuitConfig } from "./circuit-validation.ts";
 import { buildDifficultyInstructions } from "./difficulty-instructions.ts";
 import { NOTATION_RULES, SKETCH_TYPE_RULE, NUCLEAR_EQUATION_COMPLETION_INSTRUCTIONS } from "./generation-rules.ts";
 import { removeAnswerLeaks } from "./answer-leak-validator.ts";
-import { hasBrokenDiagramReference, scrubBrokenDiagramReferences } from "./question-text-scrubber.ts";
 import { sanitiseFeedback } from "./sanitise-feedback.ts";
 import { sanitiseQuestionText } from "./plain-notation.ts";
 import {
-  parseFunctionFromText,
   parseTransformFromText,
   generateCurveData,
   applyTransform,
@@ -44,15 +42,13 @@ import {
   extractKeyFeatures,
   transformKeyFeatures,
   calculateStudentFriendlyDomain,
+  evaluateFormulaAtX,
   extractMarkingFormula,
   normalizeFormulaExpression,
   generateCurveFromMarkingFormula,
   applyFormulaTransform,
   IDENTITY_TRANSFORM,
   logMathEngineOperation,
-  // Audit v5 additions - Secret Formula & Asymptote Validation
-  generateSecretMarkingFormula,
-  validateAsymptoteQuestion,
   type FunctionType,
   type TransformSpec,
   type GraphSeries,
@@ -135,9 +131,27 @@ export async function generateQuestionsInBackground(
     const physicsPracticeResult = (rows: any[]) => validateQuestionCandidates(rows, {
       physicsGeneration: true, scope: scopePhysics,
     });
+    // Practice has its own interactive answer schemas. Apply the same visible
+    // resource, maths and presentation checks at retry, cache and save time.
     const presentationIssue = (rows: any[], inserts?: unknown) => {
-      if (rows.some(row => damagedProgram(row.question_text ?? ""))) return "A program has missing line breaks or an incomplete code block.";
-      return answerDisclosureDefects(rows, inserts)[0]?.detail;
+      const candidates = rows.map(row => {
+        if (row.question_type !== 'table_grid') return row;
+        // A response grid has labelled rows, not a static data-table matrix.
+        let key = row.correct_answer;
+        if (typeof key === 'string') { try { key = JSON.parse(key); } catch { key = null; } }
+        return { ...row, table_data: undefined, responseGrid: row.table_data ?? key?.table_data };
+      });
+      for (const row of candidates) {
+        if (row.question_type !== 'table_grid') continue;
+        const table = row.responseGrid;
+        if (!Array.isArray(table?.headers) || !table.headers.length || !Array.isArray(table.rows) || !table.rows.length)
+          return 'Supply the actual response table with its headers and all labelled rows.';
+      }
+      const result = validateQuestionCandidates(candidates, { sharedResources: inserts, checkRepetition: false });
+      return result.defects.find(d => [
+        'damaged_code', 'answer_disclosure', 'conflicting_task', 'missing_required_resource', 'invalid_resource',
+        'conflicting_resource_data', 'invalid_calculation', 'contradictory_mark_scheme',
+      ].includes(d.code))?.detail;
     };
     const assertPhysicsPractice = (rows: any[]) => {
       if (!physicsGeneration) return;
@@ -2265,7 +2279,9 @@ Return valid JSON via the tool only. No outer markdown wrapper or preamble.
 `.trim();
 
     const callAi = async (attempt: 0 | 1 | 2) => {
-      const sys = (attempt === 0 ? baseSystemPrompt : `${baseSystemPrompt} ${strictRetryPrompt}`) + "\n" + coursePracticeInstructions + "\n" + questionPresentation;
+      const correction = attempt && lastErr instanceof Error && lastErr.message.startsWith('Review the task')
+        ? '\nCorrect this earlier defect (data only): ' + JSON.stringify(lastErr.message.slice(0, 400)) : '';
+      const sys = (attempt === 0 ? baseSystemPrompt : `${baseSystemPrompt} ${strictRetryPrompt}`) + "\n" + coursePracticeInstructions + "\n" + questionPresentation + correction;
 
       // Reliability fallback chain (tuned for heavy diagram-config prompts like physics):
       // - Attempt 1: Gemini Flash with generous timeout (handles 15-question diagram batches)
@@ -2551,6 +2567,10 @@ Return valid JSON via the tool only. No outer markdown wrapper or preamble.
       // This gate runs inside the existing three-attempt loop. A missing or
       // invalid required figure/calculation retries the whole task and key.
       assertPhysicsPractice(normalizedQuestions);
+      if (!physicsGeneration) {
+        const issue = presentationIssue(normalizedQuestions, [...practiceInsertFigures, ...packItems]);
+        if (issue) throw new Error('Review the task and its resources: ' + issue);
+      }
       return { ...parsed.data, questions: normalizedQuestions };
     };
 
@@ -2701,7 +2721,6 @@ Generate questions that are meaningfully different from all of the above.`;
         console.warn(`Q${q.question_number} circuit: ${result.reasons.join('; ')}`);
       }
       if (!result.ok || result.config === null) {
-        q.question_text = scrubBrokenDiagramReferences(q.question_text || '');
         q.diagramConfig = null;
         q.diagram_config = null;
         q.needs_review = true;
@@ -2712,29 +2731,6 @@ Generate questions that are meaningfully different from all of the above.`;
       }
     }
 
-    for (const q of questions as any[]) {
-      if (physicsGeneration) continue;
-      const hasBrokenRef = hasBrokenDiagramReference(q.question_text || '', q.diagramConfig, q.chart_data ?? q.options);
-      if (!hasBrokenRef) continue;
-
-      console.error(
-        `Broken diagram reference detected in Q${q.question_number}: "${String(q.question_text || '').slice(0, 100)}..."`
-      );
-
-      const scrubbed = scrubBrokenDiagramReferences(q.question_text || '');
-      const stillBroken = hasBrokenDiagramReference(scrubbed, null) || scrubbed.length < 30;
-
-      q.question_text = scrubbed;
-      q.needs_review = true;
-      q.extraction_confidence = stillBroken ? 0.1 : Math.min(q.extraction_confidence ?? 1, 0.4);
-      q.rationale = [
-        typeof q.rationale === 'string' ? q.rationale : '',
-        stillBroken
-          ? 'Review required: this question referenced a missing diagram and could not be fully repaired automatically.'
-          : 'Review required: a missing-diagram reference was auto-scrubbed from the question text.',
-      ].filter(Boolean).join('\n\n');
-    }
-    
     // =====================================================================
     // PHASE 5.5: NON-MATH GRAPH ENFORCEMENT (Deterministic Post-Processing)
     // =====================================================================
@@ -2774,9 +2770,9 @@ Generate questions that are meaningfully different from all of the above.`;
           pa.expectedPoints = pa.expectedPath.map((p: any) => ({ x: p.x, y: p.y }));
           console.info(`[NON-MATH ENFORCEMENT] Q${q.question_number}: expectedPath OK with ${pa.expectedPath.length} vertices`);
         } else {
-          // RULE 3: AI didn't provide expectedPath — try to salvage from expectedCurve or series data
+          // Only a private expected curve can supply the expected path.
           // Check if the existing curve data looks piecewise (few points with sharp corners)
-          const curveData = pa.expectedCurve?.data || graphData.graphConfig?.series?.[0]?.data;
+          const curveData = pa.expectedCurve?.data;
           if (Array.isArray(curveData) && curveData.length >= 2) {
             if (curveData.length <= 20) {
               // Few enough points — likely already piecewise, promote to expectedPath
@@ -2785,19 +2781,10 @@ Generate questions that are meaningfully different from all of the above.`;
               delete pa.expectedCurve;
               console.info(`[NON-MATH ENFORCEMENT] Q${q.question_number}: Promoted ${curveData.length}-point curve to expectedPath`);
             } else {
-              // Too many points = smooth polynomial curve (EXACTLY the cubic bug).
-              // DO NOT salvage — this produces the broken cubic rendering.
-              // Instead, discard the curve entirely and downgrade to short_answer.
-              console.warn(`[NON-MATH ENFORCEMENT] Q${q.question_number}: REJECTING ${curveData.length}-point smooth curve — AI generated a polynomial instead of discrete path. Downgrading to short_answer.`);
+              // Dense observations are not proof of a smooth polynomial.
+              // Retain the supplied plotting key instead of inventing a text task.
+              pa.expectedPath = curveData.map((p: any) => ({ x: p.x, y: p.y }));
               delete pa.expectedCurve;
-              // Clear all curve data to prevent any rendering
-              if (graphData.graphConfig?.series) {
-                graphData.graphConfig.series = [];
-              }
-              // Downgrade question type since we can't render this correctly
-              q.question_type = 'short_answer';
-              q.correct_answer = 'See worked solution for the correct graph description.';
-              continue; // Skip remaining rules for this question
             }
           } else {
             console.warn(`[NON-MATH ENFORCEMENT] Q${q.question_number}: No expectedPath and no salvageable curve data — graph may not render correctly`);
@@ -3050,58 +3037,6 @@ Generate questions that are meaningfully different from all of the above.`;
       }
     }
 
-    // Validate and transform questions
-    // ── FIGURE-REFERENCE GATE (same battery as exams) ───────────────────────
-    {
-      const CALC_DEMAND_RE = /\bcalculat|difference between|to the nearest|percentage|per\s?cent\b|\bmean\b|\bmedian\b|\bsum of\b|how many (more|fewer|times)|times (greater|higher|larger)/i;
-      const PHANTOM_RE = /shown in the (image|photograph|photo|diagram|figure)|in the (image|photograph|photo) (above|below|provided)/i;
-      const figByNum = new Map(practiceInsertFigures.map((f: any) => [String(f.figureNumber), f]));
-      const beforeGate = questions.length;
-      questions = questions.filter((q: any) => {
-        // Question-local versioned resources have already passed their own
-        // contract; they are not references to the optional insert booklet.
-        if (physicsGeneration) return true;
-        const text = proseOnly(String(q.question_text || ''));
-        const refs = [...text.matchAll(/Figure\s+(\d+)/gi)].map((m) => m[1]);
-        if (refs.length === 0) {
-          if (PHANTOM_RE.test(text)) {
-            console.warn(`[figgate] Q${q.question_number} references an image that was never generated — dropped (phantom asset)`);
-            return false;
-          }
-          return true;
-        }
-        for (const n of refs) {
-          const fig = figByNum.get(n);
-          if (!fig) {
-            console.warn(`[figgate] Q${q.question_number} references Figure ${n}, which does not exist — dropped`);
-            return false;
-          }
-          if (fig.type === 'data_table') {
-            const tableWords = new Set(
-              fig.rows.flat().filter((cell: any) => typeof cell === 'string')
-                .flatMap((cell: string) => cell.split(/[^A-Za-z]+/)).filter(Boolean)
-                .map((w: string) => w.toLowerCase())
-            );
-            const pairs = [...text.matchAll(/(?:for|between)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+and\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)/g)];
-            for (const m of pairs) {
-              for (const name of [m[1], m[2]]) {
-                if (name.split(/\s+/).some((w) => !tableWords.has(w.toLowerCase()))) {
-                  console.warn(`[figgate] Q${q.question_number} names "${name}" not in table Figure ${n} — dropped (entity mismatch)`);
-                  return false;
-                }
-              }
-            }
-          }
-          if (fig.type === 'map_points' && CALC_DEMAND_RE.test(text)) {
-            console.warn(`[figgate] Q${q.question_number} demands calculation from categorical map Figure ${n} — dropped`);
-            return false;
-          }
-        }
-        return true;
-      });
-      if (beforeGate !== questions.length) console.log(`[figgate] removed ${beforeGate - questions.length} figure-contract violations`);
-    }
-
     const questionsToInsert = questions.map((q: any, idx: number) => {
       if (physicsGeneration) {
         // New Physics uses its checked public setup and private envelope. The
@@ -3153,25 +3088,13 @@ Generate questions that are meaningfully different from all of the above.`;
                                       /\b(sketch|plot|draw)\s+(the\s+)?(graph|curve)?\s*(of\s+)?y\s*=\s*-?\s*\d*\s*[a-zA-Z]\s*\(/i.test(questionTextRaw)) &&
                                      !/[a-zA-Z]\s*\(\s*x\s*\)\s*=/i.test(questionTextRaw);
       
-      // *** FIX 1: "The graph shows..." pattern MUST have a graph ***
-      // If question says "graph shows" or "diagram shows" but doesn't have graph_plotting type, fix it
-      const hasGraphShowsPattern = /\b(the\s+)?(graph|diagram|curve|figure)\s+(shows|displays|represents|illustrates)\b/i.test(questionTextRaw);
-      const hasSketchVerb = /\bsketch\b/i.test(questionText);
-      const hasPlotVerb = /\bplot\b/i.test(questionText);
-      const hasDrawVerb = /\bdraw\b/i.test(questionText);
-      const needsGraphInput = hasSketchVerb || hasPlotVerb || hasDrawVerb;
-      
-      // *** FIX 2: Sketch questions MUST have graph_plotting input type ***
-      if (needsGraphInput && q.question_type !== 'graph_plotting' && q.question_type !== 'graph_interpretation') {
-        console.info(`Question ${q.question_number}: Converting "${q.question_type}" to graph_plotting - contains "${hasSketchVerb ? 'sketch' : hasPlotVerb ? 'plot' : 'draw'}" command`);
+      // Preserve explicit interactive types. A mention of a graph, or an
+      // instruction to draw a conclusion, does not create a plotting task.
+      if (['short_answer', 'extended'].includes(q.question_type) && !q.chart_data && !q.diagram_config && !q.diagramConfig &&
+          /\b(?:sketch|plot|draw)\s+(?:(?:the|a)\s+)?(?:graph|curve|points?|line|[yf]\s*=)/i.test(questionTextRaw)) {
         q.question_type = 'graph_plotting';
-        
-        // Ensure we have graph data
-        if (!q.correct_answer || typeof q.correct_answer === 'string' && !q.correct_answer.includes('graphConfig')) {
-          q.correct_answer = null; // Will be regenerated below
-        }
       }
-      
+
       // =====================================================================
       // FORMULA-DRIVEN INHERITANCE FROM PARENT QUESTION (1a -> 1b, 1c, etc.)
       // =====================================================================
@@ -3361,99 +3284,6 @@ Generate questions that are meaningfully different from all of the above.`;
         }
       }
       
-      // Store base graph data for first question in group (for later sub-questions to inherit)
-      if (isFirstInGroup && group && !group.baseCurveData) {
-        // Will be populated after graph generation below
-      }
-      
-      // =====================================================================
-      // FIX 3: "The graph shows g(x)" with UNDEFINED g(x) - must generate fallback
-      // =====================================================================
-      // If question says "graph shows y = g(x)" but g(x) is never defined, generate a fallback
-      if (mentionsUndefinedGraph && !isSubQuestion) {
-        console.warn(`Question ${q.question_number}: References undefined g(x) - generating fallback curve`);
-        
-        // Generate a sensible fallback function (quadratic or cubic)
-        // Use different functions based on question number to add variety
-        const functionVariants = [
-          { fn: { type: 'quadratic' as const, a: 1, b: 0, c: -4 }, label: 'g(x) = x² - 4' },
-          { fn: { type: 'factored_cubic' as const, roots: [0, -2, 2] }, label: 'g(x) = x(x+2)(x-2)' },
-          { fn: { type: 'quadratic' as const, a: -1, b: 2, c: 3 }, label: 'g(x) = -x² + 2x + 3' },
-          { fn: { type: 'polynomial' as const, coefficients: [0, 1, 0, 1] }, label: 'g(x) = x + x³' },
-        ];
-        
-        const variant = functionVariants[idx % functionVariants.length];
-        const fallbackDomain: [number, number] = [-5, 5];
-        const fallbackBranches = generateCurveData(variant.fn, fallbackDomain, IDENTITY_TRANSFORM);
-        
-        if (fallbackBranches.length > 0 && fallbackBranches[0].data.length > 0) {
-          // Calculate y domain from generated data
-          const yValues = fallbackBranches[0].data.map(p => p.y);
-          const minY = Math.min(...yValues);
-          const maxY = Math.max(...yValues);
-          const yPad = Math.max(2, (maxY - minY) * 0.2);
-          const domainY: [number, number] = [Math.floor(minY - yPad), Math.ceil(maxY + yPad)];
-          
-          const fallbackGraphData = {
-            graphType: 'plotting',
-            graphConfig: {
-              chartType: 'line',
-              xLabel: 'x',
-              yLabel: 'y',
-              domainX: fallbackDomain,
-              domainY: domainY,
-              xDomain: fallbackDomain,
-              yDomain: domainY,
-              grid: { show: true, stepX: 1, stepY: 1 },
-              series: [{
-                id: 'gx',
-                label: variant.label,
-                data: fallbackBranches[0].data,
-                showLine: true,
-                lineStyle: 'solid',
-                color: 'hsl(var(--primary))'
-              }]
-            },
-            plottingAnswer: {
-              expectedPoints: fallbackBranches[0].data.filter((p, i) => i % 15 === 0).slice(0, 3),
-              toleranceUnits: 0.5,
-              marksPerPoint: Math.max(1, Math.floor(q.marks / 2)),
-              expectedCurve: {
-                id: 'expected',
-                label: 'Expected',
-                data: fallbackBranches[0].data,
-                showLine: true,
-                lineStyle: 'dashed',
-                color: '#22c55e'
-              }
-            }
-          };
-          
-          q.correct_answer = fallbackGraphData;
-          q.question_type = 'graph_plotting';
-          
-          // Store as base for any sub-questions
-          if (group && isFirstInGroup) {
-            group.baseFunction = variant.label;
-            group.baseCurveData = fallbackBranches[0].data;
-            group.baseDomainX = fallbackDomain;
-            group.baseDomainY = domainY;
-            group.baseSeries = fallbackGraphData.graphConfig.series;
-            group.baseGraphConfig = fallbackGraphData.graphConfig;
-          }
-          
-          console.info(`Question ${q.question_number}: Generated fallback g(x) curve with ${fallbackBranches[0].data.length} points`);
-        }
-      }
-      
-      // *** FIX 3b: "The graph shows..." MUST include visible graph data ***
-      if (hasGraphShowsPattern && q.question_type !== 'graph_plotting' && q.question_type !== 'graph_interpretation') {
-        console.info(`Question ${q.question_number}: Converting to graph_plotting - says "graph shows" but was ${q.question_type}`);
-        q.question_type = needsGraphInput ? 'graph_plotting' : 'graph_interpretation';
-        q.correct_answer = null; // Force regeneration
-      }
-      
-      // *** CRITICAL: COMMAND VERB DETECTION - Convert graph questions to short_answer when appropriate ***
       const isGraphType = q.question_type === 'graph_plotting' || q.question_type === 'graph_interpretation' || q.question_type === 'graph_transformation';
       
       // *** NEW: Detect MCQ questions wrongly marked as graph_plotting ***
@@ -3462,132 +3292,11 @@ Generate questions that are meaningfully different from all of the above.`;
       const hasOptions = Array.isArray(q.options) && q.options.length >= 2;
       const hasSingleLetterAnswer = typeof q.correct_answer === 'string' && /^[A-D]$/i.test(q.correct_answer);
       
-      if (isGraphType && isMcqPattern && (hasOptions || hasSingleLetterAnswer)) {
-        console.info(`Question ${q.question_number}: Converting ${q.question_type} to MCQ - detected "Which of the following" pattern`);
-        q.question_type = 'mcq';
-        
-        // Ensure we have options
-        if (!hasOptions) {
-          q.options = ['A', 'B', 'C', 'D'];
-        }
-        
-        // Ensure correct_answer is just the letter
-        if (typeof q.correct_answer !== 'string' || !/^[A-D]$/i.test(q.correct_answer)) {
-          q.correct_answer = 'A'; // Default if not specified
-        }
-      }
-      else if (isGraphType && !needsGraphInput && !hasGraphShowsPattern) {
-        // Verbs that indicate algebraic/numeric answers (NOT graph interaction)
-        const algebraicVerbs = /\b(write down|state|find|calculate|determine|give|work out)\b/i;
-        // Verbs that indicate graph interaction IS required
-        const graphicalVerbs = /\b(sketch|plot|draw|mark|on the grid|on the axes|on the diagram)\b/i;
-        
-        const hasAlgebraicVerb = algebraicVerbs.test(questionText);
-        const hasGraphicalVerb = graphicalVerbs.test(questionText);
-        
-        // If question uses algebraic verbs but NOT graphical verbs, convert to short_answer
-        if (hasAlgebraicVerb && !hasGraphicalVerb) {
-          console.info(`Question ${q.question_number}: Converting ${q.question_type} to short_answer - uses algebraic verb "${questionText.match(algebraicVerbs)?.[0]}" without graphical action`);
-          
-          // Try to extract numeric answer from the graph data
-          let convertedAnswer: any = { textAnswer: '' };
-          
-          try {
-            const graphData = typeof q.correct_answer === 'string' 
-              ? JSON.parse(q.correct_answer) 
-              : q.correct_answer;
-            
-            // Check for coordinate answers
-            if (graphData?.plottingAnswer?.expectedPoints?.[0]) {
-              const pt = graphData.plottingAnswer.expectedPoints[0];
-              convertedAnswer = {
-                coordinateAnswer: { x: pt.x, y: pt.y },
-                textAnswer: `(${pt.x}, ${pt.y})`,
-                alternatives: [`(${pt.x},${pt.y})`, `${pt.x}, ${pt.y}`]
-              };
-            }
-            // Check for interpretation text answers
-            else if (graphData?.interpretationFields?.[0]) {
-              const field = graphData.interpretationFields[0];
-              convertedAnswer = {
-                textAnswer: String(field.correctAnswer),
-                alternatives: field.alternatives || field.synonyms || []
-              };
-              if (typeof field.correctAnswer === 'number') {
-                convertedAnswer.numericAnswer = field.correctAnswer;
-              }
-            }
-          } catch (e) {
-            console.warn(`Question ${q.question_number}: Failed to extract answer during conversion`);
-          }
-          
-          q.question_type = 'short_answer';
-          q.correct_answer = convertedAnswer;
-        }
-      }
-      
-      // Validate table_grid questions have required fields
+      if (isGraphType && isMcqPattern && hasOptions && hasSingleLetterAnswer) q.question_type = 'mcq';
+
       if (q.question_type === 'table_grid') {
-        if (!q.table_data) {
-          console.warn(`Question ${q.question_number}: table_grid type but missing table_data, downgrading to short_answer`);
-          q.question_type = 'short_answer';
-        } else {
-          // CRITICAL: Ensure rows array exists and is valid
-          if (!Array.isArray(q.table_data.rows) || q.table_data.rows.length === 0) {
-            console.warn(`Question ${q.question_number}: table_grid missing rows array, generating fallback`);
-            
-            // Try to infer rows from question context
-            const questionLower = (q.question_text || '').toLowerCase();
-            let fallbackRows: Array<{ id: string; label: string }> = [];
-            
-            // Common table patterns
-            if (/statement|claim|fact/i.test(questionLower)) {
-              fallbackRows = [
-                { id: 'row1', label: 'Statement 1' },
-                { id: 'row2', label: 'Statement 2' },
-                { id: 'row3', label: 'Statement 3' },
-              ];
-            } else if (/x\s*[=:]/i.test(questionLower) || /coordinate|point/i.test(questionLower)) {
-              fallbackRows = [
-                { id: 'row1', label: 'x = 0' },
-                { id: 'row2', label: 'x = 1' },
-                { id: 'row3', label: 'x = 2' },
-              ];
-            } else if (/segment|interval|range/i.test(questionLower)) {
-              fallbackRows = [
-                { id: 'row1', label: 'Segment A-B' },
-                { id: 'row2', label: 'Segment B-C' },
-                { id: 'row3', label: 'Segment C-D' },
-              ];
-            } else {
-              // Generic fallback
-              fallbackRows = [
-                { id: 'row1', label: 'Item 1' },
-                { id: 'row2', label: 'Item 2' },
-                { id: 'row3', label: 'Item 3' },
-              ];
-            }
-            
-            q.table_data.rows = fallbackRows;
-          }
-          
-          // Ensure headers array exists
-          if (!Array.isArray(q.table_data.headers) || q.table_data.headers.length === 0) {
-            console.warn(`Question ${q.question_number}: table_grid missing headers, generating fallback`);
-            
-            const tableType = q.table_data.tableType || q.table_data.table_interaction_type || 'text_entry';
-            
-            if (tableType === 'tf_single' || /true.*false/i.test(q.question_text || '')) {
-              q.table_data.headers = ['', 'True', 'False'];
-            } else if (tableType === 'tick_cross' || /tick.*cross/i.test(q.question_text || '')) {
-              q.table_data.headers = ['', 'Tick', 'Cross'];
-            } else if (/increase|decrease/i.test(q.question_text || '')) {
-              q.table_data.headers = ['', 'Increasing', 'Decreasing'];
-            } else {
-              q.table_data.headers = ['', 'Answer'];
-            }
-          }
-          
+        // Missing tables already failed inside the bounded attempt loop.
+        if (q.table_data) {
           // Validate headers aren't placeholders
           const headers: string[] = q.table_data.headers || [];
           const placeholderPatterns = /^(Element|Option|Column|Item|Row|Cell)\s*\d+$/i;
@@ -3700,16 +3409,18 @@ Generate questions that are meaningfully different from all of the above.`;
             : q.correct_answer;
           
           // NEW: For non-math subjects, expectedPath IS the valid data — skip math engine entirely
-          if (!isMathSubject && graphData?.plottingAnswer?.expectedPath?.length >= 2) {
+          if (q.question_type === 'graph_plotting' && graphData?.graphConfig &&
+              (graphData.plottingAnswer?.expectedPath?.length >= 2 || graphData.plottingAnswer?.expectedCurve?.data?.length >= 2 ||
+                graphData.plottingAnswer?.expectedPoints?.length || graphData.plottingAnswer?.markingFormula)) {
             hasValidData = true;
-            console.info(`Q${q.question_number}: expectedPath has ${graphData.plottingAnswer.expectedPath.length} vertices — skipping math curve generation`);
+
           }
           
           if (!hasValidData) {
             const series = graphData?.graphConfig?.series;
             if (Array.isArray(series) && series.length > 0) {
               const firstSeries = series[0];
-              if (Array.isArray(firstSeries?.data) && firstSeries.data.length >= 3) {
+              if (Array.isArray(firstSeries?.data) && firstSeries.data.length >= 2) {
                 hasValidData = true;
               }
             }
@@ -3718,192 +3429,17 @@ Generate questions that are meaningfully different from all of the above.`;
           console.warn(`Question ${q.question_number}: Failed to parse graphConfig for data check`);
         }
         
-        // *** CRITICAL: ALWAYS try to generate question-specific curve data ***
-        // This fixes the issue where AI returns empty graphConfig or generic fallback data
         if (!hasValidData) {
           console.info(`Question ${q.question_number}: No valid series data - generating from question context`);
           
           const qText = q.question_text || '';
           
-          // Extract key points from question text
-          const coordPatterns = [
-            /(?:crosses|intercept|root|zero)[^.]*?\((-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\)/gi,
-            /(?:turning point|vertex|maximum|minimum|max|min)[^.]*?\((-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\)/gi,
-            /(?:passes through|through)[^.]*?\((-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\)/gi,
-            /at\s+[A-Z]?\s*\((-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\)/gi,
-          ];
-          
-          const extractedPoints: Array<{x: number, y: number, type?: string}> = [];
-          
-          for (const pattern of coordPatterns) {
-            let match;
-            const text = qText;
-            pattern.lastIndex = 0;
-            while ((match = pattern.exec(text)) !== null) {
-              const x = parseFloat(match[1]);
-              const y = parseFloat(match[2]);
-              if (!isNaN(x) && !isNaN(y)) {
-                extractedPoints.push({ x, y });
-              }
-            }
-          }
-          
-          console.info(`Question ${q.question_number}: Extracted ${extractedPoints.length} key points from text:`, extractedPoints);
-          
-          // NEW: For economics/science, detect linear equations and generate correct data
-          if (extractedPoints.length === 0) {
-            const linearEqs = parseLinearEquations(qText);
-            if (linearEqs.length > 0) {
-              console.info(`Question ${q.question_number}: Detected ${linearEqs.length} linear equation(s) — generating coordinates from equations`);
-              hasValidData = true; // Mark as valid so fallback doesn't overwrite
-              
-              const colors = ['#3b82f6', '#ef4444', '#22c55e', '#f59e0b'];
-              const generatedSeries: any[] = [];
-              
-              for (let eqIdx = 0; eqIdx < linearEqs.length; eqIdx++) {
-                const eq = linearEqs[eqIdx];
-                const xIntercept = eq.slope !== 0 ? Math.abs(eq.intercept / eq.slope) : 50;
-                const maxX = Math.ceil(xIntercept * 1.1 / 5) * 5;
-                const points: Array<{x: number; y: number}> = [];
-                const numPts = 6;
-                for (let i = 0; i < numPts; i++) {
-                  const x = Math.round((i * maxX / (numPts - 1)) * 100) / 100;
-                  const y = Math.round((eq.intercept + eq.slope * x) * 100) / 100;
-                  if (y >= 0) points.push({ x, y });
-                }
-                generatedSeries.push({
-                  id: eq.label.toLowerCase().replace(/[^a-z0-9]/g, '_'),
-                  label: eq.label,
-                  data: points,
-                  showLine: true,
-                  color: colors[eqIdx % colors.length]
-                });
-              }
-              
-              // Build the correct graphConfig with proper axis scaling
-              const allYs = generatedSeries.flatMap((s: any) => s.data.map((p: any) => p.y));
-              const allXs = generatedSeries.flatMap((s: any) => s.data.map((p: any) => p.x));
-              const maxY = Math.ceil(Math.max(...allYs) * 1.1 / 10) * 10;
-              const maxXVal = Math.ceil(Math.max(...allXs) * 1.1 / 5) * 5;
-              
-              try {
-                const existingGraphData = typeof q.correct_answer === 'string' ? JSON.parse(q.correct_answer) : q.correct_answer;
-                if (existingGraphData && existingGraphData.graphConfig) {
-                  existingGraphData.graphConfig.series = generatedSeries;
-                  existingGraphData.graphConfig.xDomain = [0, maxXVal];
-                  existingGraphData.graphConfig.yDomain = [0, maxY];
-                  existingGraphData.graphConfig.domainX = [0, maxXVal];
-                  existingGraphData.graphConfig.domainY = [0, maxY];
-                  existingGraphData.graphConfig.xLabel = existingGraphData.graphConfig.xLabel || 'Quantity (Q)';
-                  existingGraphData.graphConfig.yLabel = existingGraphData.graphConfig.yLabel || 'Price (P)';
-                  q.correct_answer = JSON.stringify(existingGraphData);
-                }
-              } catch {
-                // If we can't parse existing, build fresh
-                const freshData = {
-                  graphType: 'interpretation',
-                  graphConfig: {
-                    chartType: 'line',
-                    xLabel: 'Quantity (Q)',
-                    yLabel: 'Price (P)',
-                    xDomain: [0, maxXVal],
-                    yDomain: [0, maxY],
-                    domainX: [0, maxXVal],
-                    domainY: [0, maxY],
-                    series: generatedSeries,
-                    grid: { show: true, stepX: Math.ceil(maxXVal / 10), stepY: Math.ceil(maxY / 10) }
-                  },
-                  interpretationFields: [{ id: 'answer', type: 'text', question: 'Enter your answer based on the graph', correctAnswer: '', marks: 2 }]
-                };
-                q.correct_answer = JSON.stringify(freshData);
-              }
-            }
-          }
-          
-          // CRITICAL: Detect transformation type from question text
-          // e.g., "Sketch y = f(x) + 2" means vertical translation +2
-          // e.g., "Sketch y = f(x - 3)" means horizontal translation +3
-          // e.g., "Sketch y = 2f(x)" means vertical stretch by 2
-          // e.g., "Sketch y = f(2x)" means horizontal compression by 1/2
-          // e.g., "Sketch y = -f(x)" means reflection in x-axis
-          // e.g., "Sketch y = f(-x)" means reflection in y-axis
-          
-          interface TransformConfig {
-            verticalShift: number;
-            horizontalShift: number;
-            verticalStretch: number;
-            horizontalStretch: number;
-            reflectX: boolean;
-            reflectY: boolean;
-          }
-          
-          const transform: TransformConfig = {
-            verticalShift: 0,
-            horizontalShift: 0,
-            verticalStretch: 1,
-            horizontalStretch: 1,
-            reflectX: false,
-            reflectY: false,
-          };
-          
-          // Parse transformation from question text
-          // Pattern: f(x) + a or f(x) - a (vertical shift)
-          const vertShiftMatch = qText.match(/f\(x\)\s*([+-])\s*(\d+(?:\.\d+)?)/i);
-          if (vertShiftMatch) {
-            const sign = vertShiftMatch[1] === '+' ? 1 : -1;
-            transform.verticalShift = sign * parseFloat(vertShiftMatch[2]);
-            console.info(`Question ${q.question_number}: Detected vertical shift: ${transform.verticalShift}`);
-          }
-          
-          // Pattern: f(x + a) or f(x - a) (horizontal shift, OPPOSITE direction)
-          const horizShiftMatch = qText.match(/f\(x\s*([+-])\s*(\d+(?:\.\d+)?)\)/i);
-          if (horizShiftMatch) {
-            // f(x - 3) shifts RIGHT by 3, f(x + 2) shifts LEFT by 2
-            const sign = horizShiftMatch[1] === '-' ? 1 : -1;
-            transform.horizontalShift = sign * parseFloat(horizShiftMatch[2]);
-            console.info(`Question ${q.question_number}: Detected horizontal shift: ${transform.horizontalShift}`);
-          }
-          
-          // Pattern: af(x) where a is a number (vertical stretch)
-          const vertStretchMatch = qText.match(/(\d+(?:\.\d+)?)\s*f\(x\)/i);
-          if (vertStretchMatch) {
-            transform.verticalStretch = parseFloat(vertStretchMatch[1]);
-            console.info(`Question ${q.question_number}: Detected vertical stretch: ${transform.verticalStretch}`);
-          }
-          
-          // Pattern: f(ax) where a is a number (horizontal compression)
-          const horizStretchMatch = qText.match(/f\((\d+(?:\.\d+)?)x\)/i);
-          if (horizStretchMatch) {
-            transform.horizontalStretch = parseFloat(horizStretchMatch[1]);
-            console.info(`Question ${q.question_number}: Detected horizontal stretch factor: ${transform.horizontalStretch}`);
-          }
-          
-          // Pattern: -f(x) (reflection in x-axis)
-          if (/-\s*f\(x\)/i.test(qText) && !/f\(x\)\s*-/i.test(qText)) {
-            transform.reflectX = true;
-            console.info(`Question ${q.question_number}: Detected reflection in x-axis`);
-          }
-          
-          // Pattern: f(-x) (reflection in y-axis)
-          if (/f\(-x\)/i.test(qText)) {
-            transform.reflectY = true;
-            console.info(`Question ${q.question_number}: Detected reflection in y-axis`);
-          }
-          
-          // Generate base curve (reference curve y = f(x))
-          let baseCurveData: Array<{x: number, y: number}> = [];
-          let domainX: [number, number] = [-5, 5];
-          let domainY: [number, number] = [-5, 10];
-          
-          // Track if this is a discontinuous function requiring multiple branches
-          let isDiscontinuous = false;
-          let curveBranches: Array<Array<{x: number, y: number}>> = [];
-          
-          // ========== MATH ENGINE INTEGRATION ==========
-          // Use the centralized math engine for function parsing and curve generation
-          
-          // Parse function type from question text
-          const parsedFunction = parseFunctionFromText(qText);
+          // Only derive missing plot data from a complete, unambiguous equation.
+          // The general sketch parser also accepts partial expressions and
+          // illustrative defaults, which are unsuitable as evidence for a key.
+          const formulas = equations(graphText(qText));
+          const parsedFunction: FunctionType | null = formulas.length === 1 && q.question_type === 'graph_plotting'
+            ? { type: 'polynomial', coefficients: formulas[0] } : null;
           const parsedTransform = parseTransformFromText(qText);
           
           // Detect if this is a "sketch" question (student should get empty grid)
@@ -3922,17 +3458,7 @@ Generate questions that are meaningfully different from all of the above.`;
             const sketchability = isSketchable(parsedFunction, initialDomain);
             
             if (!sketchability.sketchable) {
-              logMathEngineOperation('ComplexFunctionDowngrade', {
-                questionNumber: q.question_number,
-                reason: sketchability.reason
-              });
-              // Downgrade to feature-based question
-              q.question_type = 'short_answer';
-              q.correct_answer = {
-                textAnswer: 'Identify key features: asymptotes, intercepts, and behaviour.',
-                alternatives: []
-              };
-              hasValidData = true;
+              throw new Error('The requested curve is not sketchable with the available graph controls.');
             } else {
               // Extract key features first
               const features = extractKeyFeatures(parsedFunction, initialDomain);
@@ -4125,71 +3651,6 @@ Generate questions that are meaningfully different from all of the above.`;
                 : plottingAnswer.expectedCurve?.data?.length || 0
             });
             
-            // ========== AUDIT V5 FIX #2: SECRET MARKING FORMULA ==========
-            // If no explicit markingFormula but question describes features,
-            // reverse-engineer a formula from the described turning points/intercepts
-            if (!plottingAnswer.markingFormula) {
-              const secretResult = generateSecretMarkingFormula(qText);
-              
-              if (secretResult.formula) {
-                plottingAnswer.markingFormula = secretResult.formula;
-                (plottingAnswer as any)._isSecretFormula = true;
-                
-                // Regenerate expectedCurve from secret formula
-                const secretCurve = generateCurveFromMarkingFormula(secretResult.formula, domainX);
-                if (secretCurve.length > 0 && secretCurve[0].data.length >= 10) {
-                  plottingAnswer.expectedCurve = secretCurve.length > 1 
-                    ? secretCurve 
-                    : secretCurve[0];
-                }
-                
-                logMathEngineOperation('SecretFormulaApplied', {
-                  questionNumber: q.question_number,
-                  features: secretResult.features,
-                  secretFormula: secretResult.formula,
-                  curvePointCount: secretCurve.reduce((sum, b) => sum + b.data.length, 0)
-                });
-              }
-            }
-            
-            // ========== AUDIT V5 FIX #3: ASYMPTOTE VALIDATION ==========
-            // For questions mentioning asymptotes, validate the formula has correct behavior
-            const hasAsymptoteMention = /asymptote|1\/|reciprocal|undefined\s*at/i.test(qText);
-            if (hasAsymptoteMention && plottingAnswer.markingFormula) {
-              const asymptoteValidation = validateAsymptoteQuestion(qText, plottingAnswer.markingFormula);
-              
-              logMathEngineOperation('AsymptoteValidationResult', {
-                questionNumber: q.question_number,
-                valid: asymptoteValidation.valid,
-                reason: asymptoteValidation.reason,
-                plotPointCount: asymptoteValidation.plotPointCount,
-                expectedAsymptotes: asymptoteValidation.expectedAsymptotes,
-                actualAsymptotes: asymptoteValidation.actualAsymptotes
-              });
-              
-              // If invalid, flag for potential re-generation
-              if (!asymptoteValidation.valid) {
-                console.warn(`Question ${q.question_number}: Asymptote validation failed - ${asymptoteValidation.reason}`);
-                (plottingAnswer as any)._asymptoteValidationFailed = true;
-                (plottingAnswer as any)._asymptoteValidationReason = asymptoteValidation.reason;
-                
-                // If we have too few points, the curve won't render properly
-                if (asymptoteValidation.plotPointCount < 50) {
-                  // Try to create a basic reciprocal function
-                  const asymptotes = asymptoteValidation.expectedAsymptotes;
-                  if (asymptotes.length > 0) {
-                    const newFormula = `1/(x-${asymptotes[0]})`;
-                    const newCurve = generateCurveFromMarkingFormula(newFormula, domainX);
-                    if (newCurve.length > 0 && newCurve[0].data.length >= 50) {
-                      plottingAnswer.markingFormula = newFormula;
-                      plottingAnswer.expectedCurve = newCurve.length > 1 ? newCurve : newCurve[0];
-                      console.log(`Question ${q.question_number}: Auto-corrected to basic reciprocal: ${newFormula}`);
-                    }
-                  }
-                }
-              }
-            }
-              
               graphData = {
                 graphType: 'plotting',
                 graphConfig,
@@ -4199,143 +3660,14 @@ Generate questions that are meaningfully different from all of the above.`;
               q.correct_answer = graphData;
               hasValidData = true;
             }
-          } else {
-            // Fallback to legacy parsing if math engine couldn't parse
-            // Extract key points mentioned in question
-            const pointMatches = qText.matchAll(/\((-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\)/g);
-            const extractedPoints: Array<{x: number, y: number}> = [];
-            for (const match of pointMatches) {
-              extractedPoints.push({ x: parseFloat(match[1]), y: parseFloat(match[2]) });
-            }
-            
-            if (extractedPoints.length >= 3) {
-              // Use Lagrange interpolation through key points
-              const allX = extractedPoints.map(p => p.x);
-              const allY = extractedPoints.map(p => p.y);
-              const minX = Math.min(...allX);
-              const maxX = Math.max(...allX);
-              const minY = Math.min(...allY);
-              const maxY = Math.max(...allY);
-              
-              const xPad = Math.max(2, (maxX - minX) * 0.3);
-              const yPad = Math.max(2, (maxY - minY) * 0.3);
-              domainX = [Math.floor(minX - xPad), Math.ceil(maxX + xPad)];
-              domainY = [Math.floor(minY - yPad), Math.ceil(maxY + yPad)];
-              
-              const step = (domainX[1] - domainX[0]) / 50;
-              for (let x = domainX[0]; x <= domainX[1]; x += step) {
-                let y = 0;
-                for (let i = 0; i < extractedPoints.length; i++) {
-                  let term = extractedPoints[i].y;
-                  for (let j = 0; j < extractedPoints.length; j++) {
-                    if (i !== j) {
-                      term *= (x - extractedPoints[j].x) / (extractedPoints[i].x - extractedPoints[j].x);
-                    }
-                  }
-                  y += term;
-                }
-                if (Number.isFinite(y) && Math.abs(y) < 100) {
-                  baseCurveData.push({ x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 });
-                }
-              }
-              
-              if (baseCurveData.length >= 10) {
-                graphData = {
-                  graphType: 'plotting',
-                  graphConfig: {
-                    chartType: 'line',
-                    xLabel: 'x',
-                    yLabel: 'y',
-                    xDomain: domainX,
-                    yDomain: domainY,
-                    domainX: domainX,
-                    domainY: domainY,
-                    grid: { show: true, stepX: 1, stepY: 1 },
-                    series: [{
-                      id: 'reference',
-                      label: 'y = f(x)',
-                      data: baseCurveData,
-                      showLine: true,
-                      lineStyle: 'solid',
-                      color: 'hsl(var(--primary))'
-                    }],
-                    isSketchMode: /\bsketch\b/i.test(qText),
-                  },
-                  plottingAnswer: {
-                    expectedPoints: extractedPoints.slice(0, 5),
-                    toleranceUnits: 0.5,
-                    marksPerPoint: Math.max(1, Math.floor(q.marks / 3)),
-                    expectedCurve: {
-                      id: 'expected',
-                      label: 'Expected',
-                      data: baseCurveData,
-                      showLine: true,
-                      lineStyle: 'dashed',
-                      color: '#22c55e'
-                    }
-                  }
-                };
-                
-                q.correct_answer = graphData;
-                hasValidData = true;
-              }
-            }
           }
         }
-        
-        // If still no valid data after generation attempt, try one more time with fallback
-        if (!hasValidData) {
-          const qText = q.question_text || '';
-          const hasSketchCommand = /\bsketch\b/i.test(qText);
-          const hasPlotCommand = /\bplot\b/i.test(qText);
-          const hasDrawCommand = /\bdraw\b/i.test(qText);
-          const hasGraphShowsPhrase = /\b(the\s+)?(graph|diagram|curve)\s+(shows|displays|represents)\b/i.test(qText);
-          
-          // CRITICAL: If question uses sketch/plot/draw, NEVER downgrade to extended
-          // Instead, generate a minimal fallback graph
-          if (hasSketchCommand || hasPlotCommand || hasDrawCommand || hasGraphShowsPhrase) {
-            console.warn(`Question ${q.question_number}: Using fallback graph for sketch/plot question`);
-            
-            // Use the fallback generator from graph-validator
-            const fallbackSpec = generateFallbackGraphSpec(q.question_type, qText);
-            
-            if (fallbackSpec) {
-              q.correct_answer = fallbackSpec;
-              hasValidData = true;
-              console.info(`Question ${q.question_number}: Applied fallback graphSpec for sketch question`);
-            } else {
-              // Absolute last resort - create minimal empty grid for sketching
-              q.correct_answer = {
-                graphType: 'plotting',
-                graphConfig: {
-                  chartType: 'line',
-                  xLabel: 'x',
-                  yLabel: 'y',
-                  xDomain: [-6, 6],
-                  yDomain: [-6, 6],
-                  domainX: [-6, 6],
-                  domainY: [-6, 6],
-                  grid: { show: true, stepX: 1, stepY: 1 },
-                  series: [],  // Empty - student will sketch
-                  isSketchMode: true,
-                },
-                plottingAnswer: {
-                  expectedPoints: [],
-                  toleranceUnits: 1.0,
-                  marksPerPoint: 1,
-                }
-              };
-              hasValidData = true;
-              console.info(`Question ${q.question_number}: Created minimal empty grid for sketching`);
-            }
-          } else {
-            // Only downgrade non-sketch questions that genuinely can't render
-            console.warn(`Question ${q.question_number}: Could not generate curve data, downgrading to extended`);
-            q.question_type = 'extended';
-            q.correct_answer = 'This question requires graphical analysis. Show your working.';
-          }
+        // A blank grid is useful only for construction. It cannot replace
+        // missing observations or a curve the student has to read.
+        if (!hasValidData && (q.question_type !== 'graph_plotting' || !q.correct_answer || mentionsUndefinedGraph)) {
+          throw new Error('The required graph is missing data. Supply the actual plotted series and matching key.');
         }
-        }
+      }
         
         // ========== TRANSFORMATION RECOVERY POST-PROCESSING ==========
         // Detect graph questions where the AI generated an expectedCurve identical to the
@@ -4405,86 +3737,9 @@ Generate questions that are meaningfully different from all of the above.`;
             // Non-critical - skip recovery
           }
         }
-      // GRAPH TRANSFORMATION VALIDATION - Convert to graph_plotting since that's what renders
-      if (q.question_type === 'graph_transformation') {
-        console.info(`Question ${q.question_number}: Converting graph_transformation to graph_plotting for proper rendering`);
-        
-        try {
-          const transData = typeof q.correct_answer === 'string' 
-            ? JSON.parse(q.correct_answer) 
-            : q.correct_answer;
-          
-          // Convert to graph_plotting format
-          const hasGraphConfig = transData?.graphConfig && 
-                                 Array.isArray(transData.graphConfig.series) &&
-                                 transData.graphConfig.series.length > 0;
-          
-          if (hasGraphConfig) {
-            // Transform to graph_plotting format
-            // CRITICAL: Include expectedCurve from series for review mode
-            const seriesData = transData.graphConfig.series[0]?.data || [];
-            const plottingData = {
-              graphType: 'plotting',
-              graphConfig: {
-                ...transData.graphConfig,
-                grid: { show: true, stepX: 1, stepY: 1 },
-                xDomain: transData.graphConfig.domainX || transData.graphConfig.xDomain || [-10, 10],
-                yDomain: transData.graphConfig.domainY || transData.graphConfig.yDomain || [-10, 10],
-                domainX: transData.graphConfig.domainX || transData.graphConfig.xDomain || [-10, 10],
-                domainY: transData.graphConfig.domainY || transData.graphConfig.yDomain || [-10, 10],
-              },
-              plottingAnswer: {
-                expectedPoints: transData.parts?.[0]?.correctAnswer?.coordinateAnswer 
-                  ? [transData.parts[0].correctAnswer.coordinateAnswer]
-                  : transData.parts?.[0]?.correctAnswer?.transformedPoints || [],
-                toleranceUnits: 0.3,
-                marksPerPoint: q.marks / Math.max(1, transData.parts?.length || 1),
-                // Include expectedCurve for review mode rendering
-                expectedCurve: seriesData.length >= 3 ? {
-                  id: 'expected',
-                  label: 'Expected answer',
-                  data: seriesData,
-                  showLine: true,
-                  lineStyle: 'dashed',
-                  color: '#22c55e'
-                } : undefined
-              }
-            };
-            
-            q.question_type = 'graph_plotting';
-            q.correct_answer = plottingData;
-            console.info(`Question ${q.question_number}: Successfully converted to graph_plotting with expectedCurve`);
-          } else {
-            // Fallback to graph_interpretation if no series data
-            console.warn(`Question ${q.question_number}: No graphConfig series, converting to graph_interpretation`);
-            q.question_type = 'graph_interpretation';
-            const interpretationData = {
-              graphType: 'interpretation',
-              graphConfig: {
-                chartType: 'line',
-                xLabel: 'x',
-                yLabel: 'y',
-                xDomain: [-10, 10],
-                yDomain: [-10, 10],
-                domainX: [-10, 10],
-                domainY: [-10, 10],
-                grid: { show: true, stepX: 1, stepY: 1 },
-                series: []
-              },
-              interpretationFields: [
-                { id: 'answer', type: 'text', question: 'Enter your answer', correctAnswer: transData.parts?.[0]?.correctAnswer?.textAnswer || '', marks: q.marks }
-              ]
-            };
-            q.correct_answer = interpretationData;
-          }
-        } catch (e) {
-          console.warn(`Question ${q.question_number}: Failed to convert graph_transformation, downgrading to extended`);
-          q.question_type = 'extended';
-          q.correct_answer = 'This question requires analysis of function transformations.';
-        }
-      }
-      
-      // ========== PRE-STORAGE VALIDATION: markingFormula must be a valid JS expression ==========
+      // Transformation questions use the player's transformation controls.
+      // Keep their original function, subparts and keys together.
+      // Validate plotting formula syntax without executing generated text.
       if (q.question_type === 'graph_plotting') {
         try {
           const gd = typeof q.correct_answer === 'string' ? JSON.parse(q.correct_answer) : q.correct_answer;
@@ -4505,26 +3760,14 @@ Generate questions that are meaningfully different from all of the above.`;
               gd.plottingAnswer.markingFormula = null;
             }
             
-            // Step 3: Validate by evaluating at x=1
-            if (mf) {
-              try {
-                const testFn = new Function('x', `
-                  const Math = globalThis.Math;
-                  const abs = Math.abs; const sqrt = Math.sqrt;
-                  const sin = Math.sin; const cos = Math.cos; const tan = Math.tan;
-                  const log = Math.log; const exp = Math.exp; const pow = Math.pow;
-                  const PI = Math.PI; const E = Math.E;
-                  return ${mf};
-                `);
-                const result = testFn(1);
-                if (typeof result !== 'number' || !isFinite(result)) {
-                  console.warn(`Q${q.question_number}: markingFormula "${mf}" failed eval at x=1 (result=${result}), nulling`);
-                  gd.plottingAnswer.markingFormula = null;
-                }
-              } catch (evalErr) {
-                console.warn(`Q${q.question_number}: markingFormula "${mf}" is invalid JS: ${evalErr}, nulling`);
-                gd.plottingAnswer.markingFormula = null;
-              }
+            // Parse the supported arithmetic grammar. Never execute a model
+            // string as JavaScript. Try points inside the supplied domain.
+            if (mf && typeof mf === 'string') {
+              const domain = gd.graphConfig?.domainX ?? gd.graphConfig?.xDomain ?? [-5, 5];
+              const formula = mf.replace(/\bMath\./g, '').replace(/\*\*/g, '^');
+              const supported = formula.length <= 512 && /^[\d\s.+*/^()a-z-]+$/i.test(formula) &&
+                [0, .25, .5, .75, 1].some(t => Number.isFinite(evaluateFormulaAtX(formula, domain[0] + t * (domain[1] - domain[0]))));
+              if (!supported) gd.plottingAnswer.markingFormula = null;
             }
             
             // Step 4: Strip markingFormula for non-math subjects (they use expectedPath)

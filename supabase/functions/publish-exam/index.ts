@@ -186,7 +186,7 @@ serve(async (req) => {
     const sharedResources: unknown[] = [exam.insert_figures];
     if (exam.resource_pack_id) {
       const { data: items, error } = await supabase.from('resource_items')
-        .select('content_text,content_html,content_json,resource_packs!inner(user_id)')
+        .select('source_label,resource_type,content_url,content_text,content_html,content_json,resource_packs!inner(user_id)')
         .eq('pack_id', exam.resource_pack_id).eq('resource_packs.user_id', user.id);
       if (error) throw new Error('The saved resource pack could not be checked.');
       sharedResources.push(...(items ?? []));

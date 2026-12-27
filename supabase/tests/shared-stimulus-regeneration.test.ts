@@ -208,3 +208,15 @@ it('checks a replacement against other groups before saving, without another mod
   expect(calls).toHaveLength(1);
   expect(writes).toHaveLength(0);
 });
+
+it('regenerates a legacy task and private answer together, refusing a phantom visual or missing key', async () => {
+  const valid = { question_text: 'Describe a method for measuring river depth.', correct_answer: 'Lower a graduated pole vertically to the bed and read the depth at water level.' };
+  for (const output of [valid, { question_text: valid.question_text }, { ...valid, question_text: 'The diagram shows a river. Explain how its width varies.' }]) {
+    const { run, writes, calls, exam, draft } = setup(true, output);
+    Object.assign(exam, { generation_context: null, insert_figures: [] });
+    draft.question_text = 'State two ways to measure depth.';
+    expect((await run()).status).toBe(output === valid ? 200 : 422);
+    expect(calls).toHaveLength(1);
+    expect(writes).toEqual(output === valid ? [{ ...valid, question_latex: null, generation_status: 'ai_generated' }] : []);
+  }
+});
