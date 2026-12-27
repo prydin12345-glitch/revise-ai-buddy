@@ -1,3 +1,4 @@
+import { hasMarkingWarning } from '../_shared/marking-warning.ts';
 import { withAIQuota } from '../_shared/ai-request-guard.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -174,7 +175,7 @@ Deno.serve(withAIQuota('ai-tutor-chat', async (req) => {
       .join('\n') || 'No practice sets yet';
 
     const wrongPracticeQuestions = recentPracticeAnswers.data
-      ?.filter((a: any) => a.practice_questions?.question_text && a.answer_text)
+      ?.filter((a: any) => a.practice_questions?.question_text && a.answer_text && !hasMarkingWarning(a.feedback))
       .slice(0, 8)
       .map((a: any) => {
         const q = a.practice_questions;
@@ -191,7 +192,7 @@ Deno.serve(withAIQuota('ai-tutor-chat', async (req) => {
       .join('\n\n') || 'No practice question errors on record';
 
     const wrongExamQuestions = recentExamAnswers.data
-      ?.filter((a: any) => a.answer_text)
+      ?.filter((a: any) => a.answer_text && !hasMarkingWarning(a.feedback))
       .slice(0, 8)
       .map((a: any) => {
         const exam = a.exams;
@@ -206,6 +207,7 @@ Deno.serve(withAIQuota('ai-tutor-chat', async (req) => {
 
     const topicErrorCounts: Record<string, number> = {};
     recentPracticeAnswers.data?.forEach((a: any) => {
+      if (hasMarkingWarning(a.feedback)) return;
       const subtopic = a.practice_questions?.subtopic;
       if (subtopic) topicErrorCounts[subtopic] = (topicErrorCounts[subtopic] ?? 0) + 1;
     });
@@ -294,6 +296,9 @@ Student scored ${correct}/${total} questions correct.
 
 ${examAnswers.map((a: any, i: number) => {
   const q = a.exam_questions;
+  if (hasMarkingWarning(a.feedback)) {
+    return `Q${q?.question_number ?? i + 1} [Review advised] (${a.score ?? 0}/${q?.marks ?? '?'} marks). The marking is disputed. Do not present this as a student error or infer a correction.`;
+  }
   const status = a.is_correct ? '✓' : '✗';
   return [
     `Q${q?.question_number ?? i + 1} [${status}] (${a.score ?? 0}/${q?.marks ?? '?'} marks)`,
@@ -338,6 +343,9 @@ Student scored ${correct}/${total} questions correct.
 
 ${setAnswers.map((a: any, i: number) => {
   const q = a.practice_questions;
+  if (hasMarkingWarning(a.feedback)) {
+    return `Q${q?.question_number ?? i + 1} [Review advised] (${a.score ?? 0}/${q?.marks ?? '?'} marks). The marking is disputed. Do not present this as a student error or infer a correction.`;
+  }
   const status = a.is_correct ? '✓' : '✗';
   return [
     `Q${q?.question_number ?? i + 1} [${status}] (${a.score ?? 0}/${q?.marks ?? '?'} marks)`,

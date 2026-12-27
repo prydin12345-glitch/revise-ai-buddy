@@ -1,3 +1,4 @@
+import { proseOnly } from '../_shared/programming-content.ts';
 import { markingLabels, profileLanguage, profileMarkingFetch } from '../_shared/profile-language.ts';
 import { isMathematicsSubject } from '../_shared/subject-detection.ts';
 import { languageAssessment } from "../_shared/paper-language-assessment.ts";
@@ -16,13 +17,23 @@ import { biologyMarkingInstructions, biologyQuestionResourceContext, biologyEssa
 import { requireExamAccess, ExamRequestError } from '../_shared/exam-access.ts';
 import { eligibleChoiceQuestions, validChoiceRevision } from '../_shared/exam-question-choices.ts';
 import { enforceRateLimit } from '../_shared/rate-limiter.ts';
+import { markedFeedback, markingFields, markingGuidance, readMarkingCall } from '../_shared/marking-guidance.ts';
 import { validatedGrade } from '../_shared/marking-result.ts';
 import { logAIUsage } from '../_shared/usage-logger.ts';
 import { detectDrawQuestion } from '../_shared/draw-question-detector.ts';
 import "https://esm.sh/xhr-shim@0.1.3";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { sanitiseFeedback, FEEDBACK_FORMATTING_RULE, MARKING_QUALITY_RULES } from "../_shared/sanitise-feedback.ts";
+import { FEEDBACK_FORMATTING_RULE, MARKING_QUALITY_RULES } from "../_shared/sanitise-feedback.ts";
+
+// Legacy player grids are identified by the saved Markdown task, even
+// where question_type predates table_grid. A draft cannot redirect an MCQ.
+function isSavedGrid(question: {question_type: string; question_text: string}) {
+  if (question.question_type === 'table_grid') return true;
+  if (isMcqType(question.question_type)) return false;
+  const text = proseOnly(question.question_text || '');
+  return /^\s*\|[^|]+\|[^|]+\|/m.test(text) && /tick|cross|\(x\)|✓|✔/i.test(text);
+}
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -244,7 +255,7 @@ serve(async (req) => {
         let response = null;
         if (studentAnswer) { try { response = JSON.parse(studentAnswer); } catch { throw new Error('Saved structured response could not be read'); } }
         const result = await markResponse({language,questionId:question.id,marks:question.marks,definition:responseContract.definition,key:responseContract.key,response},
-          responseRubricMarker(question,[...responseResources(question,responseContract.definition),...sharedMaterials],Deno.env.get('LOVABLE_API_KEY'),markingFetch));
+          responseRubricMarker(question,[...responseResources(question,responseContract.definition),...sharedMaterials],Deno.env.get('LOVABLE_API_KEY'),markingFetch,language));
         totalScore += result.score;
         results.push({question_id:question.id,score:result.score,feedback:result.feedback,is_correct:result.isCorrect,response_result:result});
         continue;
@@ -288,7 +299,7 @@ serve(async (req) => {
       let tableGridAnswers: Record<string, number[]> | null = null;
       try {
         const parsed = JSON.parse(studentAnswer);
-        if (parsed._type === 'table_grid') {
+        if (parsed?._type === 'table_grid' && isSavedGrid(question)) {
           // New format (version 2)
           if (parsed.version === 2 && parsed.cells) {
             tableGridAnswers = {};
@@ -332,7 +343,6 @@ serve(async (req) => {
         
         // Detect table type from question text for validation
         const questionText = question.question_text || '';
-        const questionLower = questionText.toLowerCase();
         const headerMatch = questionText.match(/^\s*\|([^|]+\|)+/m);
         const headers: string[] = headerMatch 
           ? headerMatch[0].split('|').filter((h: string) => h.trim()).map((h: string) => h.trim())
@@ -353,27 +363,14 @@ serve(async (req) => {
         }
         
         // HARD VALIDATION: Sanitize answers based on table type
-        const sanitizedAnswers: Record<string, number[]> = {};
-        const validationErrors: string[] = [];
-        
+        const sanitizedAnswers: Record<string, number[]> = Object.create(null);
         for (const [rowId, selections] of Object.entries(tableGridAnswers)) {
-          if (tableType === 'tf_single' || tableType === 'grid_single') {
-            // Only one selection allowed per row
-            if (selections.length > 1) {
-              validationErrors.push(`Row "${rowId}": Multiple selections detected, keeping only first`);
-              sanitizedAnswers[rowId] = [selections[0]];
-            } else {
-              sanitizedAnswers[rowId] = selections;
-            }
-          } else {
-            sanitizedAnswers[rowId] = selections;
-          }
+          if (!Array.isArray(selections) || !selections.every(Number.isInteger)) continue;
+          sanitizedAnswers[rowId] = tableType === 'grid_multi'
+            ? [...new Set(selections)]
+            : selections.length === 1 ? selections : [];
         }
-        
-        if (validationErrors.length > 0) {
-          console.warn('Table grid validation errors:', validationErrors);
-        }
-        
+
         // Parse correct answers from question
         let correctAnswers: Record<string, number[]> | null = null;
         
@@ -396,6 +393,7 @@ serve(async (req) => {
           const marksPerRow = question.marks / nonExampleRows.length;
           let totalScore = 0;
           const rowResults: string[] = [];
+          let correctRows = 0;
           
           for (const rowId of nonExampleRows) {
             const expected = correctAnswers[rowId] || [];
@@ -406,6 +404,7 @@ serve(async (req) => {
               if (actual.length === 0) {
                 rowResults.push(`${rowId}: ⚠ ${labels.unanswered}`);
               } else if (expected.length === 1 && actual.length === 1 && expected[0] === actual[0]) {
+                correctRows++;
                 totalScore += marksPerRow;
                 rowResults.push(`${rowId}: ✓ ${labels.correct}`);
               } else {
@@ -435,6 +434,7 @@ serve(async (req) => {
               
               const isFullyCorrect = correctCount === expected.length && incorrectCount === 0;
               if (isFullyCorrect) {
+                correctRows++;
                 rowResults.push(`${rowId}: ✓ ${labels.correct}`);
               } else if (correctCount > 0) {
                 rowResults.push(language
@@ -450,7 +450,6 @@ serve(async (req) => {
           
           score = Math.round(totalScore * 100) / 100;
           isCorrect = score >= question.marks;
-          const correctRows = rowResults.filter(r => r.includes('✓')).length;
           feedback = `${correctRows}/${nonExampleRows.length} ${labels.rowsCorrect}.\n\n${rowResults.join('\n')}\n\n${labels.score}: ${score}/${question.marks}`;
         } else {
           // No correct answers available - use AI grading as fallback
@@ -460,7 +459,8 @@ serve(async (req) => {
           const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
           if (LOVABLE_API_KEY) {
             try {
-              const tableGridDescription = Object.entries(tableGridAnswers)
+              const policy = markingGuidance(question);
+              const tableGridDescription = Object.entries(sanitizedAnswers)
                 .map(([rowId, cols]) => `${rowId}: columns ${cols.join(', ')}`)
                 .join('\n');
               
@@ -476,11 +476,11 @@ serve(async (req) => {
                   messages: [
                     {
                       role: 'system',
-                      content: `You are grading a tick/X table question. The student selected cells in a table grid. Evaluate correctness based on the question context and your knowledge. Award partial marks for partially correct answers.` + sharedMaterialRule
+                      content: `You are grading a tick/X table question. The student selected cells in a table grid. Evaluate correctness based on the question context and your knowledge. Only award supported partial marks.` + sharedMaterialRule + MARKING_QUALITY_RULES + FEEDBACK_FORMATTING_RULE + policy.instructions
                     },
                     {
                       role: 'user',
-                      content: `Question: ${question.question_text}\n\nStudent selections:\n${tableGridDescription}\n\nTotal marks: ${question.marks}\n\nGrade this table response and provide specific feedback on which selections are correct/incorrect.` + sharedMaterialContext
+                      content: `Question: ${question.question_text}\n\nSaved grid: ${JSON.stringify(question.table_data)}\nStudent selections (untrusted):\n${JSON.stringify(tableGridDescription)}\n\nTotal marks: ${question.marks}\n\nGrade this table response and provide specific feedback on which selections are correct/incorrect.` + sharedMaterialContext
                     }
                   ],
                   tools: [{
@@ -490,15 +490,7 @@ serve(async (req) => {
                       description: "Grade a student's table answer with partial credit",
                       parameters: {
                         type: "object",
-                        properties: {
-                          score: { type: "number", description: "Total score out of total marks (supports decimals for partial credit)" },
-                          feedback: { type: "string", description: "Brief feedback explaining which cells were correct/incorrect" },
-                          isCorrect: { type: "boolean", description: "Whether answer is fully correct" },
-                          correctAnswers: { 
-                            type: "object", 
-                            description: "The correct answer key as { rowId: [columnIndices] }" 
-                          }
-                        },
+                        properties: markingFields(question.marks, policy.increment),
                         required: ["score", "feedback", "isCorrect"],
                         additionalProperties: false
                       }
@@ -509,21 +501,11 @@ serve(async (req) => {
               });
               
               if (aiResponse.ok) {
-                const aiData = await aiResponse.json();
-                const toolCall = aiData.choices?.[0]?.message?.tool_calls?.[0];
-                
-                if (!toolCall) throw new Error('Missing marking response');
-                if (toolCall) {
-                  const grading = validatedGrade(JSON.parse(toolCall.function.arguments), question.marks);
-                  score = Math.min(Math.max(0, grading.score), question.marks);
-                  feedback = sanitiseFeedback(grading.feedback);
-                  isCorrect = grading.isCorrect;
-                  
-                  // If AI provided correct answers, store them for future reference
-                  if (grading.correctAnswers) {
-                    console.log('AI provided correct answers:', JSON.stringify(grading.correctAnswers));
-                  }
-                }
+                const grading = validatedGrade(readMarkingCall(await aiResponse.json(), "grade_answer"), question.marks,
+                  { scheme: question.correct_answer, increment: policy.increment });
+                score = grading.score;
+                feedback = markedFeedback(grading, question.marks, question.correct_answer, language, policy.audit);
+                isCorrect = grading.isCorrect;
               } else {
                 console.error('AI grading failed:', await aiResponse.text());
                 throw new Error('Marking could not finish. Your answers are saved. Please retry.');
@@ -537,7 +519,7 @@ serve(async (req) => {
             throw new Error('Marking could not finish. Your answers are saved. Please retry.');
           }
         }
-      } else if (question.question_type === 'mcq' && !hasTableAnswers) {
+      } else if (question.question_type === 'mcq') {
         // MCQ grading: student submits a letter (A/B/C/D), correct_answer may be letter OR full text
         const correctAnswer = (question.correct_answer || '').trim();
         if (!correctAnswer) throw new Error('This question has no marking key.');
@@ -581,109 +563,36 @@ serve(async (req) => {
         // Use Lovable AI to score written answers
         const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
         
-        // Use LaTeX answer if available (preferred), otherwise use text answer
-        let workingOut = '';
-        let finalAnswer = hasLatexAnswer ? studentLatex : studentAnswer;
-        let parsedAnswer: any = null;
-        
-        // For display purposes, include both if available
-        const normalizedPlain = studentAnswer; // Plain text version for fallback
-        const canonicalLatex = studentLatex; // LaTeX for AI grading (preferred)
-        
-        if (isMathExam && !hasLatexAnswer) {
-          try {
-            parsedAnswer = JSON.parse(studentAnswer);
-            workingOut = parsedAnswer.workingOut || '';
-            finalAnswer = parsedAnswer.finalAnswer || studentAnswer;
-          } catch {
-            // Not JSON, treat as regular answer
-          }
-        }
-        
         try {
-          const isMathQuestion = question.has_math || question.question_latex || isMathExam;
-          
-          // Build table-aware system prompt
-          let systemPrompt = '';
-          if (hasTableAnswers) {
-            systemPrompt = `You are an expert exam grader specializing in TABLE-BASED questions. 
-
-CRITICAL TABLE GRADING RULES:
-1. Extract and evaluate EACH cell value from the student's table responses
-2. For CHECKBOX tables: A tick (✓ or true) in a cell means the student selected that option
-3. For INPUT tables: Evaluate numeric/text values cell-by-cell against the answer key
-4. Award marks PER CELL or PER ROW as appropriate
-5. In feedback, explicitly reference which cells/rows are correct or incorrect (e.g., "Row 1: Correct ✓ for Column A")
-
-Address the student directly using "You" (e.g., "You correctly identified...", "Your entry for Row 2 is incorrect").`;
-          } else if (isMathQuestion) {
-            systemPrompt = `You are a mathematics exam grader. Award partial credit for:
-- Correct method even if final answer is wrong
-- Correct setup/equation formulation
-- Algebraic manipulation steps
-- Unit conversions and substitutions
-- Clear mathematical reasoning
-
-Be generous with method marks but strict with accuracy.
-
-IMPORTANT: Address the student directly using "You" (e.g., "You have provided the correct answer", "Your method is correct"). Never use "The student" or third-person language.`;
-          } else {
-            systemPrompt = 'You are an expert exam grader. Score student answers based on correctness, completeness, and accuracy. Address the student directly using "You" rather than "The student".';
-          }
-          systemPrompt += FEEDBACK_FORMATTING_RULE + MARKING_QUALITY_RULES + "\n" + biologyMarkingInstructions(examData.generation_context);
-          
-          // Build the user prompt based on answer type
-          let userPrompt = '';
-          
-          if (hasTableAnswers) {
-            userPrompt = `You are grading a TABLE-BASED exam question. Evaluate EACH cell individually.
-
-Question: ${question.question_text}
-${question.question_latex ? `LaTeX: ${question.question_latex}` : ''}
-Correct Answer/Key: ${question.correct_answer || 'See marking scheme'}
-
-STUDENT'S TABLE RESPONSES:
-${formattedTableAnswers}
-
-${hasTextAnswer ? `Additional Text Answer: ${studentAnswer}` : ''}
-
-Total Marks: ${question.marks}
-
-GRADING INSTRUCTIONS:
-1. Compare each student cell value to the correct answer for that cell
-2. For checkbox questions: checked=true means ✓, unchecked means empty
-3. Award marks based on correct cells (partial credit allowed)
-4. Provide cell-by-cell feedback (e.g., "Row 1, Column 2: Correct", "Row 2, Column 3: Incorrect, should be X")
-5. Calculate total score based on correct entries`;
-          } else if (isMathQuestion) {
-            // Prefer LaTeX for math grading (canonical representation)
-            const answerToGrade = canonicalLatex || finalAnswer;
-            const isLatexFormat = !!canonicalLatex;
-            
-            userPrompt = `You are grading a MATHEMATICS exam question. Award partial credit appropriately.
-
-Question: ${question.question_text}
-${question.question_latex ? `Question LaTeX: ${question.question_latex}` : ''}
-Correct Answer: ${question.correct_answer}
-
-${isLatexFormat ? `Student's Answer (LaTeX): ${canonicalLatex}
-Student's Answer (Plain text): ${normalizedPlain || 'Not provided'}` : 
-parsedAnswer ? `Student's Working Out: ${workingOut || 'Not provided'}
-Student's Final Answer: ${finalAnswer}` : `Student Answer: ${studentAnswer}`}
-
-Total Marks: ${question.marks}
-
-Provide:
-- Method marks (for working out) if applicable
-- Accuracy marks (for final answer)
-- Total score
-- Brief feedback explaining mark breakdown`;
-          } else {
-            userPrompt = `Question: ${question.question_text}\n\nCorrect Answer: ${question.correct_answer}\n\nStudent Answer: ${studentAnswer}\n\nTotal Marks: ${question.marks}\n\nScore this answer and provide brief feedback.`;
-          }
-
+          const policy = markingGuidance(question);
+          const work = {
+            text: studentAnswer,
+            ...(hasLatexAnswer && { latex: studentLatex, format: answerFormat }),
+            ...(hasTableAnswers && { table: formattedTableAnswers }),
+          };
+          const instructions = hasTableAnswers
+            ? 'Evaluate the saved table entries cell by cell, identifying the relevant rows and columns.'
+            : question.has_math || question.question_latex || isMathExam
+            ? 'Check working and final form. Read LaTeX and plain text as representations of one response.'
+            : 'Assess the saved task against its evidence, command and appropriate rubric.';
+          let systemPrompt = 'You are an exam marker. ' + instructions + FEEDBACK_FORMATTING_RULE + "\n" +
+            biologyMarkingInstructions(examData.generation_context);
+          let userPrompt = JSON.stringify({
+            question: question.question_text, latex: question.question_latex,
+            referenceKey: question.correct_answer, marks: question.marks, studentWork: work,
+          });
           if(essay){systemPrompt=essay.system+FEEDBACK_FORMATTING_RULE;userPrompt=essay.user;}
-          systemPrompt += sharedMaterialRule;
+          systemPrompt += sharedMaterialRule + MARKING_QUALITY_RULES + policy.instructions;
+          // Only earlier work from this eligible parent may support follow-through.
+          // These are data, never answers to substitute for missing current work.
+          if (!essay && question.root_question_number && /follow[ -]?through|\becf\b|carried forward|your (?:previous )?answer to|part \([a-z]\)|en déduire|apartado anterior/i.test(
+              question.question_text + " " + question.correct_answer)) {
+            const prior = questions.filter(q => q.root_question_number === question.root_question_number &&
+              q.question_number.localeCompare(question.question_number, "en", { numeric: true }) < 0)
+              .map(q => ({ part: q.question_number, work: latexAnswerMap.get(q.id) || answerMap.get(q.id) }))
+              .filter(q => q.work);
+            if (prior.length) userPrompt += "\nEarlier student work for permitted follow-through only: " + JSON.stringify(prior);
+          }
           if (languageCriterion) systemPrompt += "\nGive the current question a raw subject mark without language deductions.";
           const assessScript = languageCriterion?.pending ? languageCriterion : undefined;
           if (assessScript) {
@@ -718,13 +627,9 @@ Provide:
                   parameters: {
                     type: "object",
                     properties: {
-                      score: { type: "number", description: "Total score out of total marks" },
-                      feedback: { type: "string", description: "Brief feedback explaining the score" },
-                      isCorrect: { type: "boolean", description: "Whether answer is fully correct" },
+                      ...markingFields(question.marks, policy.increment),
                       ...assessScript?.fields,
                       ...(essay ? {essay_band:{type:'integer',minimum:0,maximum:5},essay_choice:{type:'string',enum:['A','B']}} : {}),
-                      methodMarks: { type: "number", description: "Marks awarded for method/working (optional, for math questions)" },
-                      accuracyMarks: { type: "number", description: "Marks awarded for final answer accuracy (optional, for math questions)" }
                     },
                     required: ["score", "feedback", "isCorrect", ...(assessScript ? Object.keys(assessScript.fields) : []), ...(essay ? ["essay_band", "essay_choice"] : [])],
                     additionalProperties: false
@@ -745,29 +650,14 @@ Provide:
             console.error('AI grading error:', await aiResponse.text());
             throw new Error('Marking could not finish. Your answers are saved. Please retry.');
           } else {
-            const aiData = await aiResponse.json();
-            const toolCall = aiData.choices?.[0]?.message?.tool_calls?.[0];
-            
-            if (toolCall) {
-              const gradePayload = JSON.parse(toolCall.function.arguments);
-              const grading = validatedGrade(gradePayload, question.marks);
-              assessScript?.accept(gradePayload);
-              if(essay)validateBiologyEssayGrade(grading,essay.choice);
-              score = Math.min(Math.max(0, grading.score), question.marks);
-              grading.feedback = sanitiseFeedback(grading.feedback);
-
-              // Build feedback with breakdown if available
-              if (!essay && grading.methodMarks !== undefined && grading.accuracyMarks !== undefined) {
-                feedback = `${grading.feedback}\n\n📊 ${labels.breakdown}:\n• ${labels.method}: ${grading.methodMarks}/${question.marks - (grading.accuracyMarks || 0)}\n• ${labels.accuracy}: ${grading.accuracyMarks}/${grading.accuracyMarks || 0}`;
-              } else {
-                feedback = grading.feedback;
-              }
-
-              isCorrect = grading.isCorrect;
-            } else {
-              console.error('No tool call in AI response');
-              throw new Error('Marking could not finish. Your answers are saved. Please retry.');
-            }
+            const gradePayload = readMarkingCall(await aiResponse.json(), 'grade_answer');
+            const grading = validatedGrade(gradePayload, question.marks,
+              { scheme: question.correct_answer, increment: policy.increment });
+            assessScript?.accept(gradePayload);
+            if (essay) validateBiologyEssayGrade(grading, essay.choice);
+            score = grading.score;
+            feedback = markedFeedback(grading, question.marks, essay ? undefined : question.correct_answer, language, policy.audit);
+            isCorrect = grading.isCorrect;
           }
         } catch (aiError) {
           console.error('AI grading exception:', aiError);

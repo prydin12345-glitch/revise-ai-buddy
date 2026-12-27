@@ -1127,7 +1127,7 @@ const ExamInProgress = () => {
       } else {
         toast({ 
           title: "Exam Submitted!", 
-          description: `Score: ${Math.round(data.totalScore)}/${data.totalMarks} (${Math.round(data.percentage)}%)` 
+          description: `Score: ${data.totalScore}/${data.totalMarks} (${Math.round(data.percentage)}%)`
         });
       }
       

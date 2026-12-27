@@ -1,3 +1,4 @@
+import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
 import { scrubOptionText } from "@/components/quiz/types";
 import {releasedMcqKeyIndex} from '@/lib/mcq-review-key';
 import {OcrUnifiedPaperLabel} from '@/components/exams/OcrUnifiedPaperLabel';
@@ -409,7 +410,7 @@ const ExamReview = () => {
           <div className="flex items-baseline gap-2">
             <span className={`font-serif text-4xl font-bold leading-none ${pctTone}`}>{Math.round(percentage)}%</span>
             <span className="text-[11px] font-mono text-muted-foreground">
-              {Math.round(submission?.total_score || 0)}/{submission?.total_marks}
+              {submission?.total_score ?? "—"}/{submission?.total_marks}
             </span>
           </div>
         </div>
@@ -497,7 +498,7 @@ const ExamReview = () => {
                 key={q.id}
                 onClick={() => scrollToQuestion(q.id)}
                 className={`aspect-square rounded-lg flex items-center justify-center font-serif text-sm font-semibold transition-all hover:scale-105 ${cls}`}
-                title={answer ? `Score: ${Math.round(answer.score)}/${q.marks}` : 'Not answered'}
+                title={answer ? `Score: ${answer.score ?? "—"}/${q.marks}` : 'Not answered'}
               >
                 {q.question_number}
               </button>
@@ -596,6 +597,7 @@ const ExamReview = () => {
               const showParentHeader = isSubPart && parentNum !== prevParent;
               const isMcq = question.question_type === 'mcq' || (question.options && Array.isArray(question.options) && question.options.length > 0);
 
+              const showKey = !scoresHidden && !hasMarkingWarning(answer?.feedback);
               const s = scoresHidden ? null : questionStatus(answer, question.marks);
               const tone =
                 s === 'correct' ? 'text-success' :
@@ -655,7 +657,7 @@ const ExamReview = () => {
                       )}
                       {!scoresHidden && answer && (
                         <span className={`font-serif font-bold text-base sm:text-lg ${tone}`}>
-                          {Math.round(answer.score)}/{question.marks}
+                          {answer.score ?? "—"}/{question.marks}
                         </span>
                       )}
                     </div>
@@ -716,7 +718,7 @@ const ExamReview = () => {
                    })()}
 
                    {/* Biology diagram panel */}
-                   <AssessmentBiologyFigure question={question} solutionsReleased={!scoresHidden && !!question.correct_answer} />
+                   <AssessmentBiologyFigure question={question} solutionsReleased={showKey && !!question.correct_answer} />
 
                      <MathsFigurePanel
                        questionText={question.question_text ?? ''}
@@ -782,7 +784,7 @@ const ExamReview = () => {
                         const isCorrectOpt = isOptionCorrect(question.correct_answer, idx, question.options);
 
                         let optClass = "p-3 rounded-lg border-2 text-sm flex items-start gap-2 transition-colors ";
-                        if (!scoresHidden) {
+                        if (showKey) {
                           if (isCorrectOpt) {
                             optClass += "border-green-500 bg-green-500/10 ";
                           } else if (studentSelected) {
@@ -798,10 +800,10 @@ const ExamReview = () => {
                           <div key={idx} className={optClass}>
                             <span className="font-semibold shrink-0 w-6">{label})</span>
                             <span className="min-w-0 flex-1"><MathRenderer content={optText} hasMath={!!question.has_math} inline /></span>
-                            {!scoresHidden && studentSelected && !isCorrectOpt && (
+                            {showKey && studentSelected && !isCorrectOpt && (
                               <XCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
                             )}
-                            {!scoresHidden && isCorrectOpt && (
+                            {showKey && isCorrectOpt && (
                               <CheckCircle className="w-4 h-4 text-green-500 shrink-0 mt-0.5" />
                             )}
                           </div>
@@ -825,7 +827,7 @@ const ExamReview = () => {
                           const tableData = parseMarkdownToTableGrid(question.question_text);
                           const studentAnswers = deserializeTableGridAnswers(answer.answer_text);
                           let correctAnswers: Record<string, number[]> | undefined;
-                          if (question.correct_answer && !scoresHidden) {
+                          if (question.correct_answer && showKey) {
                             try {
                               const parsed = JSON.parse(question.correct_answer);
                               correctAnswers = parsed.correctAnswers || parsed;
@@ -841,7 +843,7 @@ const ExamReview = () => {
                                   answers={studentAnswers}
                                   onAnswerChange={() => {}}
                                   readOnly={true}
-                                  showCorrectAnswers={!scoresHidden && !!correctAnswers}
+                                  showCorrectAnswers={showKey && !!correctAnswers}
                                   correctAnswers={correctAnswers}
                                 />
                               </div>
@@ -907,7 +909,7 @@ const ExamReview = () => {
                   {/* MCQ redundant text removed — options highlighting is sufficient */}
 
                   {/* Non-MCQ correct answer */}
-                  {!isMcq && !scoresHidden && s !== 'correct' && (
+                  {!isMcq && showKey && s !== 'correct' && (
                     <div>
                       <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-success mb-1.5">Mark scheme</div>
                       <div className="px-3 py-2 rounded-md bg-success/10 border border-success/20">
@@ -1048,7 +1050,7 @@ const ExamReview = () => {
                    })()}
 
                    {/* Correct chart for "draw a chart" questions — visible only after marking */}
-                   {!scoresHidden && (() => {
+                   {showKey && (() => {
                      const correctChart = getCorrectChartData(question);
                      if (!correctChart) return null;
                      return (
@@ -1073,13 +1075,13 @@ const ExamReview = () => {
                         <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground mb-1.5">Examiner's note</div>
                         <div className="border border-dashed border-border rounded-md px-3 py-2 text-sm text-foreground/85 leading-snug flex items-start gap-2">
                           <Sparkles className="w-3.5 h-3.5 text-primary flex-shrink-0 mt-0.5" />
-                          <span>{answer.feedback}</span>
+                          <MarkingFeedback text={answer.feedback} />
                         </div>
                       </div>
                     )}
 
                     {/* MCQ Rationale / Insight Box — review mode only */}
-                    {!scoresHidden && isMcq && question.rationale && (
+                    {showKey && isMcq && question.rationale && (
                       <div className="border border-dashed border-border rounded-md px-3 py-2 flex items-start gap-2.5">
                         <Lightbulb className="w-4 h-4 text-primary shrink-0 mt-0.5" />
                         <div>
@@ -1090,7 +1092,7 @@ const ExamReview = () => {
                     )}
 
                     {/* AI Explain for non-tutor exams */}
-                    {!isTutorAssigned && !scoresHidden && (
+                    {!isTutorAssigned && showKey && (
                       <AIExplainPanel question={question} answer={answer} />
                     )}
                   </div>

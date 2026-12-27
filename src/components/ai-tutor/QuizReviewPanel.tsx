@@ -1,3 +1,5 @@
+import { sumMarks } from "@/lib/mark-total";
+import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
 import { useState, useEffect, useMemo, useRef, useCallback, type KeyboardEvent } from 'react';
 import { Loader2, MessageSquare, ChevronDown, Sparkles, ArrowDown } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
@@ -96,10 +98,10 @@ export const QuizReviewPanel = ({
 
         if (data) {
           const mapped = data
-            .filter((a: any) => a.practice_questions)
+            .filter((a: any) => a.practice_questions && a.score != null)
             .map((a: any) => {
               const q = a.practice_questions;
-              const awarded = Number(a.score ?? 0);
+              const awarded = Number(a.score);
               const total = Number(q.marks ?? 1);
               const numStr = String(q.question_number ?? '0');
               const numSort = q.question_number_int ?? (parseFloat(numStr.replace(/[^0-9.]/g, '')) || 0);
@@ -109,8 +111,8 @@ export const QuizReviewPanel = ({
                 questionNumberSort: numSort,
                 questionText: q.question_text ?? '',
                 studentAnswer: a.answer_text ?? '',
-                correctAnswer: q.correct_answer ?? q.worked_solution ?? '',
-                workedSolution: q.worked_solution ?? null,
+                correctAnswer: hasMarkingWarning(a.feedback) ? '' : q.correct_answer ?? q.worked_solution ?? '',
+                workedSolution: hasMarkingWarning(a.feedback) ? null : q.worked_solution ?? null,
                 score: awarded,
                 totalMarks: total,
                 isCorrect: a.is_correct === true || awarded >= total,
@@ -131,7 +133,7 @@ export const QuizReviewPanel = ({
     load();
   }, [setId, session?.user?.id]);
 
-  const totalScore = questions.reduce((s, q) => s + q.score, 0);
+  const totalScore = sumMarks(questions.map(q => q.score));
   const totalMarks = questions.reduce((s, q) => s + q.totalMarks, 0);
   const pct = totalMarks > 0 ? Math.round((totalScore / totalMarks) * 100) : 0;
   const pctTone = pct >= 75 ? 'text-success' : pct >= 50 ? 'text-warning' : 'text-danger';
@@ -368,7 +370,7 @@ export const QuizReviewPanel = ({
                         </div>
                       </div>
 
-                      {s !== 'correct' && (
+                      {s !== 'correct' && !hasMarkingWarning(q.feedback) && (
                         <div>
                           <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-success mb-1.5">
                             Mark scheme
@@ -386,7 +388,7 @@ export const QuizReviewPanel = ({
                           </div>
                           <div className="border border-dashed border-border rounded-md px-3 py-2 text-[13px] text-foreground/85 leading-snug flex items-start gap-2">
                             <Sparkles className="w-3.5 h-3.5 text-primary flex-shrink-0 mt-0.5" />
-                            <span>{q.feedback}</span>
+                            <MarkingFeedback text={q.feedback} />
                           </div>
                         </div>
                       )}

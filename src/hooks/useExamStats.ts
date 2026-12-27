@@ -246,7 +246,7 @@ export const useExamStats = () => {
         dateTaken: sub.submitted_at ? format(new Date(sub.submitted_at), 'MMM d, yyyy') : '—',
         timeSpent: formatTimeSpent(sub.time_taken_seconds || 0),
         totalMarks: sub.total_marks,
-        earnedMarks: Math.round(sub.total_score),
+        earnedMarks: sub.total_score,
       })),
     [submissions, colorFor]
   );

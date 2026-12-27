@@ -105,3 +105,14 @@ it('keeps structured drafts and solutions out of previews but includes the inser
   expect(saved).toBeChecked();
   expect(saved).toBeEnabled();
 });
+
+it("rehydrates fractional practice awards and displays the exam-language review warning", async () => {
+  state.question = { id: qid, question_number: "1", question_type: "short_answer", question_text: "Explain your reasoning.", marks: 2 };
+  state.answers = [{ question_id: qid, answer_text: "An alternative.", score: 1.25, method_marks: 1, accuracy_marks: 0,
+    submitted_at: "2026-10-01", is_correct: false, feedback: "⚠ [Examly] À vérifier. Le corrigé semble incohérent.\n\nBonne méthode." }];
+  open(true);
+  expect(await screen.findByText("1.25 / 2 marks")).toBeVisible();
+  expect(screen.getByText("À vérifier. Le corrigé semble incohérent.")).toBeVisible();
+  expect(screen.getByText("Bonne méthode.")).toBeVisible();
+  expect(state.calls.some(c => c.name === "grade-practice-question")).toBe(false);
+});
