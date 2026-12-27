@@ -112,3 +112,12 @@ it('preserves working-only steps, a single equation and explicit legacy LaTeX', 
   expect(readRuns(unsupported)).toEqual([{ kind: 'text', value: unsupported }]);
   expect(clipboard({ 'text/html': '<p>Let <math><mi>x</mi></math> be positive</p>' })).toBeNull();
 });
+
+it('distinguishes fixed template tokens from an identical student numerator', () => {
+  const h = '\\placeholder{}';
+  expect(fieldHasContent(equation(h + '\\times 10^{' + h + '}'))).toBe(false);
+  expect(fieldHasContent(equation('\\frac{\\mathrm{d}' + h + '}{\\mathrm{d}' + h + '}'))).toBe(false);
+  for (const n of ['10', 'd', '0']) {
+    expect(fieldHasContent(equation('\\frac{' + n + '}{' + h + '}'))).toBe(true);
+  }
+});

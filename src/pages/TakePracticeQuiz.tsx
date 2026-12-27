@@ -384,10 +384,12 @@ const TakePracticeQuiz = () => {
       console.error("Submission error:", error);
       toast.error("Failed to submit quiz");
     }
+    setIsReviewMode(true);
     setShowResults(true);
   }, [setId, timeElapsed]);
 
   async function handleSubmitAll() {
+    if(isGrading || isReviewMode)return;
     setIsGrading(true);
     try{
       if(saveTimeoutRef.current)clearTimeout(saveTimeoutRef.current);
@@ -539,7 +541,7 @@ const TakePracticeQuiz = () => {
   const flushPractice=useCallback(()=>{
     if(saveTimeoutRef.current)clearTimeout(saveTimeoutRef.current);
     const owner=draftOwner.current;
-    if(!owner || !setId || isReviewMode || showResults)return writes.current;
+    if(!owner || !setId || isReviewMode || showResults || isGrading)return writes.current;
     const snapshot=latest.current;
     const drafts=Object.fromEntries(Object.entries(snapshot.userAnswers)
       .filter(([,a])=>!a.submitted && (a.answer || a.finalAnswer || a.answerLatex))
@@ -566,7 +568,7 @@ const TakePracticeQuiz = () => {
     });
     writes.current=save.catch(()=>{});
     return save;
-  },[setId,isReviewMode,showResults]);
+  },[setId,isReviewMode,showResults,isGrading]);
 
   const debouncedSave = useCallback((questionId:string,patch:Partial<UserAnswer>)=>{
     const state=latest.current;

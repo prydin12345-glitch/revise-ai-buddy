@@ -94,7 +94,8 @@ const layout: Record<string, Key[]> = {
       ldots: '…',
     }).map(([s, g]): Key => [s, '\\' + s, g]),
     ['Set', '\\left\\{#?\\right\\}', '{ }'],
-    ...symbols(',:;!%'),
+    ...symbols(',:;!'),
+    ['Percent', '\\%', '%'],
   ],
   Greek:
     'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega'
@@ -115,7 +116,7 @@ export function MathPad({ field, close }: { field: () => MathfieldElement | unde
     const mf = field();
     if (!mf) return;
     mf.focus();
-    if (value.startsWith(':')) {
+    if (value.startsWith(':') && value.length>1) {
       mf.executeCommand(value.slice(1) as Parameters<typeof mf.executeCommand>[0] & string);
     } else mf.insert(value, { format: 'latex', selectionMode: 'placeholder' });
   };

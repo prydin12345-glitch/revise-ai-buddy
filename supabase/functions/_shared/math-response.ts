@@ -52,9 +52,13 @@ export function mathHasContent(latex: string) {
       '',
     )
     .replace(/[\s\\{}\[\]()&_^.,+\-*/=|?]/g, '');
-  // Empty derivative, integral and standard form templates include fixed tokens.
-  return !!stripped && !(equationIsIncomplete(latex) && /^(?:d|dd|10)$/.test(stripped) &&
-    /\\(?:mathrm|times|int|frac)/.test(latex));
+  // Ignore only the fixed parts of untouched templates. E.g. the 10 in a
+  // standard-form scaffold is fixed, but 10 in an unfinished fraction is work.
+  if (!stripped) return false;
+  if (!equationIsIncomplete(latex)) return true;
+  if (stripped === '10' && /\\times\s*10\s*\^/.test(latex)) return false;
+  if (stripped === 'd' && /\\int\b|\\int_/.test(latex) && /\\mathrm\{d\}/.test(latex)) return false;
+  return !(stripped === 'dd' && /\\frac/.test(latex) && latex.match(/\\mathrm\{d\}/g)?.length === 2);
 }
 export function fieldHasContent(value?: string | null) {
   return !!value &&

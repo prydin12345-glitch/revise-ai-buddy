@@ -67,6 +67,12 @@ def sitting(browser):
     equation(b, "2^{x+1}")
     page.keyboard.press("Control+a")
     page.keyboard.press("Backspace")
+    page.keyboard.type("14")
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.type("2")
+    equation(b, "124")
+    page.keyboard.press("Control+a")
+    page.keyboard.press("Backspace")
     keys(b, "Calculus", "Definite integral", "Basic", "2", "Next slot", "1", "Next slot", "x", "Next slot", "x")
     integral = r"\int_1^2x\,\mathrm{d}x"
     equation(b, integral)
