@@ -1,3 +1,4 @@
+import { useRefreshExamProgress } from "@/hooks/useRefreshExamProgress";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowRight, BookOpen, CheckCircle2, Cloud, Loader2, LockKeyhole, PenLine } from "lucide-react";
@@ -76,6 +77,7 @@ function markingUnits(paper: Paper) {
 
 function MarkingSheet({ paper, examId, reload }: { paper: Paper; examId: string; reload: () => void }) {
   const navigate = useNavigate();
+  const refreshProgress = useRefreshExamProgress();
   const units = markingUnits(paper);
   const answers = new Map(paper.existingAnswers.map(answer => [answer.question_id, answer]));
   const [scores, setScores] = useState<Scores>(() => ({
@@ -157,12 +159,16 @@ function MarkingSheet({ paper, examId, reload }: { paper: Paper; examId: string;
     setClosing(true);
     try {
       if (!await flush()) return;
-      if (!finish) return navigate("/my-exams");
+      if (!finish) {
+        await refreshProgress();
+        return navigate("/my-exams");
+      }
       const { data, error } = await supabase.functions.invoke("submit-exam", {
         body: { examId, method: "finish_self", revision: revision.current },
       });
       if (error?.context?.status === 409) return setProblem("conflict");
       if (error || !data?.success) throw Error("Finish failed");
+      await refreshProgress();
       navigate("/exam/" + examId + "/review", {replace: true});
     } catch {
       setProblem("finish");

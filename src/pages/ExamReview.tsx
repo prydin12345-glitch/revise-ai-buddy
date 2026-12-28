@@ -1,3 +1,4 @@
+import { useRefreshExamProgress } from "@/hooks/useRefreshExamProgress";
 import { useCreditActionId } from "@/hooks/useCreditSummary";
 import { CreditQuote } from "@/components/CreditQuote";
 import { SavedAnswer } from '@/components/answer/SavedAnswer';
@@ -246,6 +247,7 @@ const ExamReview = () => {
   const linkedQuestion = searchParams.get("q");
   const [loadError, setLoadError] = useState<string | null>(null);
   const navigate = useNavigate();
+  const refreshProgress = useRefreshExamProgress();
   const isMobile = useIsMobile();
   const [questions, setQuestions] = useState<Question[]>([]);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
@@ -383,6 +385,7 @@ const ExamReview = () => {
     } catch {
       toast({title:'AI marking could not be confirmed', description:'Checking your saved result. Your submitted answers are locked.'});
     } finally {
+      await refreshProgress();
       await loadReview();
       upgradeInFlight.current = false;
       setUpgrading(false);

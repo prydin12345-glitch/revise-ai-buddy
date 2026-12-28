@@ -138,3 +138,10 @@ it("never awards script language marks for choice-only answers", async () => {
   expect(await screen.findByText("Marks saved")).toBeInTheDocument();
   expect(body(1).marks).toEqual({a:2,__language:0});
 });
+
+it("makes the original shared booklet available alongside the locked work", async () => {
+  load({insertFigures:[{type:"passage", figureNumber:1, title:"Shared text", lines:["An observation from the passage."]}]});
+  fireEvent.click(await screen.findByText("View the resource booklet"));
+  expect(screen.getByText("An observation from the passage.")).toBeVisible();
+  expect(invoke).toHaveBeenCalledTimes(1);
+});

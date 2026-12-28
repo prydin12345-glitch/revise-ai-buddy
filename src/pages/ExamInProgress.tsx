@@ -1,3 +1,4 @@
+import { useRefreshExamProgress } from "@/hooks/useRefreshExamProgress";
 import { CreditQuote } from "@/components/CreditQuote";
 import { AnswerField } from '@/components/answer/AnswerField';
 import { MIXED_FORMAT, joinAnswer, restoreField, singleLatex, splitAnswer } from '../../supabase/functions/_shared/math-response';
@@ -157,6 +158,7 @@ const ExamInProgress = () => {
   const structuredDrafts = useResponseDrafts('exam',examId);
   const choices = useExamQuestionChoices();
   const navigate = useNavigate();
+  const refreshProgress = useRefreshExamProgress();
   const [searchParams] = useSearchParams();
   const modeParam = searchParams.get('mode');
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -1041,6 +1043,8 @@ const ExamInProgress = () => {
       body:{examId,method,timeTakenSeconds:Math.max(0, Math.floor((Date.now() - startTime.current) / 1000)),selfMarkScores,
         ...(expectedChoiceRevision !== undefined && {expectedChoiceRevision})},
     }).catch(error => ({data:null, error}));
+    // A lost receipt may also mean the server has already frozen the attempt.
+    await refreshProgress();
     if (!error && data?.success) return data;
 
     // A lost response can follow a successful lock. Never resume editing a

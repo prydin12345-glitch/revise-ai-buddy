@@ -7,7 +7,6 @@ export const LIBRARY_REVISION = "library:revision";
 
 /** Apply only a server-confirmed change. Filters, drafts and navigation state are retained. */
 export async function refreshLibraryItemCaches(store: WorkspaceStore, queryClient: QueryClient, kind: LibraryKind, id: string, status?: string) {
-  const previousRevision = store.get(LIBRARY_REVISION, 0);
   const update = <T extends { id: string; status?: string | null }>(items: T[]) => status
     ? items.map(item => item.id === id ? { ...item, status } : item)
     : items.filter(item => item.id !== id);
@@ -26,6 +25,12 @@ export async function refreshLibraryItemCaches(store: WorkspaceStore, queryClien
       store.set<Record<string, number | null>>("quizzes:totalMarks", previous => { const next = { ...previous }; delete next[id]; return next; }, {});
     }
   }
+  return refreshLibraryReads(store, queryClient, kind);
+}
+
+/** A submission changes progress without changing the saved exam or filters. */
+export async function refreshLibraryReads(store: WorkspaceStore, queryClient: QueryClient, kind: LibraryKind) {
+  const previousRevision = store.get(LIBRARY_REVISION, 0);
   // Lists ignore reads started before this change and refetch rather than resurrecting old rows.
   store.set<number>(LIBRARY_REVISION, previous => previous + 1, 0);
   store.set(`navigation:${kind}-library`, null, null);
