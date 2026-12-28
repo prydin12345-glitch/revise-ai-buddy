@@ -1,19 +1,11 @@
+import { getExamNavigationUrl, markingStepLabel } from "@/lib/exam-navigation";
+import type { ExamProgress } from "@/pages/MyExams";
 import { LibraryPaperCard, type LibraryCardActions } from "@/components/shared/LibraryPaperCard";
 import {edexcelBiologyBPaperLabel} from '@/lib/biology-paper-display';
 import type { FavouriteProps } from "@/components/shared/FavouriteControl";
 import { useNavigate } from "react-router-dom";
 import { getBoardDisplayName } from "@/lib/board-scrubber";
 import { LEVEL_DISPLAY_NAMES } from "@/lib/board-level-mapping";
-
-interface ExamProgress {
-  questionsCompleted: number;
-  totalQuestions: number;
-  percentComplete: number;
-  totalMarks?: number | null;
-  timeRemaining: string;
-  lastAccessed: string;
-  examState: "not-started" | "in-progress" | "completed";
-}
 
 interface Exam {
   id: string;
@@ -63,13 +55,17 @@ export const ExamCard = ({
       timeLabel="Time"
       time={progress.timeRemaining && progress.timeRemaining !== "No timer" ? progress.timeRemaining : "Unlimited"}
       progress={progress.percentComplete}
-      state={isArchived ? "Archived" : progress.examState === "completed" ? "Completed" : progress.examState === "in-progress" ? "In progress" : "Not started"}
+      state={isArchived ? "Archived" : progress.markingStep ? markingStepLabel(progress.markingStep) : progress.examState === "completed" ? "Completed" : progress.examState === "in-progress" ? "In progress" : "Not started"}
       completed={progress.examState === "completed"}
       subjectColor={subjectColor}
       archived={isArchived}
       favourite={favourite}
       actions={actions}
-      onOpen={() => { if (!isArchived) navigate(`/exam/${exam.id}/cover`); }}
+      onOpen={() => {
+        if (!isArchived) navigate(progress.markingStep
+          ? getExamNavigationUrl(exam.id, progress.examState, progress.markingStep)
+          : `/exam/${exam.id}/cover`);
+      }}
     />
   );
 };

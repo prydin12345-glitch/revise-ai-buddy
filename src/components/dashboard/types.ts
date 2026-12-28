@@ -38,11 +38,12 @@ export interface ClassItem {
 }
 
 export interface MockExam {
+  markingStep?: import("@/lib/exam-navigation").MarkingStep;
   id: string;
   title: string;
   subject: string;
   color: string; // subject colour (content hex) for the left bar
-  score: number; // 0–100
+  score: number | null; // Null while scoring is pending or withheld
   status: "done" | "in-progress" | "not-started";
   when: string;
 }

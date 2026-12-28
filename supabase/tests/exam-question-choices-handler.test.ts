@@ -58,6 +58,10 @@ interface Options {
   conflict?: boolean;
   splitClaim?: boolean;
   graded?: boolean;
+  method?: 'pending'|'self'|'ai';
+  selfMarks?: Record<string,number>;
+  failProvider?: boolean;
+  selfRevision?: number;
   markingFailed?: boolean;
   manager?: boolean;
   remaining?: number;
@@ -100,7 +104,11 @@ function harness(name: typeof names[number], options: Options = {}) {
         return { data: options.conflict ? { selectedParentIds: selected, revision: 3, conflict: true }
           : { selectedParentIds: args.p_selected_parent_ids, revision: args.p_expected_revision + 1 } };
       }
-      if (method === 'claim_exam_responses') {
+      if (method === 'begin_exam_submission' && ['freeze','self'].includes(args.p_method))
+        return { data: args.p_method === 'freeze' ? {state:'frozen',method:'pending'} : {state:'self',method:'self'} };
+      if (method === 'save_self_marks')
+        return {data:{revision:args.p_revision + 1, marks:args.p_marks, conflict:options.conflict}};
+      if (method === 'claim_exam_responses' || method === 'begin_exam_submission') {
         if (options.french) return { data: { state: 'claimed', token: 'test-claim' } };
         if (options.conflict) return { data: { state: 'choice_conflict', selectedParentIds: selected, choiceRevision: 3 } };
         const ids = counted.map(question => question.id);
@@ -108,11 +116,11 @@ function harness(name: typeof names[number], options: Options = {}) {
           selectedQuestionIds: options.splitClaim ? ids.filter(id => id !== 'part-2-1') : ids } };
       }
       if (method === 'reserve_ai_request') return { data: { allowed: true, usedToday: 1, usedInBurstWindow: 1 } };
-      if (method === 'finish_language_assessment') return { data: {
+      if (method === 'finish_language_assessment' || (method === 'complete_exam_submission' && options.french)) return { data: {
         totalScore: args.p_results.reduce((sum: number, row: { score: number }) => sum + row.score, 0) * 0.9 + args.p_language_score,
         totalMarks: savedPlan.totalMarks,
       } };
-      if (method === 'finish_exam_responses') return { data: {
+      if (method === 'finish_exam_responses' || method === 'complete_exam_submission') return { data: {
         totalScore: args.p_results.reduce((sum: number, row: { score: number }) => sum + row.score, 0), totalMarks:savedPlan.totalMarks,
       } };
       return { data: null };
@@ -140,7 +148,8 @@ function harness(name: typeof names[number], options: Options = {}) {
         if (table === 'exam_questions') rows = name === 'get-exam-questions' ? [...savedQuestions].reverse() : savedQuestions;
         if (table === 'exam_timer' && options.remaining !== undefined) rows = [{ enabled: true, duration_minutes: 150 }];
         if (table === 'exam_submissions') rows = op === 'update' ? [{ id: 'submission' }] : [{
-          status: options.graded ? 'graded' : options.markingFailed ? 'marking_failed' : 'in_progress',
+          status: options.graded ? 'graded' : options.markingFailed ? 'marking_failed' : options.method ? 'submitted' : 'in_progress',
+          marking_method:options.method, self_marks:options.selfMarks, self_mark_revision:options.selfRevision ?? 0,
           id: 'submission', total_score: options.french ? 19 : 38, total_marks: savedPlan.totalMarks, time_remaining_seconds: options.remaining,
           exam_choice_marking: options.snapshot,
           exam_choice_selection: selected, exam_choice_revision: 3,
@@ -165,6 +174,7 @@ function harness(name: typeof names[number], options: Options = {}) {
     Deno: { env: { get: () => 'synthetic' } }, console: { log() {}, warn() {}, error() {} },
     fetch: async (_url: string, init: RequestInit) => {
       modelCalls.push(String(init.body));
+      if (options.failProvider) return new Response('mock service offline',{status:503});
       const needsLanguage = JSON.parse(String(init.body)).tools[0].function.parameters.required.includes('languageScore');
       const grade = options.french ? {
         score: written[modelCalls.length - 1].marks, isCorrect: true, feedback: 'Méthode correcte.',
@@ -485,4 +495,88 @@ it.each([[false, false], [true, false], [false, true], [true, true]])('releases 
     expect(body.submission).toMatchObject({ total_score: null, total_marks: null });
     expect(JSON.stringify(body)).not.toMatch(/language_result|language_score|Soignez la rédaction|Méthode correcte/);
   }
+});
+
+const frozen = {markCaps:{'part-1-0':30,'part-3-0':25,'part-4-0':25}, totalMarks:80};
+const selfMarks = {'part-1-0':18,'part-3-0':0,'part-4-0':24};
+const ownScript: Options = {
+  method:'self', snapshot:frozen, selection:['3','4'], selfMarks, selfRevision:2,
+  answeredIds:['part-1-0','part-2-0','part-4-0'],
+};
+
+it.each(['freeze','self'])('locks on %s without provider, quota or ledger activity', async method => {
+  const h = harness('submit-exam');
+  const response = await h.run({examId:exam,method,expectedChoiceRevision:3});
+  expect(await response.json()).toMatchObject({success:true,frozen:true,method:method === 'freeze' ? 'pending' : 'self'});
+  expect(h.modelCalls).toEqual([]);
+  expect(h.calls.map(c=>c.name)).toEqual(['exam_access_info','begin_exam_submission']);
+  expect(h.calls[1].args).toMatchObject({p_user_id:user,p_expected_choice_revision:3,p_method:method});
+});
+
+it('never reconstructs a missing self-marking snapshot from an optional parent list', async () => {
+  const h = harness('get-exam-questions', { ...ownScript, snapshot:undefined });
+  const result = await h.run({examId:exam,selfMarking:true});
+  expect(result.status).toBe(503);
+  expect(await result.text()).not.toContain('Award marks');
+});
+
+it('withholds schemes until self submission and respects tutor release', async () => {
+  for (const options of [{}, {method:'pending' as const,snapshot:frozen}, {...ownScript,released:false}]) {
+    const h = harness('get-exam-questions',options);
+    const response = await h.run({examId:exam,selfMarking:true});
+    expect(response.status).toBe(403);
+  }
+  const h = harness('get-exam-questions',ownScript);
+  const data = await (await h.run({examId:exam,selfMarking:true})).json();
+  expect(data.questions.map((q:any) => q.id)).toEqual(Object.keys(frozen.markCaps));
+  expect(data.existingAnswers.map((a:any)=>a.question_id)).toEqual(['part-1-0','part-4-0']);
+  expect(data.questions.map((q:any)=>q.answerPresent)).toEqual([true,false,true]);
+  expect(data.questions[0].selfCriteria).toContain('Award marks');
+  expect(data.selfTotalMarks).toBe(80);
+  expect(data.submission.self_marks).toEqual(selfMarks);
+  const active = await (await harness('get-exam-questions',{manager:true}).run({examId:exam})).json();
+  expect(JSON.stringify(active)).not.toContain('Award marks');
+});
+
+it('saves incomplete mark sets, rejects blank, fractional or unselected credit and detects stale writes',async () => {
+  const h = harness('submit-exam', ownScript);
+  const save = (marks:unknown) => h.run({examId:exam,method:'save_self',revision:2, marks});
+  expect((await save({'part-1-0':21})).ok).toBe(true);
+  for (const scores of [{'part-2-0':1},{'part-3-0':1},{'part-1-0':21.5},{'part-4-0':26},{'part-1-0':-1}])
+    expect((await save(scores)).status).toBe(400);
+  const stale = harness('submit-exam',{...ownScript,conflict:true});
+  expect((await stale.run({examId:exam,method:'save_self',revision:0,marks:{}})).status).toBe(409);
+  expect(h.calls.filter(c=>c.name==='save_self_marks')).toHaveLength(1);
+  expect(h.modelCalls).toEqual([]);
+});
+
+it('commits only saved self marks and freezes the denominator with blanks, even if the request supplies a different total',async () => {
+  const h = harness('submit-exam',ownScript);
+  const result = await h.run({examId:exam,method:'finish_self',revision:2,marks:{'part-1-0':30},totalScore:80});
+  expect(await result.json()).toMatchObject({success:true,totalScore:42,totalMarks:80});
+  const args = h.calls.find(c=>c.name==='complete_exam_submission')?.args;
+  expect(args?.p_results.map((r:any)=>r.score)).toEqual([18,0,24]);
+  expect(args?.p_self_revision).toBe(2);
+  expect(h.modelCalls).toHaveLength(0);
+  expect(h.calls.map(c=>c.name)).not.toContain('examly_credit_action');
+});
+
+it('weights the French language criterion within the existing 20 marks, without a model', async () => {
+  const french = await frenchPaper();
+  const marks = Object.fromEntries(french.rows.map(q=>[q.id,q.marks]));
+  const h = harness('submit-exam',{french,method:'self',selfMarks:{...marks,__language:1}});
+  const result = await h.run({examId:exam,method:'finish_self',revision:0});
+  expect(await result.json()).toMatchObject({success:true,totalScore:19,totalMarks:20});
+  expect(h.modelCalls).toHaveLength(0);
+});
+
+it.each([true,false])('AI upgrade uses only eligible locked work, with one credit event pair (failure %s)',async failProvider=>{
+  const h = harness('submit-exam',{...ownScript,graded:true,failProvider});
+  const response = await h.run({examId:exam,method:'upgrade'});
+  expect(response.ok).toBe(!failProvider);
+  expect(h.calls.filter(c=>c.name==='examly_credit_action').map(c=>c.args.p_status))
+    .toEqual(['reserved',failProvider?'refunded':'charged']);
+  expect(h.calls.map(c=>c.name)).toContain(failProvider?'fail_exam_marking':'complete_exam_submission');
+  expect(h.modelCalls.join('')).not.toContain('Draft answer for 2');
+  expect(h.modelCalls.length).toBeGreaterThan(0);
 });

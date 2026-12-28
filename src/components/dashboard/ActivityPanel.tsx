@@ -1,3 +1,4 @@
+import { markingStepShortLabel } from "@/lib/exam-navigation";
 import { useRetainedState } from "@/hooks/use-workspace-session";
 // src/components/dashboard/ActivityPanel.tsx
 import { ChevronRight } from "lucide-react";
@@ -113,9 +114,9 @@ function ExamRow({ exam, onClick }: { exam: MockExam; onClick: () => void }) {
         </span>
       </span>
       <span className="activity-row-status">
-        {exam.status === "not-started" ? (
+        {exam.status !== "done" || exam.score == null ? (
           <span className="flex-none rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-            {STATUS_LABEL[exam.status]}
+            {exam.markingStep ? markingStepShortLabel(exam.markingStep) : STATUS_LABEL[exam.status]}
           </span>
         ) : (
           <span className={`flex-none rounded-md px-2.5 py-1.5 text-[12.5px] font-extrabold tabular-nums ${scoreChipClass(exam.score)}`}>

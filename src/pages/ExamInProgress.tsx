@@ -101,7 +101,12 @@ import { MathsFigurePanel } from "@/components/maths";
 import { DrawDiagramQuestion, detectDrawQuestion, DRAWING_PREFIX, isDrawingAnswer } from "@/components/drawing/DrawDiagramQuestion";
 import { isPhysicsDrawOverride } from "@/components/drawing/physics-draw-override";
 import type { DrawnElement } from "@/components/drawing/DrawingCanvas";
-import { SelfMarkReviewModal, type DrawQuestionForReview } from "@/components/drawing/SelfMarkReviewModal";
+import { ReviewBooklet } from "@/components/exam/QuestionSources";
+import { DrawingScores, ExamSubmissionReview, MarkingMethodPicker, type FrozenDrawing } from "@/components/exam/ExamSubmissionReview";
+import { FrozenAnswer } from "@/components/exam/FrozenAnswer";
+
+type SubmissionMethod = 'freeze' | 'ai' | 'self';
+const lockedStatuses = ['marking', 'marking_failed', 'submitted'];
 
 // Helper to add opacity to hex color
 const addOpacity = (hex: string, opacity: number): string => {
@@ -185,9 +190,15 @@ const ExamInProgress = () => {
   const [timeElapsed, setTimeElapsed] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submitting = useRef(false);
-  const isReadOnly = (isTeacher && !treatAsStudent) || isSubmitting;
+  const [submission, setSubmission] = useState<any>(null);
+  const [verifyingSubmission, setVerifyingSubmission] = useState(false);
+  const locked = lockedStatuses.includes(submission?.status);
+  const isReadOnly = (isTeacher && !treatAsStudent) || isSubmitting || locked || verifyingSubmission;
   const [isAutoSubmit, setIsAutoSubmit] = useState(false);
-  const [showSubmitDialog, setShowSubmitDialog] = useState(false);
+  const [reviewStep, setReviewStep] = useState<'review' | 'method' | null>(null);
+  const [canSelfMark, setCanSelfMark] = useState(false);
+  const [submittingMethod, setSubmittingMethod] = useState<SubmissionMethod>('freeze');
+  const [drawings, setDrawings] = useState<FrozenDrawing[]>([]);
   const [showQuitDialog, setShowQuitDialog] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
@@ -203,7 +214,6 @@ const ExamInProgress = () => {
   const [flaggedQuestions, setFlaggedQuestions] = useState<Set<string>>(new Set());
   const [hideNavigation, setHideNavigation] = useState(false);
   const [existingAnswers, setExistingAnswers] = useState<any[]>([]);
-  const [submission, setSubmission] = useState<any>(null);
   const [examSubject, setExamSubject] = useState<string>('');
   const examSubjectRef = useRef<string>(''); // Ref to avoid stale closures
   const [paperContext, setPaperContext] = useState<unknown>(null);
@@ -235,8 +245,7 @@ const ExamInProgress = () => {
   const choiceTimerKey = useRef<string>();
   const autoSubmitNow = useRef<() => void>(() => {});
   const timerInterval = useRef<NodeJS.Timeout | null>(null);
-  const [showSelfMarkReview, setShowSelfMarkReview] = useState(false);
-  const [selfMarkScores, setSelfMarkScores] = useState<Record<string, number>>({});
+  const expiresAt = useRef(0);
 
   // Track which questions have unsaved drawing changes
   const [unsavedDrawingQuestions, setUnsavedDrawingQuestions] = useState<Set<string>>(new Set());
@@ -419,6 +428,12 @@ const ExamInProgress = () => {
     setChoiceReloadRequired(false);
     setTimerEnabled(false);
     setIsAutoSubmit(false);
+    setSubmission(null);
+    setCanSelfMark(false);
+    setDrawings([]);
+    setReviewStep(null);
+    setVerifyingSubmission(false);
+    expiresAt.current = 0;
     choiceTimerKey.current = undefined;
     remainingTime.current = 0;
     void loadQuestions(() => active);
@@ -445,27 +460,21 @@ const ExamInProgress = () => {
           toast({ title: "⏰ Final Minute!", description: "Your exam will auto-submit at 0:00",
             variant: "destructive", duration: 10000 });
         }
-        remainingTime.current = Math.max(0, prev - 1);
+        // Wall time spent waiting for a lost request or in a background tab
+        // cannot extend a sitting.
+        remainingTime.current = Math.max(0, Math.min(prev - 1, Math.ceil((expiresAt.current - Date.now()) / 1000)));
         setTimeRemaining(remainingTime.current);
         // The progress save may not reach the server before a refresh.
         if (choiceTimerKey.current) {
           try { sessionStorage.setItem(choiceTimerKey.current, String(remainingTime.current)); } catch { /* Server timer is still saved. */ }
         }
-        if (prev <= 1) {
+        if (remainingTime.current === 0) {
           if (timerInterval.current) clearInterval(timerInterval.current);
-          const lastSaved = Number(localStorage.getItem(`exam_${examId}_last_saved`) ?? 0);
-          const hasChoiceLayout = choices.savedRevision() !== undefined;
-          if (hasChoiceLayout && examId && responseOwner.current) {
-            try { sessionStorage.setItem(choiceExpiryKey(examId, responseOwner.current), 'true'); } catch { /* Save through the server below. */ }
-            void saveTimerState();
+          if (examId && responseOwner.current) {
+            try { sessionStorage.setItem(choiceExpiryKey(examId, responseOwner.current), 'true'); } catch { /* Persist through the server below. */ }
           }
-          if (Date.now() - lastSaved > 120000 && !hasChoiceLayout) {
-            toast({ title: "Session Expired", description: "Your exam session timed out. Progress has been saved.",
-              variant: "destructive" });
-            navigate('/my-exams');
-          } else {
-            queueMicrotask(() => autoSubmitNow.current());
-          }
+          void saveTimerState();
+          queueMicrotask(() => autoSubmitNow.current());
         }
       }, 1000);
       
@@ -572,7 +581,17 @@ const ExamInProgress = () => {
 
       if (error) throw error;
 
-      if (data.submission && ['submitted','graded','completed'].includes(data.submission.status)) {
+      setCanSelfMark(data.canSelfMark === true);
+      if (data.submission?.status === 'marking' && data.submission.marking_method === 'self') {
+        navigate(`/exam/${examId}/review`, {replace: true});
+        return;
+      }
+      if (data.submission?.status === 'submitted' && data.submission.marking_method === 'self') {
+        navigate(`/exam/${examId}/self-mark`, {replace: true});
+        return;
+      }
+      if (data.submission && (['graded','completed'].includes(data.submission.status) ||
+          (data.submission.status === 'submitted' && data.submission.marking_method !== 'pending'))) {
         toast({
           title: "Exam Already Submitted",
           description: "Redirecting to review page...",
@@ -581,7 +600,7 @@ const ExamInProgress = () => {
         return;
       }
 
-      const frozenChoiceAttempt = !!data.choiceSections?.length && ['marking', 'marking_failed'].includes(data.submission?.status);
+      const frozenChoiceAttempt = lockedStatuses.includes(data.submission?.status);
       const editableChoices = !(Boolean(data.isTeacher) && !treatAsStudent) && !frozenChoiceAttempt;
       choices.initialise(examId!, responseUser.id, editableChoices, data);
       setChoiceTotalMarks(Number.isSafeInteger(data.choiceTotalMarks) && data.choiceTotalMarks > 0 ? data.choiceTotalMarks : null);
@@ -657,7 +676,7 @@ const ExamInProgress = () => {
       setExistingAnswers(data.existingAnswers || []);
       setSubmission(data.submission || null);
       
-      if (data.timer?.enabled && !['marking','marking_failed'].includes(data.submission?.status)) {
+      if (data.timer?.enabled && !frozenChoiceAttempt) {
         setTimerEnabled(true);
         
         // Get localStorage data
@@ -672,7 +691,7 @@ const ExamInProgress = () => {
         const isStale = lastSaved > 0 && (Date.now() - lastSaved > 3600000);
         
         let initialTime = data.timer.time_remaining_seconds ?? (!isStale && localStorageTime > 0 ? localStorageTime : null) ?? data.timer.duration_minutes * 60;
-        if (choices.savedRevision() !== undefined && examId) {
+        if (examId) {
           const timerPrefix = `exam:${examId}:user:${responseUser.id}:timer:`;
           choiceTimerKey.current = timerPrefix + (data.submission?.exam_started_at ?? 'start');
           try {
@@ -705,6 +724,7 @@ const ExamInProgress = () => {
           localStorage.removeItem(`exam_${examId}_last_saved`);
         }
         
+        expiresAt.current = Date.now() + initialTime * 1000;
         remainingTime.current = initialTime;
         setTimeRemaining(initialTime);
         
@@ -893,7 +913,9 @@ const ExamInProgress = () => {
     }, 1000);
   };
 
-  const handleSaveAnswer = async (questionId: string, isFlagged?:boolean) => {
+  // Review and autosave must display and submit exactly the same draft,
+  // including an edit whose debounce has not fired yet.
+  const answerPayload = (questionId: string) => {
     const answerData = responseState.current.current[questionId]?.text || { workingOut: '', finalAnswer: '', answerLatex: '' };
     
     // Use ref to get current subject (avoids stale closure)
@@ -907,53 +929,55 @@ const ExamInProgress = () => {
       !readBiologyEssay(q).essay && !isNuclearEquationQuestion(q.question_text ?? '');
     const answerText=split ? joinAnswer(workingText,finalText) : finalText || workingText;
 
+    // Include table answers if present for this question
+    const questionTableAnswers = responseState.current.current[questionId]?.table;
+
+    // Include table grid answers if present for this question (tick/X tables)
+    const questionTableGridAnswers = responseState.current.current[questionId]?.grid;
+
+    // Include blank answers if present for this question
+    // Serialize blank answers into answerText if they exist
+    const questionBlankAnswers = responseState.current.current[questionId]?.blanks;
+    let finalAnswerText = answerText;
+    if (questionBlankAnswers && Object.keys(questionBlankAnswers).length > 0) {
+      // For fill-in-blank, serialize the blanks as JSON in the answer
+      finalAnswerText = JSON.stringify(questionBlankAnswers);
+    } else if (questionTableGridAnswers && Object.keys(questionTableGridAnswers).length > 0) {
+      // For table grid, serialize the grid answers as JSON with a marker
+      finalAnswerText = JSON.stringify({ _type: 'table_grid', answers: questionTableGridAnswers });
+    }
+
+    // Check for graph answers
+    const questionGraphAnswers = responseState.current.current[questionId]?.graph;
+    if (questionGraphAnswers) {
+      if (questionGraphAnswers.transformationAnswers) {
+        finalAnswerText = serializeGraphTransformationResponse(questionGraphAnswers.transformationAnswers as any);
+      } else if (questionGraphAnswers.graphInterpretationAnswers) {
+        finalAnswerText = serializeGraphInterpretationResponse(questionGraphAnswers.graphInterpretationAnswers);
+      } else if (questionGraphAnswers.graphPlottedPoints) {
+        finalAnswerText = serializeGraphPlottingResponse(
+          questionGraphAnswers.graphPlottedPoints,
+          questionGraphAnswers.graphJoinMode,
+          questionGraphAnswers.graphSegments,
+          questionGraphAnswers.graphDrawnPaths,
+          (questionGraphAnswers as any).graphBestFitLine ?? null
+        );
+      } else if (questionGraphAnswers.bearingsAnswer) {
+        finalAnswerText = serializeBearingsResponse(questionGraphAnswers.bearingsAnswer);
+      }
+    }
+
+    const formatted = finalAnswerText===answerText && (split || answerText.includes('\\('));
+    return {answerText:finalAnswerText,
+      answerFormat:formatted?MIXED_FORMAT:'text',answerLatex:formatted?singleLatex(answerText):null,
+      tableAnswers:questionTableAnswers};
+  };
+
+  const handleSaveAnswer = async (questionId: string, isFlagged?:boolean) => {
     setAutoSaveStatus('saving');
     try {
-
-      
-      // Include table answers if present for this question
-      const questionTableAnswers = responseState.current.current[questionId]?.table;
-      
-      // Include table grid answers if present for this question (tick/X tables)
-      const questionTableGridAnswers = responseState.current.current[questionId]?.grid;
-      
-      // Include blank answers if present for this question
-      // Serialize blank answers into answerText if they exist
-      const questionBlankAnswers = responseState.current.current[questionId]?.blanks;
-      let finalAnswerText = answerText;
-      if (questionBlankAnswers && Object.keys(questionBlankAnswers).length > 0) {
-        // For fill-in-blank, serialize the blanks as JSON in the answer
-        finalAnswerText = JSON.stringify(questionBlankAnswers);
-      } else if (questionTableGridAnswers && Object.keys(questionTableGridAnswers).length > 0) {
-        // For table grid, serialize the grid answers as JSON with a marker
-        finalAnswerText = JSON.stringify({ _type: 'table_grid', answers: questionTableGridAnswers });
-      }
-      
-      // Check for graph answers
-      const questionGraphAnswers = responseState.current.current[questionId]?.graph;
-      if (questionGraphAnswers) {
-        if (questionGraphAnswers.transformationAnswers) {
-          finalAnswerText = serializeGraphTransformationResponse(questionGraphAnswers.transformationAnswers as any);
-        } else if (questionGraphAnswers.graphInterpretationAnswers) {
-          finalAnswerText = serializeGraphInterpretationResponse(questionGraphAnswers.graphInterpretationAnswers);
-        } else if (questionGraphAnswers.graphPlottedPoints) {
-          finalAnswerText = serializeGraphPlottingResponse(
-            questionGraphAnswers.graphPlottedPoints,
-            questionGraphAnswers.graphJoinMode,
-            questionGraphAnswers.graphSegments,
-            questionGraphAnswers.graphDrawnPaths,
-            (questionGraphAnswers as any).graphBestFitLine ?? null
-          );
-        } else if (questionGraphAnswers.bearingsAnswer) {
-          finalAnswerText = serializeBearingsResponse(questionGraphAnswers.bearingsAnswer);
-        }
-      }
-      
       const draft:LegacyAnswerDraft=structuredClone(responseState.current.current[questionId]??{version:1 as const});
-      const formatted = finalAnswerText===answerText && (split || answerText.includes('\\('));
-      answerSaveQueue.update(questionId,{answerText:finalAnswerText,isFlagged,
-        answerFormat:formatted?MIXED_FORMAT:'text',answerLatex:formatted?singleLatex(answerText):null,
-        tableAnswers:questionTableAnswers,draft,ownerId:responseOwner.current});
+      answerSaveQueue.update(questionId,{...answerPayload(questionId), isFlagged, draft, ownerId:responseOwner.current});
       await answerSaveQueue.flush(questionId);
       await saveTimerState();
       setAutoSaveStatus(dirtyResponseIds.current.size?'saving':'saved');
@@ -1004,46 +1028,48 @@ const ExamInProgress = () => {
     unsavedDrawingQuestionsRef.current.clear();
     setUnsavedDrawingQuestions(new Set());
     setIsAutoSubmit(true);
-    toast({ title: "Time's Up!", description: "Auto-submitting exam...", variant: "destructive" });
-    submitExam();
+    setReviewStep(null);
+    setShowQuitDialog(false);
+    setShowUnsavedWarning(false);
+    toast({ title: "Time is up", description: "Saving your answers. You can choose a marking method afterwards." });
+    void submitExam('freeze');
   };
   autoSubmitNow.current = handleAutoSubmit;
 
-  // Retrying a whole paper automatically repeats paid work. The server is idempotent;
-  // surface its retry/wait message and let the student retry deliberately.
-  const submitExamWithRetry = async (selfMarkScores: Record<string, number>, expectedChoiceRevision?: number): Promise<any> => {
+  const submitOnce = async (method: SubmissionMethod, selfMarkScores: Record<string, number>, expectedChoiceRevision?: number) => {
     const {data,error} = await supabase.functions.invoke('submit-exam', {
-      body:{examId,...(timerEnabled && remainingTime.current === 0 && {timerExpired:true}),timeTakenSeconds:Math.max(0, Math.floor((Date.now() - startTime.current) / 1000)),selfMarkScores,
+      body:{examId,method,timeTakenSeconds:Math.max(0, Math.floor((Date.now() - startTime.current) / 1000)),selfMarkScores,
         ...(expectedChoiceRevision !== undefined && {expectedChoiceRevision})},
-    });
-    if(error) {
-      const context=(error as any).context;
-      const body=context instanceof Response ? await context.clone().json().catch(()=>null) : null;
-      if (body?.choiceConflict) setChoiceReloadRequired(true);
-      else if (expectedChoiceRevision !== undefined) {
-        // A failed marking call may already have frozen the paper. Keep that
-        // sitting locked for retry, even if the submit response was lost.
-        try {
-          const { data: saved } = await supabase.functions.invoke('get-exam-questions', { body: { examId } });
-          if (saved?.submission?.status === 'graded') return { success: true, alreadyGraded: true };
-          if (['marking', 'marking_failed'].includes(saved?.submission?.status)) {
-            setSubmission(saved.submission);
-            setTimerEnabled(false);
-          }
-        } catch { /* The next submission checks the saved status again. */ }
+    }).catch(error => ({data:null, error}));
+    if (!error && data?.success) return data;
+
+    // A lost response can follow a successful lock. Never resume editing a
+    // potentially submitted paper, even when it has no optional questions.
+    const context=error?.context;
+    const body=context instanceof Response ? await context.clone().json().catch(()=>null) : null;
+    if (body?.choiceConflict) setChoiceReloadRequired(true);
+    else {
+      setVerifyingSubmission(true);
+      const { data: saved, error: readError } = await supabase.functions.invoke('get-exam-questions', { body: { examId } });
+      if (readError || !saved) throw new Error('Check your connection and reload to verify the submitted answers.');
+      setVerifyingSubmission(false);
+      if (saved.submission?.status === 'graded') return { success: true, alreadyGraded: true };
+      if (lockedStatuses.includes(saved.submission?.status)) {
+        setSubmission(saved.submission);
+        setTimerEnabled(false);
+        if (saved.submission.status === 'submitted') return { success:true, frozen:true, method:saved.submission.marking_method };
       }
-      throw new Error(body?.error ?? 'Marking could not finish. Please retry shortly.');
     }
-    if(!data?.success)throw new Error(data?.error ?? 'Marking did not finish.');
-    return data;
+    throw new Error(body?.error ?? data?.error ?? 'Submission could not finish. Please retry shortly.');
   };
 
-  const submitExam = async (selfMarkScoresOverride?: Record<string, number>) => {
+  const submitExam = async (method: SubmissionMethod, selfMarkScores?: Record<string, number>) => {
     if (submitting.current) return;
     submitting.current = true;
+    setSubmittingMethod(method);
     setIsSubmitting(true);
     try {
-      if (choices.savedRevision() !== undefined && !choiceLocked) {
+      if (choices.savedRevision() !== undefined && !locked) {
         if (choiceReloadRequired) throw new Error('Reload your saved choices before submitting.');
         await choices.waitForSave();
       }
@@ -1055,11 +1081,17 @@ const ExamInProgress = () => {
         navigate(`/exam/${examId}/review`);
         return;
       }
+      if (latest.submission?.status === 'submitted' && latest.submission.marking_method === 'self') {
+        navigate(`/exam/${examId}/self-mark`, { replace: true });
+        return;
+      }
       const retrySavedAttempt=latest.submission?.status === 'marking';
       if(retrySavedAttempt && Date.now()-new Date(latest.submission.marking_started_at ?? 0).getTime()<300_000)
         throw new Error('This paper is already being marked. Please wait, then check its status.');
       const hasChoiceLayout = choices.savedRevision() !== undefined;
-      const frozenChoices = hasChoiceLayout && (retrySavedAttempt || latest.submission?.status === 'marking_failed');
+      const frozenAttempt = lockedStatuses.includes(latest.submission?.status);
+      if (locked && !frozenAttempt) throw new Error('Reload this exam to verify your saved answers.');
+      const frozenChoices = hasChoiceLayout && frozenAttempt;
       const expectedChoiceRevision = frozenChoices ? latest.choiceRevision : choices.savedRevision();
       if (hasChoiceLayout && (typeof expectedChoiceRevision !== 'number' || !Number.isSafeInteger(expectedChoiceRevision) || expectedChoiceRevision < 0))
         throw new Error('Could not verify the saved question choices. Please reopen the exam before submitting.');
@@ -1078,7 +1110,7 @@ const ExamInProgress = () => {
       });
 
       const includedQuestions = hasChoiceLayout ? questions.filter(q => choices.includesParent(questionParent(q))) : questions;
-      if (!frozenChoices) {
+      if (!frozenAttempt) {
         if (hasChoiceLayout) await Promise.all(includedQuestions.map(q => structuredDrafts.flush(q.id)));
         else await structuredDrafts.flushAll();
       }
@@ -1088,20 +1120,19 @@ const ExamInProgress = () => {
         : Object.keys(responseState.current.current).filter(id => !questions.find(q => q.id === id)?.response_definition);
       
       console.log(`[Submit] Saving ${answersToSave.length} answers before submission...`);
-      const saved = retrySavedAttempt || frozenChoices ? [] : await Promise.all(answersToSave.map(id=>handleSaveAnswer(id)));
+      const saved = frozenAttempt ? [] : await Promise.all(answersToSave.map(id=>handleSaveAnswer(id)));
       if(saved.some(result => result === false))throw new Error('Some answers could not be saved. Retry before submitting.');
 
-      // 3. Submit once, passing self-mark scores for drawing questions
-      const scores = selfMarkScoresOverride ?? selfMarkScores;
-      const scoresPayload = hasChoiceLayout
-        ? Object.fromEntries(includedQuestions.filter(q => q.id in scores).map(q => [q.id, scores[q.id]]))
-        : scores;
-      const data = await submitExamWithRetry(scoresPayload, expectedChoiceRevision);
-
+      // For a drawing in an AI-marked exam, lock the script before opening
+      // the diagram assessment. Expiry alone never starts paid work.
+      const needsDrawings = method === 'ai' && !selfMarkScores && drawingParts.length > 0;
+      const retryDrawing = needsDrawings && frozenAttempt && latest.submission.marking_method === 'ai';
+      const data = retryDrawing ? {frozen:true,method:'ai'} : await submitOnce(needsDrawings ? 'freeze' : method, selfMarkScores ?? {}, expectedChoiceRevision);
+      setTimerEnabled(false);
       // 4. Clear localStorage timer state
       localStorage.removeItem(`exam_${examId}_time_remaining`);
       localStorage.removeItem(`exam_${examId}_last_saved`);
-      if (hasChoiceLayout && examId && responseOwner.current) {
+      if (examId && responseOwner.current) {
         try {
           sessionStorage.removeItem(choiceExpiryKey(examId, responseOwner.current));
           if (choiceTimerKey.current) sessionStorage.removeItem(choiceTimerKey.current);
@@ -1111,6 +1142,28 @@ const ExamInProgress = () => {
       // 5. Handle score visibility based on tutor settings
       if (data.alreadyGraded) {
         navigate(`/exam/${examId}/review`);
+        return;
+      }
+      if (data.frozen) {
+        if (data.method === 'self') {
+          navigate(`/exam/${examId}/self-mark`, { replace: true });
+          return;
+        }
+        setIsAutoSubmit(false);
+        setSubmission(retryDrawing ? latest.submission : { ...latest.submission, status:'submitted', marking_method:'pending' });
+        setReviewStep('method');
+        if (needsDrawings) {
+          const {data: snapshot, error} = await supabase.functions.invoke('get-exam-questions', {body:{examId, drawingCriteria:canSelfMark}});
+          if (error || (retryDrawing ? snapshot?.submission?.marking_method !== 'ai' ||
+              !['marking_failed','marking'].includes(snapshot.submission.status) : snapshot?.submission?.status !== 'submitted')) throw new Error('Your answers are locked. Retry to load your drawings.');
+          setDrawings(drawingParts.map(question => {
+            const frozen = snapshot.questions.find((q: Question) => q.id === question.id);
+            const answer = snapshot.existingAnswers.find((a: any) => a.question_id === question.id);
+            if (!frozen || !isDrawingAnswer(answer?.answer_text)) throw new Error('Could not verify the saved drawing.');
+            return {...question, image:answer.answer_text.slice(DRAWING_PREFIX.length),
+              criteria:canSelfMark ? frozen.correct_answer : undefined, increment:frozen.scoreIncrement};
+          }));
+        }
         return;
       }
       if (data.scoresHidden) {
@@ -1128,7 +1181,8 @@ const ExamInProgress = () => {
       navigate(`/exam/${examId}/review`);
     } catch (error: any) {
       console.error('[Submit] Final failure:', error);
-      if (choices.savedRevision() === undefined || remainingTime.current === 0) setTimerEnabled(false);
+      setReviewStep(null);
+      if (remainingTime.current === 0) setTimerEnabled(false);
       toast({ 
         title: "Submission Failed", 
         description: error.message,
@@ -1137,7 +1191,7 @@ const ExamInProgress = () => {
     } finally {
       submitting.current = false;
       setIsSubmitting(false);
-      setShowSubmitDialog(false);
+
     }
   };
 
@@ -1213,7 +1267,7 @@ const ExamInProgress = () => {
   const hasChoiceLayout = choices.sections.length > 0;
   const choiceParents = new Set(choices.sections.flatMap(section => section.parentIds));
   const countsForAttempt = (question: Question) => !choiceParents.has(questionParent(question)) || choices.selected.has(questionParent(question));
-  const choiceLocked = hasChoiceLayout && ['marking', 'marking_failed'].includes(submission?.status);
+  const choiceLocked = hasChoiceLayout && locked;
   const reloadChoices = choiceReloadRequired || choices.conflict;
   const choiceSaveFailed = reloadChoices || (choices.hasPending && !choices.saving);
   const choiceEditsLocked = choiceLocked || (hasChoiceLayout && isAutoSubmit) || choiceSaveFailed || openingChoices;
@@ -1382,7 +1436,11 @@ const ExamInProgress = () => {
       if (activeExamId.current !== examId) return;
       if (error || !responseOwner.current || !data?.choiceSections?.length) throw new Error('Your saved question choices could not be loaded.');
       const status = data.submission?.status;
-      if (['submitted', 'graded', 'completed'].includes(status)) {
+      if (status === 'submitted') {
+        window.location.reload();
+        return;
+      }
+      if (['graded', 'completed'].includes(status)) {
         navigate(`/exam/${examId}/review`);
         return;
       }
@@ -1396,33 +1454,28 @@ const ExamInProgress = () => {
   };
   const hasNextPage = currentPage < questionGroups.length - 1;
   const hasPrevPage = currentPage > 0;
-  const drawingQuestionsForReview = (): DrawQuestionForReview[] => choiceLocked ? [] : questions
-    .filter(q => {
-      if (!countsForAttempt(q)) return false;
-      const currentAnswer = userAnswers[q.id];
-      const stored = currentAnswer?.workingOut || currentAnswer?.finalAnswer || '';
-      return isDrawingAnswer(stored) ||
-        detectDrawQuestion(q.question_text ?? '', (q as any).subject ?? '', q.question_type).needsDrawingCanvas;
-    })
-    .map(q => ({
-      id: q.id, questionText: q.question_text ?? '', subject: (q as any).subject ?? '',
-      questionType: q.question_type, marks: q.marks ?? 4,
-      studentDrawingDataUrl: userAnswers[q.id]?.workingOut || userAnswers[q.id]?.finalAnswer || '',
-    }));
+  const eligible = questions.filter(countsForAttempt);
+  const drawingParts = eligible.filter(q => isDrawingAnswer(userAnswers[q.id]?.finalAnswer || userAnswers[q.id]?.workingOut));
+  const remaining = timerEnabled ? formatTime(timeRemaining) : undefined;
 
-  if (!loading && !isSubmitting && submission?.status === 'marking') {
+  if (!loading && !isSubmitting && drawings.length === 0 && submission?.status === 'marking') {
     return <div className="max-w-xl mx-auto p-8 space-y-4">
       <h1 className="text-xl font-semibold">Your exam is being marked</h1>
       <p>Your answers are saved. Please wait, then check again. If marking was interrupted, retry becomes available after five minutes.</p>
       <CreditQuote action="exam_marking" />
       <Button onClick={() => window.location.reload()}>Check marking status</Button>
       {Date.now()-new Date(submission.marking_started_at ?? 0).getTime()>=300_000 &&
-        <Button onClick={() => submitExam()}>Retry marking saved answers</Button>}
+        <Button onClick={() => submitExam('ai')}>Retry marking saved answers</Button>}
     </div>;
   }
 
   // Show submission loading screen
   if (isSubmitting) {
+    if (submittingMethod !== 'ai') return (
+      <main className="flex min-h-dvh items-center justify-center gap-3" role="status">
+        <Loader2 className="h-5 w-5 animate-spin text-primary" />Saving and locking your answers…
+      </main>
+    );
     return (
       <SubmissionLoadingScreen 
         subjectName={examName}
@@ -1439,6 +1492,92 @@ const ExamInProgress = () => {
       </div>
     );
   }
+
+  if (verifyingSubmission) return (
+    <main className="mx-auto max-w-xl space-y-4 p-6">
+      <h1 className="text-xl font-bold">Check submission status</h1>
+      <p>We lost the connection during submission. Reload before continuing.</p>
+      <Button onClick={() => window.location.reload()}>Reload exam</Button>
+    </main>
+  );
+
+  if (drawings.length > 0 && locked) return (
+    <DrawingScores drawings={drawings} onBack={() => setDrawings([])}
+      onComplete={scores => { setDrawings([]); void submitExam('ai', scores); }} />
+  );
+
+  if (submission?.status === 'submitted' || (reviewStep === 'method' && !locked)) return (
+    <MarkingMethodPicker title={examName} time={remaining} locked={locked} canSelfMark={canSelfMark}
+      includesDrawings={drawingParts.length > 0} disabled={choiceSaveFailed}
+      onBack={() => locked ? navigate('/my-exams') : setReviewStep('review')}
+      onChoose={method => void submitExam(method)} />
+  );
+
+  if (reviewStep === 'review' && !locked) return (
+    <ExamSubmissionReview title={examName} time={remaining} questions={eligible}
+      totalMarks={choiceTotalMarks ?? eligible.reduce((sum, q) => sum + q.marks, 0)}
+      answered={hasQuestionResponse} disabled={choiceSaveFailed}
+      onBack={() => setReviewStep(null)} onReady={() => setReviewStep('method')}
+      onEdit={question => {
+        const index = questionGroups.findIndex(group => group.questions.some(q => q.id === question.id));
+        if (index < 0) return;
+        setReviewStep(null);
+        setExamView('questions');
+        setCurrentPage(index);
+        if (isMobileLayout) setSidebarOpen(false);
+        requestAnimationFrame(() => {
+          const target = questionRefs.current[question.id];
+          target?.focus({ preventScroll:true });
+          target?.scrollIntoView({ block:'start' });
+        });
+      }}
+      renderAnswer={q => {
+        const session = structuredDrafts.get(q.id);
+        const payload = answerPayload(q.id);
+        const question = session ? { ...q, response_snapshot: {response:session.response,revision:session.revision} } : q;
+        return <FrozenAnswer question={question} answer={{
+          answer_text:payload.answerText, answer_latex:payload.answerLatex, answer_format:payload.answerFormat, table_answers:payload.tableAnswers
+        }} />;
+      }}
+      summary={
+        <div className="space-y-3">
+              <ReviewBooklet figures={insertFigures} />
+              {hasChoiceLayout && <div className="space-y-2 rounded-lg border p-3 text-left">
+                <p className="font-semibold text-foreground">Questions that count{choiceTotalMarks !== null && ` · ${choiceTotalMarks} marks`}</p>
+                <p>{route.map(id => 'Q' + id).join(' → ') || 'No questions selected'}</p>
+                {choices.sections.map(section => {
+                  const picked = section.parentIds.filter(id => choices.selected.has(id));
+                  const missing = section.answerCount - picked.length;
+                  return <p key={section.id} className={missing ? "font-semibold text-destructive" : ""}>
+                    {section.title} · {picked.map(id => 'Q' + id).join(', ') || 'None selected'}
+                    {missing > 0 && ` · ${missing} required choice${missing > 1 ? 's' : ''} missing`}
+                  </p>;
+                })}
+                {choices.saving && <p role="status">Saving choices…</p>}
+                {choiceSaveFailed && <p role="alert" className="text-destructive">Resolve the choice save error before submitting.</p>}
+                <Button variant="outline" size="sm" onClick={() => { setReviewStep(null); openChoices(); }}>
+                  View or change choices
+                </Button>
+              </div>}
+              {unansweredCount > 0 ? (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-destructive/10 text-destructive">
+                  <AlertCircle className="w-5 h-5 mt-0.5 shrink-0" />
+                  <span className="text-sm">
+                    You have <strong>{unansweredCount}</strong> required question{unansweredCount > 1 ? 's' : ''} still unanswered{!hasChoiceLayout && requiredAnswerCount < questions.length ? ` (this paper requires ${requiredAnswerCount} of its ${questions.length} questions)` : ''}.
+                    Blank answers receive zero marks.
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-primary/10 text-primary">
+                  <Check className="w-5 h-5 mt-0.5 shrink-0" />
+                  <span className="text-sm">
+                    {hasChoiceLayout ? "You've answered the required questions." : "You've answered all questions. Great job!"}
+                  </span>
+                </div>
+              )}
+        </div>
+      } />
+  );
 
   return (
     <div className="examly-assessment min-h-screen flex flex-col bg-background">
@@ -1527,7 +1666,7 @@ const ExamInProgress = () => {
             
             {isReadOnly ? null : browsing ? <>
               <Button variant="ghost" size="icon" aria-label="Save and quit" title="Save and quit" onClick={() => setShowQuitDialog(true)}><Save /></Button>
-              <Button variant="outline" size="sm" onClick={() => setShowSubmitDialog(true)}>Submit exam</Button>
+              <Button variant="outline" size="sm" onClick={() => setReviewStep('review')}>Submit exam</Button>
             </> : (
               <QuestionOptionsMenu
                 mode="exam"
@@ -1536,7 +1675,7 @@ const ExamInProgress = () => {
                 isFlagged={flaggedQuestions.has(currentGroup.questions[0]?.id)}
                 onToggleFlag={() => currentGroup.questions[0] && toggleFlag(currentGroup.questions[0].id)}
                 onQuitAndSave={() => guardNavigation(() => setShowQuitDialog(true))}
-                onSubmitAll={() => guardNavigation(() => setShowSubmitDialog(true))}
+                onSubmitAll={() => guardNavigation(() => setReviewStep('review'))}
                 isReadOnly={isReadOnly}
                 showProtractor={showProtractor}
                 onToggleProtractor={() => setShowProtractor(prev => !prev)}
@@ -1582,12 +1721,12 @@ const ExamInProgress = () => {
             ))}
           </>}
         />
-      ) : hasChoiceLayout && (isAutoSubmit || choiceLocked) ? (
+      ) : isAutoSubmit || locked ? (
         <main className="mx-auto max-w-xl space-y-4 p-6">
           <h2 className="text-xl font-bold">{isAutoSubmit ? "Time is up" : "Marking interrupted"}</h2>
           <p>Your exam is locked. Retry submission using your saved answers and choices.</p>
-          <CreditQuote action="exam_marking" />
-          <Button disabled={choiceSaveFailed} onClick={() => submitExam()}>Retry submission</Button>
+          {!isAutoSubmit && <CreditQuote action="exam_marking" />}
+          <Button disabled={choiceSaveFailed} onClick={() => submitExam(isAutoSubmit && !locked ? 'freeze' : 'ai')}>Retry submission</Button>
         </main>
       ) : <>
       {/* Mobile progress bar */}
@@ -1747,7 +1886,7 @@ const ExamInProgress = () => {
             {!(isTeacher && !treatAsStudent) && (
               <Button 
                 size="lg" 
-                onClick={() => guardNavigation(() => setShowSubmitDialog(true))}
+                onClick={() => guardNavigation(() => setReviewStep('review'))}
                 disabled={isSubmitting}
                 variant="destructive"
                 className="mt-auto"
@@ -1894,7 +2033,7 @@ const ExamInProgress = () => {
                       <h2 className="text-lg lg:text-xl font-bold mb-3 lg:mb-4 mt-2">Question {parentNum}</h2>
                     )}
                     
-                    <div ref={(el) => questionRefs.current[question.id] = el}>
+                    <div tabIndex={-1} className="scroll-mt-32 outline-none" ref={(el) => questionRefs.current[question.id] = el}>
                     <QuestionCardShell
                       parent={parentNum || String(question.question_number ?? '')}
                       part={isSubPart ? subPart : undefined}
@@ -1954,7 +2093,7 @@ const ExamInProgress = () => {
               <Button
                 className="rounded-token-sm px-4 sm:px-6 min-h-[44px] font-semibold"
                 style={{ backgroundColor: subjectColor, color: '#fff' }}
-                onClick={() => guardNavigation(() => setShowSubmitDialog(true))}
+                onClick={() => guardNavigation(() => setReviewStep('review'))}
                 disabled={isSubmitting}
               >
                 {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
@@ -1966,86 +2105,6 @@ const ExamInProgress = () => {
       </div>
 
       </>}
-
-      {/* Submit Confirmation Dialog */}
-      <AlertDialog open={showSubmitDialog} onOpenChange={setShowSubmitDialog}>
-        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Are you sure you want to submit?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-3">
-              {hasChoiceLayout && <div className="space-y-2 rounded-lg border p-3 text-left">
-                <p className="font-semibold text-foreground">Questions that count{choiceTotalMarks !== null && ` · ${choiceTotalMarks} marks`}</p>
-                <p>{route.map(id => 'Q' + id).join(' → ') || 'No questions selected'}</p>
-                {choices.sections.map(section => {
-                  const picked = section.parentIds.filter(id => choices.selected.has(id));
-                  const missing = section.answerCount - picked.length;
-                  return <p key={section.id} className={missing ? "font-semibold text-destructive" : ""}>
-                    {section.title} · {picked.map(id => 'Q' + id).join(', ') || 'None selected'}
-                    {missing > 0 && ` · ${missing} required choice${missing > 1 ? 's' : ''} missing`}
-                  </p>;
-                })}
-                {choices.saving && <p role="status">Saving choices…</p>}
-                {choiceSaveFailed && <p role="alert" className="text-destructive">Resolve the choice save error before submitting.</p>}
-                <Button variant="outline" size="sm" onClick={() => { setShowSubmitDialog(false); openChoices(); }}>
-                  View or change choices
-                </Button>
-              </div>}
-              {unansweredCount > 0 ? (
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-destructive/10 text-destructive">
-                  <AlertCircle className="w-5 h-5 mt-0.5 shrink-0" />
-                  <span className="text-sm">
-                    You have <strong>{unansweredCount}</strong> required question{unansweredCount > 1 ? 's' : ''} still unanswered{!hasChoiceLayout && requiredAnswerCount < questions.length ? ` (this paper requires ${requiredAnswerCount} of its ${questions.length} questions)` : ''}.
-                    These will be marked as incorrect.
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-primary/10 text-primary">
-                  <Check className="w-5 h-5 mt-0.5 shrink-0" />
-                  <span className="text-sm">
-                    {hasChoiceLayout ? "You've answered the required questions." : "You've answered all questions. Great job!"}
-                  </span>
-                </div>
-              )}
-              <p className="text-sm text-muted-foreground">
-                Once submitted, you cannot change your answers. Your exam will be automatically graded.
-              </p>
-              <CreditQuote action="exam_marking" />
-              {timerEnabled && timeRemaining > 0 && (
-                <p className="text-sm text-muted-foreground">
-                  Time remaining: <strong>{formatTime(timeRemaining)}</strong>
-                </p>
-              )}
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isSubmitting}>Review Answers</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                const drawQs = drawingQuestionsForReview();
-                if (drawQs.length > 0) {
-                  setShowSubmitDialog(false);
-                  setShowSelfMarkReview(true);
-                } else {
-                  submitExam();
-                }
-              }}
-              disabled={isSubmitting || choiceSaveFailed}
-              className="bg-destructive hover:bg-destructive/90"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Submitting...
-                </>
-              ) : (
-                'Submit Exam'
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       {/* Quit Exam Confirmation Dialog */}
       <AlertDialog open={showQuitDialog} onOpenChange={setShowQuitDialog}>
@@ -2134,20 +2193,6 @@ const ExamInProgress = () => {
             </div>
           </div>
         </div>
-      )}
-
-      {/* Self-mark review for diagram questions before submission */}
-      {showSelfMarkReview && (
-        <SelfMarkReviewModal
-          questions={drawingQuestionsForReview()}
-          onComplete={async (scores) => {
-            setSelfMarkScores(scores);
-            setShowSelfMarkReview(false);
-            // Pass scores directly — state update is async and submitExam needs them now
-            await submitExam(scores);
-          }}
-          onDismiss={() => setShowSelfMarkReview(false)}
-        />
       )}
 
       {/* Resource Viewer Modal */}

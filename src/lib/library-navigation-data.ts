@@ -1,3 +1,4 @@
+import { getExamState, getMarkingStep } from "./exam-navigation";
 import { supabase } from "@/integrations/supabase/exam-metadata-client";
 import type { WorkspaceStore } from "@/hooks/use-workspace-session";
 import { LIBRARY_REVISION, sumLibraryMarks } from "./library-item-cache";
@@ -21,14 +22,14 @@ export const examLibraryQuery = (store: WorkspaceStore) => boundedQuery({
     const examIds = data.map(exam => exam.id);
     if (!examIds.length) return { exams: data, favouriteIds: favourites?.map(row => row.exam_id) || [], favouritesError, completedExamIds: [] as string[], statesMap: new Map<string, "not-started" | "in-progress" | "completed">(), progressMap: new Map<string, ExamProgress>() };
     const [{ data: allSubmissions, error: submissionsError }, { data: allAnswers, error: answersError }, questionsData, { data: timerData, error: timersError }] = await Promise.all([
-      supabase.from("exam_submission_metadata").select("exam_id, status, time_remaining_seconds, last_accessed_at, exam_started_at").eq("student_id", user.id).in("exam_id", examIds),
+      supabase.from("exam_submission_metadata").select("exam_id, status, marking_method, time_remaining_seconds, last_accessed_at, exam_started_at").eq("student_id", user.id).in("exam_id", examIds),
       supabase.from("student_answers").select("exam_id").eq("student_id", user.id).in("exam_id", examIds),
       loadLibraryQuestionMetadata("exam", examIds),
       supabase.from("exam_timer").select("exam_id, enabled, duration_minutes").in("exam_id", examIds),
     ]);
     if (submissionsError || answersError || timersError) throw submissionsError || answersError || timersError;
-    const submittedExamIds = new Set(allSubmissions?.filter(s => ["submitted", "completed", "graded"].includes(s.status || "")).map(s => s.exam_id) || []);
-    const inProgressExamIds = new Set(allSubmissions?.filter(s => ["in_progress", "marking", "marking_failed"].includes(s.status || "")).map(s => s.exam_id) || []);
+    const submittedExamIds = new Set(allSubmissions?.filter(s => getExamState(s) === "completed").map(s => s.exam_id) || []);
+    const inProgressExamIds = new Set(allSubmissions?.filter(s => getExamState(s) === "in-progress").map(s => s.exam_id) || []);
     const examIdsWithAnswers = new Set(allAnswers?.map(answer => answer.exam_id) || []);
     const submissionsMap = new Map(allSubmissions?.map(submission => [submission.exam_id, submission]) || []);
     const answersCountMap = new Map<string, number>();
@@ -63,7 +64,10 @@ export const examLibraryQuery = (store: WorkspaceStore) => boundedQuery({
             const timer = timerMap.get(exam.id);
             const submission = submissionsMap.get(exam.id);
 
-            if (state === 'completed') {
+            const markingStep = getMarkingStep(submission);
+            if (markingStep) {
+              timeRemaining = "Locked";
+            } else if (state === 'completed') {
               timeRemaining = "Completed";
             } else if (timer?.enabled) {
               if (submission?.time_remaining_seconds !== undefined && submission.time_remaining_seconds !== null) {
@@ -102,6 +106,7 @@ export const examLibraryQuery = (store: WorkspaceStore) => boundedQuery({
               timeRemaining,
               lastAccessed,
               examState: state,
+              ...(markingStep && { markingStep }),
             });
           });
 
