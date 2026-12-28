@@ -1,3 +1,4 @@
+import { graphExpressions } from '@/lib/graph-answers';
 import { incompleteAnswer } from "@/components/answer/expressionStatus";
 import { useCreditActivity } from "@/hooks/useCreditSummary";
 import { useRefreshExamProgress } from "@/hooks/useRefreshExamProgress";
@@ -1523,6 +1524,8 @@ const ExamInProgress = () => {
   const unfinishedQuestions = reviewStep === 'review' && !locked ? eligible.filter(q => {
     const draft = structuredDrafts.get(q.id)?.response;
     if (draft?.kind === 'text') return incompleteAnswer(draft.value.text, draft.value.working);
+    const graph = responseState.current.current[q.id]?.graph;
+    if (graph) return incompleteAnswer(...graphExpressions(graph.transformationAnswers, graph.graphInterpretationAnswers));
     const text = responseState.current.current[q.id]?.text;
     return incompleteAnswer(text?.workingOut, text?.finalAnswer);
   }) : [];
@@ -2487,6 +2490,7 @@ const ExamInProgress = () => {
                       return (
                         <div className="space-y-4">
                           <GraphTransformationQuestion
+                            questionId={question.id}
                             config={graphData.transformationConfig as any}
                             answers={currentGraphAnswer.transformationAnswers || {}}
                             onAnswerChange={(partId, partAnswer) => {
@@ -2541,6 +2545,7 @@ const ExamInProgress = () => {
                       return (
                         <div className="space-y-4">
                           <GraphInterpretationQuestion
+                            questionId={question.id}
                             config={config}
                             fields={fields}
                             answers={currentGraphAnswer.graphInterpretationAnswers || {}}

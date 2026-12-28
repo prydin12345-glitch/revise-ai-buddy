@@ -1,3 +1,4 @@
+import { hasGraphEntry } from './graph-answers';
 import { fieldHasContent, mathHasContent } from '../../supabase/functions/_shared/math-response';
 /** Lossless bridge for existing inputs. New formats use ResponseEnvelope.
  * Never guess a new response contract from punctuation in a legacy question. */
@@ -40,7 +41,7 @@ export function legacyDraftHasAnswer(d: LegacyAnswerDraft | undefined): boolean 
     if (Object.values(d.grid ?? {}).some(x => x.length))
         return true;
     const g = d.graph;
-    return Boolean(g && (g.graphPlottedPoints?.length || g.graphSegments?.length || g.graphDrawnPaths?.length || g.graphBestFitLine || g.bearingsAnswer?.trim() || Object.values(g.graphInterpretationAnswers ?? {}).some(v => v !== '' && v !== null && v !== undefined) || Object.keys(g.transformationAnswers ?? {}).length));
+    return Boolean(g && (g.graphPlottedPoints?.length || g.graphSegments?.length || g.graphDrawnPaths?.length || g.graphBestFitLine || g.bearingsAnswer?.trim() || hasGraphEntry(g.transformationAnswers, g.graphInterpretationAnswers)));
 }
 export function readLegacyBlanks(text: string): Record<string, string> | null {
     try {

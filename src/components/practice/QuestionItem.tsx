@@ -1,3 +1,4 @@
+import { transformationParts } from '@/lib/graph-answers';
 import { supportsMathsInput } from '@/lib/subjectKind';
 import { AnswerField } from '@/components/answer/AnswerField';
 import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
@@ -225,12 +226,14 @@ export function QuestionItem({
     
     // Graph transformation (multi-part sketch)
     if (isGraphTransformation && graphData?.transformationConfig) {
+      const parts = answer.transformationAnswers ?? transformationParts(answer.answer);
       return (
         <GraphTransformationQuestion
+          questionId={question.id}
           config={graphData.transformationConfig as any}
-          answers={answer.transformationAnswers || {}}
+          answers={parts}
           onAnswerChange={(partId, partAnswer) => {
-            const merged = { ...(answer.transformationAnswers || {}), [partId]: partAnswer };
+            const merged = { ...parts, [partId]: partAnswer };
             const serialized = serializeGraphTransformationResponse(merged as any);
             onAnswerChange(question.id, {
               ...answer,
@@ -273,6 +276,7 @@ export function QuestionItem({
       
       return (
         <GraphInterpretationQuestion
+          questionId={question.id}
           config={config}
           fields={fields}
           answers={answer.graphInterpretationAnswers || {}}

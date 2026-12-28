@@ -7,6 +7,8 @@
  */
 import { useState, useMemo } from "react";
 import { Card, CardContent } from "@/components/ui/card";
+import { AnswerField } from '@/components/answer/AnswerField';
+import { asksForGraphExpression } from '../../../supabase/functions/_shared/graph-answer-text';
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { CheckCircle2, XCircle, AlertCircle } from "lucide-react";
@@ -35,6 +37,7 @@ interface PartAnswer {
 }
 
 interface GraphTransformationQuestionProps {
+  questionId: string;
   config: GraphTransformationConfig;
   answers: Record<string, PartAnswer>;
   onAnswerChange: (partId: string, answer: PartAnswer) => void;
@@ -73,6 +76,7 @@ function densifyCurve(data: Array<{ x: number; y: number }>): Array<{ x: number;
 }
 
 export const GraphTransformationQuestion = ({
+  questionId,
   config,
   answers,
   onAnswerChange,
@@ -510,11 +514,25 @@ export const GraphTransformationQuestion = ({
     const partAnswer = answers[part.id] || {};
     const status = getPartStatus(part.id);
     const isNumeric = part.questionType === 'value';
+    const expression = part.questionType === 'equation' || part.questionType === 'set' ||
+      (part.questionType === 'text' && asksForGraphExpression(part.prompt));
     
     return (
       <div className="mt-3">
         <div className="flex items-center gap-2">
-          <Input
+          {expression ? (
+            <div className="min-w-0 flex-1">
+              <AnswerField
+                fieldId={questionId + ':transformation:' + part.id}
+                label={'Part ' + part.id + (part.questionType === 'set' ? ' set' : ' equation')}
+                rows={1}
+                value={partAnswer.textAnswer ?? ''}
+                placeholder="Enter your answer..."
+                onChange={textAnswer => onAnswerChange(part.id, { ...partAnswer, textAnswer })}
+                disabled={readOnly}
+              />
+            </div>
+          ) : <Input
             type={isNumeric ? 'number' : 'text'}
             placeholder={isNumeric ? 'Enter value...' : 'Enter your answer...'}
             value={isNumeric ? (partAnswer.numericAnswer ?? '') : (partAnswer.textAnswer ?? '')}
@@ -528,7 +546,7 @@ export const GraphTransformationQuestion = ({
             }}
             disabled={readOnly}
             className="max-w-xs"
-          />
+          />}
           
           {status && (
             <span>

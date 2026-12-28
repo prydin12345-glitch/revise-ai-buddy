@@ -1,3 +1,5 @@
+import { parseGraphResponse } from '@/components/graph/types';
+import { hasGraphEntry } from './graph-answers';
 import {
   fieldHasContent,
   joinAnswer,
@@ -13,6 +15,9 @@ type Answer = {
   workingOut?: string;
 };
 export function hasPracticeAnswer(a?: Answer) {
+  const graph = a?.answer?.startsWith('{') ? parseGraphResponse(a.answer) : null;
+  if (graph?._type === 'graph_transformation') return hasGraphEntry(graph.partAnswers);
+  if (graph?._type === 'graph_interpretation') return hasGraphEntry({}, graph.answers);
   return !!a && (fieldHasContent(restoreField(a.answer, a.answerLatex)) || fieldHasContent(a.finalAnswer));
 }
 export function practiceDraft(a: Answer) {
@@ -40,6 +45,10 @@ export function restorePracticeDraft(raw: unknown) {
 }
 export function practiceSubmission(a: Answer, split = false) {
   const answer = restoreField(a.answer, a.answerLatex);
+  // Delimiters inside JSON belong to the graph part, not a second top-level answer.
+  if (answer.startsWith('{') && parseGraphResponse(answer)) {
+    return { answerText: answer, workingOut: a.workingOut ?? '' };
+  }
   if (split || a.finalAnswer) {
     return {
       answerText: joinAnswer(answer, a.finalAnswer ?? ''),

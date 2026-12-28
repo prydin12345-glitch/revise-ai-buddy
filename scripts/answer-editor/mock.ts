@@ -20,6 +20,37 @@ const questions = ['a', 'b'].map((id, i) => ({
   marks: fixture === 'uuid-short' ? 2 : 4,
   question_text: i ? 'Describe the method.' : fixture === 'keyboard' ? 'Rearrange 2y = x + 1 to make y the subject. Show your working.' : 'State your result.',
   subject: uuidSet ? undefined : subject,
+  ...(!i && fixture === 'interpretation' ? {
+    question_type: 'graph_interpretation',
+    diagram_config: {
+      graphType: 'interpretation',
+      graphConfig: {
+        domainX: [0, 5], domainY: [0, 5],
+        series: [{ name: 'Line', data: [{ x: 0, y: 0 }, { x: 4, y: 4 }] }],
+      },
+      interpretationFields: [
+        { id: 'line', type: 'text', question: 'Write down the equation of the line.' },
+        { id: 'description', type: 'text', question: 'Describe the trend.' },
+        { id: 'number', type: 'numeric', question: 'Give the gradient.' },
+        { id: 'selection', type: 'mcq', question: 'Choose a label.', options: ['A', 'B'] },
+      ],
+    },
+  } : {}),
+  ...(!i && fixture === 'graph' ? {
+    question_type: 'graph_transformation',
+    question_text: 'Use the graph to complete the parts below.',
+    diagram_config: {
+      graphType: 'transformation',
+      graphConfig: { domainX: [-5, 5], domainY: [-5, 5] },
+      originalFunction: { description: 'y = f(x)', keyPoints: [{ x: 0, y: 0, label: 'A' }] },
+      parts: [
+        { id: 'c', questionType: 'equation', prompt: 'Write the equation.' },
+        { id: 'd', questionType: 'set', prompt: 'Give the range in set notation.' },
+        { id: 'e', questionType: 'text', prompt: 'Describe the change.' },
+        { id: 'f', questionType: 'value', prompt: 'Give a number.' },
+      ].map(part => ({ ...part, transformation: 'y = f(x)', marks: 1, correctAnswer: {} })),
+    },
+  } : {}),
 }));
 export const supabase = {
   rpc: async (name: string) => {
