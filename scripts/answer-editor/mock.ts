@@ -22,6 +22,14 @@ const questions = ['a', 'b'].map((id, i) => ({
   subject: uuidSet ? undefined : subject,
 }));
 export const supabase = {
+  rpc: async (name: string) => {
+    if (name !== 'examly_credit_summary') return {data:null,error:null};
+    return {data:{
+      allowance:250, balance:2,
+      prices:{exam_generation:10,exam_marking:5,practice_generation:3,practice_marking:1,profile_creation:5,tutoring:1},
+      history:[],
+    },error:null};
+  },
   auth: {
     getUser: async () => ({ data: { user } }),
     getSession: async () => ({ data: { session: { user, access_token: 'mock' } } }),
@@ -77,16 +85,37 @@ export const supabase = {
   functions: {
     invoke: async (name: string, { body }: any = {}) => {
       if (name === 'get-exam-questions') {
+        const rows = load('rows') ?? {};
+        const method = load('method');
+        const completed = !!load('submitted');
+        const marking = method === 'self' && body.selfMarking;
+        const answered = questions.filter(q => rows[q.id]?.answer_text?.trim()).length;
         return {
           data: {
-            questions,
-            existingAnswers: Object.values(load('rows') ?? {}),
-            timer: null,
-            submission: { status: load('submitted') ? 'graded' : 'in_progress', score: 4, total_marks: 8 },
+            questions: marking ? questions.map(q => ({
+              ...q, answerPresent: !!rows[q.id]?.answer_text?.trim(), scoreIncrement: 1,
+              selfCriteria: 'Offline marking guide for ' + q.question_number,
+            })) : completed ? questions.map(q => ({
+              ...q, correct_answer: 'Offline marking guide for ' + q.question_number,
+            })) : questions,
+            existingAnswers: completed ? questions.map(q => ({
+              ...rows[q.id],
+              question_id: q.id,
+              score: method === 'self' ? load('marks')[q.id] :
+                rows[q.id]?.answer_text?.trim() ? 4 / answered : 0,
+            })) : Object.values(rows),
+            timer: fixture === 'expiry' ? {enabled:true, duration_minutes:90, time_remaining_seconds:2} : null,
+            canSelfMark: true, selfTotalMarks: 8,
+            submission: {
+              status: completed ? 'graded' : method ? 'submitted' : 'in_progress',
+              marking_method: method, total_score: load('score'), total_marks: 8,
+              ...(marking && {self_marks: load('marks') ?? {}, self_mark_revision: load('revision') ?? 0}),
+            },
           },
         };
       }
       if (name === 'submit-student-answer') {
+        if (load('method')) throw new Error('Cannot change a frozen answer');
         save('rows', {
           ...load('rows'),
           [body.questionId]: {
@@ -95,11 +124,43 @@ export const supabase = {
             answer_latex: body.answerLatex,
             answer_format: body.answerFormat,
             is_flagged: body.isFlagged,
-            score: 2,
           },
         });
       }
-      if (name === 'submit-exam') save('submitted', true);
+      if (name === 'submit-exam') {
+        save('methods', [...load('methods') ?? [], body.method]);
+        if (body.method === 'freeze') {
+          save('method', 'pending');
+          return {data:{success:true,method:'pending',frozen:true}};
+        }
+        if (body.method === 'self') {
+          save('method', 'self');
+          return {data:{success:true,method:'self',frozen:true}};
+        }
+        if (body.method === 'save_self') {
+          if (JSON.stringify(load('marks')) === JSON.stringify(body.marks)) {
+            return {data:{success:true, revision:load('revision'),marks:load('marks')}};
+          }
+          if (body.revision !== (load('revision') ?? 0)) return {data:{conflict:true}};
+          save('revision', body.revision + 1);
+          save('marks', body.marks);
+          return {data:{success:true, revision:body.revision + 1, marks:body.marks}};
+        }
+        if (body.method === 'finish_self') {
+          if (body.revision !== load('revision')) return {data:{conflict:true}};
+          save('score', Object.values<number>(load('marks')).reduce((sum, v) => sum + v, 0));
+        } else if (body.method === 'ai' || body.method === 'upgrade') {
+          if (body.method === 'upgrade' && (!load('submitted') || load('method') !== 'self')) {
+            throw new Error('No finished self-marked attempt');
+          }
+          save('method', 'ai');
+          save('score', 4);
+        } else {
+          throw new Error('Unexpected marking method');
+        }
+        save('submitted', true);
+        return {data:{success:true,totalScore:load('score'),totalMarks:8,percentage:load('score') * 12.5}};
+      }
       if (name === 'question-response') return { data: { questions: [questions[0]] } };
       if (name === 'grade-practice-question') {
         save('calls', [...load('calls') ?? [], body]);

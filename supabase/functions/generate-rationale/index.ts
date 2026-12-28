@@ -8,7 +8,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-serve(withAIQuota('generate-rationale', async (req) => {
+serve(withAIQuota('generate-rationale', async (req, requestAI) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -67,7 +67,7 @@ ${markScheme ? `Mark scheme: ${markScheme}` : ''}
 
 Return JSON only: {"rationale": "your explanation here"}`;
 
-    const response = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+    const response = await requestAI('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${LOVABLE_API_KEY}`,
@@ -90,7 +90,8 @@ Return JSON only: {"rationale": "your explanation here"}`;
     const content = data.choices?.[0]?.message?.content ?? '{}';
     const parsed = JSON.parse(content);
     const { sanitiseFeedback } = await import('../_shared/sanitise-feedback.ts');
-    const rationale = sanitiseFeedback(parsed.rationale || 'Could not generate an explanation.');
+    if (typeof parsed.rationale !== 'string' || !parsed.rationale.trim()) throw new Error('No explanation was returned.');
+    const rationale = sanitiseFeedback(parsed.rationale);
 
     // Cache in DB
     await supabase

@@ -1,3 +1,4 @@
+import { CreditQuote } from "@/components/CreditQuote";
 import { useSetupDraft } from "@/hooks/use-setup-draft";
 import { SetupDraftNotice } from "@/components/shared/SetupDraftNotice";
 import { useEffect, useRef, useState } from "react";
@@ -679,12 +680,13 @@ const CreatePracticeQuestions = () => {
           </div>
         )}
         {/* Sticky Header */}
-        <div className="flex items-center justify-between sticky top-0 z-20 bg-background py-4 border-b -mx-6 px-6 -mt-6 mb-4">
+        <div className="flex flex-wrap gap-2 items-center justify-between sticky top-0 z-20 bg-background py-4 border-b -mx-6 px-6 -mt-6 mb-4">
           <div>
             <h1 className="text-3xl font-bold">Create Practice Questions</h1>
             <p className="text-muted-foreground mt-1">
               Generate targeted practice questions for specific subtopics
             </p>
+            <CreditQuote action="practice_generation" busy={generating} />
           </div>
           <div className="flex flex-col items-end gap-1.5">
             <Button 

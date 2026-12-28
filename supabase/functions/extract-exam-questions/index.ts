@@ -1,3 +1,5 @@
+import { providerFetch } from "../_shared/provider-usage.ts";
+import { StudentCredits } from "../_shared/student-credits.ts";
 import { questionPresentation, publicInsertNote } from "../_shared/question-presentation.ts";
 
 import {seededVisualRows} from '../_shared/biology-visual-assessment.ts';
@@ -464,8 +466,12 @@ serve(async (req) => {
  */
 async function runExamExtraction(draftId: string, userId: string, supabase: any, lovableApiKey: string, includeInsert: boolean, bodyTopics: string[] | null,
   prior: GenerationProgress, continueInFreshWorker: (progress: GenerationProgress) => Promise<boolean>) {
+  // A signed continuation is the same generation, not a new student action.
+  const credits = new StudentCredits(supabase, userId, 'exam_generation', draftId, draftId);
+  await credits.reserve();
   try {
     await processExamExtraction(draftId, userId, supabase, lovableApiKey, includeInsert, bodyTopics, prior);
+    await credits.finish(true);
   } catch (caught) {
     let error = caught;
     if (caught instanceof GenerationPausedError) {
@@ -477,6 +483,7 @@ async function runExamExtraction(draftId: string, userId: string, supabase: any,
       } catch (handover) { console.error('[checkpoint] handover failed:', handover); }
       error = new Error(`Generation ran out of time before the paper was complete (${caught.message}). Please try again.`);
     }
+    await credits.finish(false);
     console.error('Background processing error:', error);
     await supabase.from('exams').update({
       extraction_status: 'failed',
@@ -492,7 +499,8 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   // rounds, Flash/Pro fallbacks and answerability repairs all draw on it, and
   // failed attempts consume their slot. Quota enforcement is unchanged and
   // still applies before any of this.
-  const aiBudget = new AiCallBudget({ maxCalls: MAX_AI_CALLS_PER_REQUEST, priorCalls: prior.calls,
+  const provider = providerFetch(supabase, userId, 'extract-exam-questions', draftId);
+  const aiBudget = new AiCallBudget({ provider: provider.forPurpose, maxCalls: MAX_AI_CALLS_PER_REQUEST, priorCalls: prior.calls,
     maxMs: Math.max(0, Math.min(MAX_AI_MS_PER_RUN, MAX_AI_MS_PER_REQUEST - prior.ms)) });
   // Set once a batched paper has saved progress to resume from. Only this
   // run's time slice ending pauses a generation: a spent call budget or the
@@ -565,7 +573,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
       let figResp: any = null;
       for (let figAttempt = 0; figAttempt < 2; figAttempt++) {
         if (figAttempt > 0) console.warn('[insert] figure call failed — retrying once');
-        figResp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+        figResp = await provider.forPurpose('insert', 1)('https://ai.gateway.lovable.dev/v1/chat/completions', {
           method: 'POST',
           headers: { 'Authorization': `Bearer ${lovableApiKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -593,7 +601,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
             // validation must not silently produce a paper with no insert.
             console.warn('[insert] all figures rejected — regenerating once with corrections');
             try {
-              const retryResp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+              const retryResp = await provider.forPurpose('insert', 2)('https://ai.gateway.lovable.dev/v1/chat/completions', {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${lovableApiKey}`, 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -695,7 +703,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   let hasResourcePack = false;
   
   if (exam.resource_pack_id && !usesContractOnlyGeneration) {
-    const packResult = await loadResourcePack(exam.resource_pack_id, supabase, lovableApiKey, exam);
+    const packResult = await loadResourcePack(exam.resource_pack_id, supabase, lovableApiKey, exam, provider.forPurpose('resources'));
     resourcePackContext = packResult.context;
     packItems = packResult.items ?? [];
     hasResourcePack = packResult.hasResourcePack;
@@ -1582,7 +1590,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
 
   if (!usesContractOnlyGeneration && qualityScore < REGEN_THRESHOLD) {
     console.log(`Quality below ${REGEN_THRESHOLD} — running regeneration pass`);
-    await regenerateQuestions(inserted?.filter((q: any) => !q.has_figures) || [], supabase, lovableApiKey, hasResourcePack, resourcePackContext, exam.subject_id, isCustomNicheForValidation, regenQuestionType, generationScope, designNote);
+    await regenerateQuestions(inserted?.filter((q: any) => !q.has_figures) || [], supabase, lovableApiKey, hasResourcePack, resourcePackContext, exam.subject_id, isCustomNicheForValidation, regenQuestionType, generationScope, designNote, provider.forPurpose('rewrite'));
   } else {
     console.log(`Quality above ${REGEN_THRESHOLD} — skipping regeneration pass (saved an AI call)`);
   }
@@ -1621,7 +1629,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
     const eligibleRows = guidedStimulus.length && guidedPlan ? sourceRows.filter((row: any) =>
       !guidedPlan.parts.some(part => part.questionNumber === row.question_number &&
         guidedStimulus.some(resource => resource.stimulusPartIds.includes(part.partId)))) : sourceRows;
-    const converted=await generateResponseFormats(eligibleRows,exam.generation_context,responseProposalCaller(lovableApiKey,aiBudget));
+    const converted=await generateResponseFormats(eligibleRows,exam.generation_context,responseProposalCaller(lovableApiKey,aiBudget,provider.forPurpose('response-format')));
     console.log('[response-formats]',converted.report.join('; '));
     await saveGeneratedExamDrafts(supabase,sourceRows,converted.rows,exam.generation_context);
   }
@@ -1673,7 +1681,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   console.log('Extraction completed:', questions.length, 'questions');
 }
 
-async function loadResourcePack(packId: string, supabase: any, apiKey: string, exam: any) {
+async function loadResourcePack(packId: string, supabase: any, apiKey: string, exam: any, requestAI: typeof fetch) {
   const { data: pack } = await supabase.from('resource_packs').select('*').eq('id', packId).maybeSingle();
   if (!pack) return { context: '', hasResourcePack: false };
 
@@ -1681,7 +1689,7 @@ async function loadResourcePack(packId: string, supabase: any, apiKey: string, e
   if (pack.status === 'pending' && pack.source_file_url) {
     const packText = await extractPdfText(pack.source_file_url, supabase);
     if (packText) {
-      const resources = await extractResources(packText, apiKey, exam);
+      const resources = await extractResources(packText, apiKey, exam, requestAI);
       await supabase.from('resource_items').delete().eq('pack_id', packId);
       for (let i = 0; i < resources.length; i++) {
         await supabase.from('resource_items').insert({
@@ -1710,10 +1718,10 @@ async function loadResourcePack(packId: string, supabase: any, apiKey: string, e
   return { context, hasResourcePack: true, items };
 }
 
-async function extractResources(text: string, apiKey: string, exam: any) {
+async function extractResources(text: string, apiKey: string, exam: any, requestAI: typeof fetch) {
   const prompt = `Extract resources from this exam insert for ${exam.subject_id}. Return JSON: {"resources":[{"source_label":"Source A","resource_type":"text_extract","content_text":"..."}]}.\n\nTEXT:\n${text.substring(0, 25000)}`;
   
-  const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+  const resp = await requestAI('https://ai.gateway.lovable.dev/v1/chat/completions', {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -2737,7 +2745,7 @@ async function requestExamModel<T>(
 
   let resp: Response;
   try {
-    resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+    resp = await aiBudget.requestAI(purpose, model === 'google/gemini-2.5-pro' ? 2 : 1)('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',
       // Every call ends with this run's time, so a stalled provider cannot outlive the worker.
       signal: AbortSignal.timeout(Math.max(1, Math.min(output.timeoutMs ?? Infinity, aiBudget.remainingMs))),
@@ -2970,7 +2978,7 @@ function scoreGenerationQuality(
   return Math.max(0, Math.round(score));
 }
 
-async function regenerateQuestions(questions: any[], supabase: any, apiKey: string, hasResourcePack: boolean = false, resourceContext: string = '', subjectId: string = '', isCustomNiche: boolean = false, questionType: 'mcq' | 'short_answer' | 'long_form' | 'mixed' = 'mixed', scope: BiologyScope = {}, designNote = '') {
+async function regenerateQuestions(questions: any[], supabase: any, apiKey: string, hasResourcePack: boolean = false, resourceContext: string = '', subjectId: string = '', isCustomNiche: boolean = false, questionType: 'mcq' | 'short_answer' | 'long_form' | 'mixed' = 'mixed', scope: BiologyScope = {}, designNote = '', requestAI: typeof fetch = fetch) {
   // Group questions by root_question_number so sibling sub-parts are regenerated TOGETHER
   const grouped: Record<string, any[]> = {};
   for (const q of questions) {
@@ -3022,7 +3030,7 @@ Return a JSON array only:
 `;
 
     try {
-      const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+      const resp = await requestAI('https://ai.gateway.lovable.dev/v1/chat/completions', {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -3258,7 +3266,7 @@ async function enforceAnswerability(
           sharedResources, sharedStimulus: repairStimulusInstructions(group),
           timeoutMs: aiBudget.remainingMs,
           targetNumbers: new Set<string>(group.filter((r: any) => groupRepeats.some(d => d.partId === String(r.id ?? r.question_number))).map((r: any) => String(r.question_number))),
-        }, apiKey);
+        }, apiKey, aiBudget.requestAI('repetition', call + 1));
       } catch (e) { console.warn(`[repetition] repair call failed: ${(e as Error).message}`); break; }
       if (outcome.transportRecord) aiBudget.record({...outcome.transportRecord,purpose:`repetition group ${groupId}`});
       if (!outcome.ok) { console.warn(`[repetition] repair rejected (${outcome.phase}): ${describeRepairDiagnostics(outcome.diagnostics)}`); break; }
@@ -3340,7 +3348,7 @@ async function enforceAnswerability(
       designInstructions,
       coveredTasks: coveredTasksNote(drafts.filter((row:any) => !groupIds.has(String(row.id ?? row.question_number)))),
       timeoutMs: aiBudget.remainingMs,
-    }, apiKey);
+    }, apiKey, aiBudget.requestAI('repair', attempts[groupId]));
 
     if (outcome.transportRecord) aiBudget.record({...outcome.transportRecord,purpose:`repair group ${groupId}`});
     if (outcome.ok) {

@@ -1,9 +1,11 @@
+import { creditKey, StudentCredits } from "./student-credits.ts";
+import { providerFetch } from "./provider-usage.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { enforceRateLimit, rateLimitResponse, type RateLimitOptions } from './rate-limiter.ts';
 /** Protect user-facing AI handlers that do not already reserve a request. */
-export function withAIQuota(feature: string, handler: (req: Request) => Promise<Response>, options: RateLimitOptions = {}) {
+export function withAIQuota(feature: string, handler: (req: Request, requestAI: typeof fetch, credits?: StudentCredits) => Promise<Response>, options: RateLimitOptions = {}) {
   return async (req: Request): Promise<Response> => {
-    if (req.method === 'OPTIONS') return handler(req);
+    if (req.method === 'OPTIONS') return handler(req, fetch);
     const cors = {'Access-Control-Allow-Origin':'*','Content-Type':'application/json',
       'Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type'};
     if (req.method !== 'POST') return new Response(JSON.stringify({error:'Method not allowed'}),{status:405,headers:cors});
@@ -21,7 +23,27 @@ export function withAIQuota(feature: string, handler: (req: Request) => Promise<
       }
       const check=await enforceRateLimit(client,user.id,feature,options);
       if(!check.allowed)return rateLimitResponse(check,cors);
-      return await handler(req);
+      const provider = providerFetch(client, user.id, feature);
+      // Background metadata/classification is included in the parent operation.
+      const action = feature === 'regenerate-question' ? 'exam_generation'
+        : ['generate-rationale', 'ai-tutor-chat', 'polish-question'].includes(feature) ? 'tutoring' : null;
+      if (!action) return await handler(req, provider);
+      const body = await req.clone().json();
+      const key = await creditKey(feature, body.actionId ?? body);
+      const credits = new StudentCredits(client, user.id, action, key);
+      const requestAI: typeof fetch = async (url, init) => {
+        await credits.reserve();
+        return provider(url, init);
+      };
+      try {
+        const response = await handler(req, requestAI, credits);
+        // A successful streaming handshake is not a delivered tutor reply.
+        if (!response.ok || feature !== 'ai-tutor-chat') await credits.finish(response.ok);
+        return response;
+      } catch (error) {
+        await credits.finish(false);
+        throw error;
+      }
     } catch(error) {
       console.error('AI request failed',error instanceof Error ? error.name : 'unknown');
       return new Response(JSON.stringify({error:'AI request could not finish. Please retry.'}),{status:503,headers:cors});

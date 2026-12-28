@@ -1,3 +1,4 @@
+import { getExamNavigationUrl, getExamState, getMarkingStep, type MarkingStep } from "@/lib/exam-navigation";
 import { examLibraryQuery } from "@/lib/library-navigation-data";
 import { workspaceQueryClient } from "@/lib/workspace-query-client";
 import { LibrarySubjectShelf } from "@/components/shared/LibrarySubjectShelf";
@@ -54,6 +55,7 @@ export interface ExamProgress {
   percentComplete: number;
   timeRemaining: string;
   lastAccessed: string;
+  markingStep?: MarkingStep;
   examState: 'not-started' | 'in-progress' | 'completed';
 }
 
@@ -318,20 +320,17 @@ const MyExams = () => {
         return;
       }
 
-      const { data: submission } = await supabase
+      const { data: submission, error } = await supabase
         .from('exam_submission_metadata')
-        .select('id')
+        .select('status, marking_method')
         .eq('exam_id', selectedExam.id)
         .eq('student_id', user.id)
         .maybeSingle();
 
       setBeginExamDialogOpen(false);
 
-      if (submission) {
-        navigate(`/exam/${selectedExam.id}/review`);
-      } else {
-        navigate(`/exam/${selectedExam.id}/live?mode=student`);
-      }
+      if (error) throw error;
+      navigate(getExamNavigationUrl(selectedExam.id, getExamState(submission), getMarkingStep(submission)));
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" });
     }
@@ -427,7 +426,7 @@ const MyExams = () => {
     if (filters.status.length > 0) {
       filtered = filtered.filter(e => {
         if (filters.status.includes('active') && e.status === 'published') return true;
-        if (filters.status.includes('in-progress') && completedExamIds.includes(e.id)) return true;
+        if (filters.status.includes('in-progress') && examStates.get(e.id) === 'in-progress') return true;
         if (filters.status.includes('finished') && completedExamIds.includes(e.id)) return true;
         return false;
       });
@@ -446,7 +445,7 @@ const MyExams = () => {
     }
 
     return filtered;
-  }, [debouncedSearch, filters, completedExamIds]);
+  }, [debouncedSearch, filters, completedExamIds, examStates]);
 
   const sortedExams = useMemo(() => {
     const filtered = applyFilters(getFilteredExamsByTab());

@@ -63,7 +63,7 @@ def sitting(browser):
     page.keyboard.press("Control+a")
     page.keyboard.press("Control+c")
     keys(b, "Equation")
-    b.locator("math-field").wait_for()
+    expect(b.locator("math-field")).to_be_focused()
     page.keyboard.press("Control+v")
     equation(b, "2^{x+1}")
     page.keyboard.press("Control+a")
@@ -95,8 +95,13 @@ def sitting(browser):
         equation(editor, expected)
     expect(a.locator("textarea").last).to_have_value(" cm")
     page.get_by_role("button", name="Submit exam", exact=True).first.click()
-    page.get_by_role("button", name="Submit Exam", exact=True).last.click()
+    expect(page.get_by_role("heading", name="Review your answers")).to_be_visible()
+    expect(page.locator(".katex .katex-mathml annotation")).to_have_count(4)
+    page.get_by_role("button", name="Ready to submit").click()
+    expect(page.get_by_text("Balance 2 → -3", exact=False)).to_be_visible()
+    page.get_by_role("button", name="Choose AI marking", exact=True).click()
     page.wait_for_function("()=>!!localStorage.submitted")
+    assert json.loads(page.evaluate("localStorage.methods")) == ["ai"]
     expect(page.locator(".katex .katex-mathml annotation")).to_have_count(4)
     assert nested in page.locator(".katex annotation").all_text_contents()
     with page.expect_download() as event:
@@ -104,6 +109,103 @@ def sitting(browser):
     assert event.value.path().read_text() == rows["a"]["answer_text"]
     page.close()
     print("PASS exam entry, edit, copy, independent parts, resume, submission, review")
+
+
+def submission_layout(browser, width, method):
+    page = new_page(browser, width=width)
+
+    def check_layout(step):
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, step)
+        if os.getenv("EXAMLY_SCREENSHOTS"):
+            page.screenshot(path=os.path.join(os.getenv("EXAMLY_SCREENSHOTS"), f"{method}-{width}-{step}.png"))
+
+    work = field(page, "a:primary")
+    work.locator("textarea").fill("I converted the length to metres. " * 15)
+    result = field(page, "a:final")
+    result.locator("textarea").focus()
+    paste(result.locator("textarea"), {"text/plain": "x²+π"})
+    equation(result, r"x^{2}+\pi")
+    page.get_by_role("button", name="Submit exam", exact=True).last.click()
+    expect(page.get_by_role("heading", name="Review your answers")).to_be_visible()
+    expect(page.get_by_text("Unanswered", exact=True)).to_be_visible()
+    expect(page.get_by_text("Offline marking guide", exact=False)).to_have_count(0)
+    assert r"x^{2}+\pi" in page.locator(".katex annotation").all_text_contents()
+    check_layout("review")
+    page.get_by_role("button", name="Edit question 1(a)").click()
+    equation(result, r"x^{2}+\pi")
+    work.locator("textarea").fill("An edited explanation.")
+    page.get_by_role("button", name="Submit exam", exact=True).last.click()
+    expect(page.get_by_text("An edited explanation.", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Ready to submit").click()
+    expect(page.get_by_text("Balance 2 → -3", exact=False)).to_be_visible()
+    assert not page.evaluate("localStorage.methods")
+    check_layout("methods")
+    if method == "ai":
+        page.get_by_role("button", name="Choose AI marking", exact=True).click()
+        page.wait_for_function("()=>!!localStorage.submitted")
+        assert json.loads(page.evaluate("localStorage.methods")) == ["ai"]
+    else:
+        page.get_by_role("button", name="Choose self-marking", exact=True).click()
+        expect(page.get_by_text("Offline marking guide for 1(a)")).to_be_visible()
+        expect(page.get_by_text("Unanswered · 0 marks")).to_be_visible()
+        expect(page.locator("[data-field]")).to_have_count(0)
+        initial = page.evaluate("localStorage.rows")
+        page.get_by_role("button", name="Q1(a) · 3 marks").click()
+        expect(page.get_by_text("Marks saved")).to_be_visible()
+        page.get_by_role("button", name="Save and exit").click()
+        expect(page.get_by_text("My exams")).to_be_visible()
+        page.reload()
+        expect(page.get_by_role("heading", name="Self-marking")).to_be_visible()
+        expect(page.get_by_role("button", name="Q1(a) · 3 marks")).to_have_attribute("aria-pressed", "true")
+        expect(page.get_by_text("Total 3 / 8")).to_be_visible()
+        check_layout("self")
+        page.get_by_role("button", name="Finish self-marking").click()
+        page.wait_for_function("()=>!!localStorage.submitted")
+        assert page.evaluate("localStorage.revision") == "1"
+        assert json.loads(page.evaluate("localStorage.marks")) == {"a": 3, "b": 0}
+        requests = json.loads(page.evaluate("localStorage.methods"))
+        assert requests == ["self", "save_self", "finish_self"], requests
+        assert page.evaluate("localStorage.rows") == initial
+        assert page.evaluate("localStorage.score") == "3"
+    expect(page.get_by_role("button", name="Download answer with LaTeX").first).to_be_visible()
+    expect(page.get_by_text("3/4" if method == "self" else "4/4", exact=True)).to_be_visible()
+    check_layout("result")
+    if method == "self":
+        expect(page.get_by_text("Self-marked", exact=True)).to_be_visible()
+        expect(page.get_by_text("Balance 2 → -3", exact=False)).to_be_visible()
+        page.get_by_role("button", name="Request AI marking").click()
+        expect(page.get_by_role("button", name="Request AI marking")).to_have_count(0)
+        expect(page.get_by_text("AI marking ·", exact=False)).to_be_visible()
+        expect(page.get_by_text("4/4", exact=True)).to_be_visible()
+        assert page.evaluate("localStorage.score") == "4"
+        assert page.evaluate("localStorage.rows") == initial
+        page.reload()
+        expect(page.get_by_text("AI marking ·", exact=False)).to_be_visible()
+        assert json.loads(page.evaluate("localStorage.methods")) == requests + ["upgrade"]
+    page.close()
+    print("PASS", width, "px", method, "review, edit, lock and result")
+
+
+def timed_submission(browser):
+    page = new_page(browser, "?fixture=expiry", 393)
+    field(page, "a:primary").locator("textarea").fill("Timed answer")
+    page.get_by_role("button", name="Submit exam", exact=True).last.click()
+    expect(page.get_by_role("heading", name="Review your answers")).to_be_visible()
+    choose = page.get_by_role("button", name="Choose AI marking", exact=True)
+    expect(choose).to_be_visible()
+    assert json.loads(page.evaluate("localStorage.methods")) == ["freeze"]
+    initial = page.evaluate("localStorage.rows")
+    assert "Timed answer" in initial
+    page.reload()
+    expect(choose).to_be_visible()
+    expect(page.locator("[data-field]")).to_have_count(0)
+    assert json.loads(page.evaluate("localStorage.methods")) == ["freeze"]
+    choose.click()
+    page.wait_for_function("()=>!!localStorage.submitted")
+    assert json.loads(page.evaluate("localStorage.methods")) == ["freeze", "ai"]
+    assert page.evaluate("localStorage.rows") == initial
+    page.close()
+    print("PASS expiry during review, locked resume, explicit marking request")
 
 
 def practice_header(page):
@@ -252,6 +354,10 @@ def external(browser):
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"),args=["--no-sandbox"])
     try:
+        for width in [393, 820, 1200]:
+            for method in ["self", "ai"]:
+                submission_layout(browser, width, method)
+        timed_submission(browser)
         practice_layout(browser, 393)
         practice_layout(browser, 1200)
         practice_subjects(browser)

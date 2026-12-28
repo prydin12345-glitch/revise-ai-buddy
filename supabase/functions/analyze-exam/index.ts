@@ -7,7 +7,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-serve(withAIQuota('analyze-exam', async (req) => {
+serve(withAIQuota('analyze-exam', async (req, requestAI) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -78,7 +78,7 @@ serve(withAIQuota('analyze-exam', async (req) => {
     const fileText = await fileData.text();
 
     // Use Lovable AI to analyze the document
-    const aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+    const aiResponse = await requestAI('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${lovableApiKey}`,

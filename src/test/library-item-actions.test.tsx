@@ -1,3 +1,4 @@
+import { workspaceQueryClient } from "@/lib/workspace-query-client";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -5,7 +6,7 @@ import type { ReactNode } from 'react';
 import { WorkspaceContext, WorkspaceStore } from '@/hooks/use-workspace-session';
 import { useLibraryItemActions } from '@/hooks/use-library-item-actions';
 import { LibraryDeleteDialog } from '@/components/shared/LibraryDeleteDialog';
-import { LIBRARY_REVISION, refreshLibraryItemCaches, sumLibraryMarks } from '@/lib/library-item-cache';
+import { LIBRARY_REVISION, refreshLibraryItemCaches, refreshLibraryReads, sumLibraryMarks } from '@/lib/library-item-cache';
 import { loadLibraryQuestionMetadata } from '@/lib/library-question-metadata';
 
 const fake = vi.hoisted(() => ({ owner: 'alice', writes: [] as Array<{ table: string; action: string; filters: Record<string, unknown>; payload?: unknown }>, fail: false, noRow: false, release: null as null | (() => void), delay: false, metadata: [] as Array<{id:string;exam_id?:string;set_id?:string;marks:number|null}>, selections: [] as string[], offsets: [] as number[], repeatPage: false }));
@@ -98,4 +99,22 @@ describe('saved mark metadata',()=>{
     fake.metadata=Array.from({length:1001},(_,i)=>({id:String(i),...(kind==='exam'?{exam_id:'paper'}:{set_id:'paper'}),marks:2}));const rows=await loadLibraryQuestionMetadata(kind,['paper']);expect(rows).toHaveLength(1001);expect(sumLibraryMarks(rows)).toBe(2002);expect(fake.offsets).toEqual([0,500,1000]);expect(fake.selections.every(fields=>fields===`id, ${kind==='exam'?'exam_id':'set_id'}, marks`)).toBe(true);
   });
   it('rejects repeated pages instead of inflating marks or looping forever',async()=>{fake.metadata=Array.from({length:500},(_,i)=>({id:String(i),exam_id:'paper',marks:2}));fake.repeatPage=true;await expect(loadLibraryQuestionMetadata('exam',['paper'])).rejects.toThrow(/repeated/);});
+});
+
+it('discards stale marking statuses without deleting an exam, favourite or another account’s cache', async () => {
+  const store = new WorkspaceStore('alice');
+  const app = new QueryClient();
+  const reads = workspaceQueryClient(store);
+  store.set('exams:exams', [{id:'paper'}], []);
+  store.set('exams:favouriteExamIds', ['paper'], []);
+  app.setQueryData(['student-dashboard','alice',1], 'self');
+  app.setQueryData(['student-dashboard','bob',2], 'graded');
+  reads.setQueryData(['workspace-library','exam',0], 'pending');
+  await refreshLibraryReads(store, app, 'exam');
+  expect(store.get(LIBRARY_REVISION, 0)).toBe(1);
+  expect(reads.getQueryData(['workspace-library','exam',0])).toBeUndefined();
+  expect(app.getQueryData(['student-dashboard','alice',1])).toBeUndefined();
+  expect(app.getQueryData(['student-dashboard','bob',2])).toBe('graded');
+  expect(store.get('exams:exams', [])).toEqual([{id:'paper'}]);
+  expect(store.get('exams:favouriteExamIds', [])).toEqual(['paper']);
 });

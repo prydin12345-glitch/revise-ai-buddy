@@ -1,3 +1,4 @@
+import { markingStepShortLabel } from "@/lib/exam-navigation";
 // src/components/dashboard/ActivityAllModal.tsx
 import { useMemo, useState } from "react";
 import {
@@ -62,8 +63,8 @@ export default function ActivityAllModal({
     switch (sort) {
       case "title": r.sort((a, b) => a.title.localeCompare(b.title)); break;
       case "subject": r.sort((a, b) => a.subject.localeCompare(b.subject)); break;
-      case "score-high": r.sort((a, b) => b.score - a.score); break;
-      case "score-low": r.sort((a, b) => a.score - b.score); break;
+      case "score-high": r.sort((a, b) => (b.score ?? -1) - (a.score ?? -1)); break;
+      case "score-low": r.sort((a, b) => (a.score ?? 101) - (b.score ?? 101)); break;
       default: break; // "recent" preserves incoming order
     }
     return r;
@@ -291,9 +292,9 @@ function ExamRow({ exam, onClick }: { exam: MockExam; onClick: () => void }) {
           {exam.when}
         </span>
       </span>
-      {exam.status === "not-started" ? (
+      {exam.status !== "done" || exam.score == null ? (
         <span className="flex-none rounded-full bg-white/[0.06] px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-          Not started
+          {exam.markingStep ? markingStepShortLabel(exam.markingStep) : exam.status === "in-progress" ? "In progress" : exam.status === "done" ? "Completed" : "Not started"}
         </span>
       ) : (
         <span className={`flex-none rounded-[9px] px-2.5 py-1.5 text-[12.5px] font-extrabold tabular-nums ${scoreChip(exam.score)}`}>

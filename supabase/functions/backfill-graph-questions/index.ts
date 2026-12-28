@@ -1,3 +1,4 @@
+import { providerFetch } from "../_shared/provider-usage.ts";
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -33,6 +34,7 @@ serve(async (req) => {
     });
   }
 
+  const requestAI = providerFetch(supabase, null, 'backfill-graph-questions');
   const results = { fixed: 0, failed: 0, skipped: 0, errors: [] as string[] };
 
   // Process practice_questions
@@ -42,7 +44,7 @@ serve(async (req) => {
     .in('question_type', ['graph_plotting', 'graph_sketch']);
 
   const allQuestions = [
-    ...(practiceQuestions || []).map(q => ({ ...q, table: 'practice_questions' as const })),
+    ...(practiceQuestions || []).map(q => ({ ...q, table: 'practice_questions' as 'practice_questions' | 'exam_questions' })),
   ];
 
   // Also get exam_questions  
@@ -104,7 +106,7 @@ Return ONLY this JSON, no other text:
   "totalMarks": 4
 }`;
 
-      const response = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+      const response = await requestAI('https://ai.gateway.lovable.dev/v1/chat/completions', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,

@@ -1,3 +1,4 @@
+import { getExamNavigationUrl, getExamState, getMarkingStep } from "@/lib/exam-navigation";
 import { useWorkspaceSession } from "@/hooks/use-workspace-session";
 import { RefreshableList } from "@/components/shared/RefreshableList";
 import { LoadError } from "@/components/shared/ListFeedback";
@@ -114,12 +115,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
 
   const completedExams = useMemo(
     () =>
-      allExams.filter(
-        (e) =>
-          e.submission?.status === "graded" ||
-          e.submission?.status === "submitted" ||
-          e.submission?.status === "completed"
-      ),
+      allExams.filter(e => getExamState(e.submission) === "completed"),
     [allExams]
   );
 
@@ -233,20 +229,14 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
       const sName = subjectName(subId);
       const color = getSubjectColor(subId);
       let status: MockExam["status"] = "not-started";
-      let score = 0;
+      let score: number | null = null;
       const s = e.submission;
-      if (s?.status === "graded" && s.total_marks > 0) {
+      const state = getExamState(s);
+      if (state === "completed") {
         status = "done";
-        score = Math.round((s.total_score / s.total_marks) * 100);
-      } else if (s?.status === "in_progress") {
+        if (s && s.total_marks > 0 && s.total_score != null) score = Math.round((s.total_score / s.total_marks) * 100);
+      } else if (state === "in-progress") {
         status = "in-progress";
-        score = s.total_marks > 0 ? Math.round((s.total_score / s.total_marks) * 100) : 0;
-      } else if (
-        s?.status === "submitted" ||
-        s?.status === "completed"
-      ) {
-        status = "done";
-        score = s.total_marks > 0 ? Math.round((s.total_score / s.total_marks) * 100) : 0;
       }
       return {
         id: e.id,
@@ -255,6 +245,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
         color,
         score,
         status,
+        markingStep: getMarkingStep(s),
         when: timeAgo(e.created_at),
       };
     });
@@ -283,12 +274,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
 
   const handleOpenExam = (id: string) => {
     const ex = allExams.find((e) => e.id === id);
-    const s = ex?.submission?.status;
-    if (s === "graded" || s === "submitted" || s === "completed") {
-      navigate(`/exam/${id}/review`);
-    } else {
-      navigate(`/exam/${id}/in-progress`);
-    }
+    navigate(getExamNavigationUrl(id, getExamState(ex?.submission), getMarkingStep(ex?.submission)));
   };
   const handleStartQuiz = (id: string) => {
     const set = practiceSets.find((p) => p.id === id);
@@ -357,15 +343,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
     <ActivityPanel
       mockExams={mockExams}
       quizzes={quizzes}
-      onOpenExam={(id) => {
-        const ex = allExams.find((e) => e.id === id);
-        const s = ex?.submission?.status;
-        if (s === "graded" || s === "submitted" || s === "completed") {
-          navigate(`/exam/${id}/review`);
-        } else {
-          navigate(`/exam/${id}/in-progress`);
-        }
-      }}
+      onOpenExam={handleOpenExam}
       onStartQuiz={(id) => {
         const set = practiceSets.find((p) => p.id === id);
         if (set?.progress?.completed_at) {
@@ -414,15 +392,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
         initialTab={activityModal.tab}
         mockExams={mockExams}
         quizzes={quizzes}
-        onOpenExam={(id) => {
-          const ex = allExams.find((e) => e.id === id);
-          const s = ex?.submission?.status;
-          if (s === "graded" || s === "submitted" || s === "completed") {
-            navigate(`/exam/${id}/review`);
-          } else {
-            navigate(`/exam/${id}/in-progress`);
-          }
-        }}
+        onOpenExam={handleOpenExam}
         onStartQuiz={(id) => {
           const set = practiceSets.find((p) => p.id === id);
           if (set?.progress?.completed_at) {

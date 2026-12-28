@@ -182,6 +182,8 @@ export async function practice(name:string,cached=false,invalid=false,paper:'pap
     {...questions[1],id:'old2',correct_answer:pointScheme}];
   const calls:any[]=[],writes:any[]=[],reads:any[]=[],errors:any[]=[];
   const client={rpc:async(name:string,args:any)=>{
+    if(name==='examly_credit_action' && args.p_action==='practice_generation' && args.p_key===set.id)
+      return {data:null,error:null};
     if(name!=='commit_generated_responses')throw new Error('Unexpected RPC '+name);
     writes.push({table:name,op:'rpc',value:args});
     if(custom?.rejectCommit)return {data:null,error:{message:'transaction refused'}};

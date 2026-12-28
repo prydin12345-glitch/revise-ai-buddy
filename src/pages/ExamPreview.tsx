@@ -1,3 +1,5 @@
+import { useCreditActionId } from "@/hooks/useCreditSummary";
+import { CreditQuote } from "@/components/CreditQuote";
 import { SavedAnswer } from '@/components/answer/SavedAnswer';
 import { restoreField, splitAnswer } from '../../supabase/functions/_shared/math-response';
 import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
@@ -156,6 +158,7 @@ function AIExplainPanel({ question, answer }: { question: Question; answer?: Ans
   const [loading, setLoading] = useState(false);
   const [explanation, setExplanation] = useState<string | null>(null);
 
+  const explanationActions = useCreditActionId();
   const handleAsk = async () => {
     if (!query.trim()) return;
     setLoading(true);
@@ -163,6 +166,7 @@ function AIExplainPanel({ question, answer }: { question: Question; answer?: Ans
     try {
       const { data, error } = await supabase.functions.invoke("explain-answer", {
         body: {
+          actionId: await explanationActions.start(JSON.stringify([question.id,query.trim()])),
           questionText: question.question_text,
           correctAnswer: question.correct_answer,
           studentAnswer: answer?.answer_text,
@@ -171,6 +175,7 @@ function AIExplainPanel({ question, answer }: { question: Question; answer?: Ans
         },
       });
       if (error) throw error;
+      await explanationActions.complete(JSON.stringify([question.id,query.trim()]));
       setExplanation(data.explanation);
     } catch (err: any) {
       toast({ title: "Error", description: err.message || "Failed to get explanation", variant: "destructive" });
@@ -198,6 +203,7 @@ function AIExplainPanel({ question, answer }: { question: Question; answer?: Ans
           <X className="w-3.5 h-3.5" />
         </Button>
       </div>
+      {!explanation && <CreditQuote action="tutoring" busy={loading} />}
       {!explanation && (
         <div className="flex gap-2">
           <Textarea

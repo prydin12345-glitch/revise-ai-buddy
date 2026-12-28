@@ -34,7 +34,7 @@ async function extractPdfText(fileUrl: string | null, supabase: any): Promise<st
   }
 }
 
-serve(withAIQuota('derive-exam-topics', async (req) => {
+serve(withAIQuota('derive-exam-topics', async (req, requestAI) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   try {
     const supabase = createClient(
@@ -67,7 +67,7 @@ PAPER TEXT (sampled):
 ${pdfText.slice(0, 6000)}
 ${pdfText.length > 8000 ? "[...]\n" + pdfText.slice(8000, 12000) : ""}`;
 
-    const resp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    const resp = await requestAI("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${Deno.env.get("LOVABLE_API_KEY")}`, "Content-Type": "application/json" },
       body: JSON.stringify({

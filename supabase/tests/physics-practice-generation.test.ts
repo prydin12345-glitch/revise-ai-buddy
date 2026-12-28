@@ -60,12 +60,17 @@ async function practice(endpoint: string, options: Options = {}) {
     ...(options.request?.interactive === 'completed' ? { extraction_status: 'completed' } : {}),
     question_count: 1, question_format: 'written_only', difficulty_level: 'mixed', subtopics: ['Physics'], notes: '' };
   const calls: any[] = [], writes: any[] = [], reads: any[] = [], errors: any[] = [], quotaCalls: any[] = [], claimsCalls: string[] = [], backgroundTasks: Promise<void>[] = [], serveHandlers: any[] = [], aiUrls: string[] = [];
+  const creditEvents: any[] = [];
   const client = {
     auth: { async getClaims(token: string) {
       claimsCalls.push(token);
       return options.request?.invalidJwt ? { data: null, error: { message: 'Invalid fixture token' } } : { data: { claims: { sub: 'owner' } }, error: null };
     } },
     async rpc(name: string, args: any) {
+      if (name === 'examly_credit_action') {
+        creditEvents.push(args);
+        return { data: null, error: null };
+      }
       quotaCalls.push({ name, args });
       return { data: { allowed: options.request?.quotaAllowed !== false, reason: 'burst', retryAfterSeconds: 60 }, error: null };
     },
@@ -118,11 +123,12 @@ async function practice(endpoint: string, options: Options = {}) {
       headers: { 'Content-Type': 'application/json', ...(authorization ? { Authorization: authorization } : {}) },
       ...(method === 'OPTIONS' ? {} : { body: JSON.stringify(options.request.body ?? { setId: 'set' }) }),
     }));
-    await Promise.all(backgroundTasks);
+    // The generator schedules its own usage receipt. Await it too.
+    for (const work of backgroundTasks) await work;
   } else {
     await runtime.module.exports.generateQuestionsInBackground('set', 'owner', set);
   }
-  return { set, calls, writes, reads, errors, quotaCalls, claimsCalls, backgroundTasks, serveHandlers, aiUrls, response, rows: writes.find(write => write.table === 'practice_questions' && write.op === 'insert')?.value };
+  return { set, calls, writes, reads, errors, creditEvents, quotaCalls, claimsCalls, backgroundTasks, serveHandlers, aiUrls, response, rows: writes.find(write => write.table === 'practice_questions' && write.op === 'insert')?.value };
 }
 
 describe.each(endpoints)('%s actual Physics practice background generation', endpoint => {
@@ -255,7 +261,9 @@ describe.each(endpoints)('%s actual HTTP boundary', endpoint => {
     expect(result.quotaCalls).toEqual([{ name: 'reserve_ai_request', args: {
       p_user_id: 'owner', p_feature: 'practice_generation', p_daily_limit: 30, p_burst_limit: 6, p_burst_minutes: 10,
     } }]);
-    expect(result.backgroundTasks).toHaveLength(1); expect(result.calls).toHaveLength(1);
+    expect(result.backgroundTasks).toHaveLength(2); // one generation and one provider receipt
+    expect(result.writes.filter(w => w.table === "provider_call_usage")).toHaveLength(1);
+    expect(result.creditEvents.map(e => e.p_status)).toEqual(["reserved", "charged"]); expect(result.calls).toHaveLength(1);
     expect(result.aiUrls).toEqual(['https://ai.gateway.lovable.dev/v1/chat/completions']);
     expect(result.writes.filter(write => write.table === 'practice_questions' && write.op === 'insert')).toHaveLength(1);
     expect(result.set.extraction_status, JSON.stringify(result.errors)).toBe('completed');
@@ -268,7 +276,9 @@ describe.each(endpoints)('%s actual HTTP boundary', endpoint => {
     const result = await request({ body: { setId: 'set', forceRefresh: true, questionCountMin: 1, questionCountMax: 1 } }, {
       cached: { key: newKey!, questions: [{ ...question, correct_answer: JSON.stringify(question.correct_answer) }] },
     });
-    expect(result.response?.status).toBe(200); expect(result.backgroundTasks).toHaveLength(1); expect(result.quotaCalls).toHaveLength(1);
+    expect(result.response?.status).toBe(200); expect(result.backgroundTasks).toHaveLength(2); // one generation and one provider receipt
+    expect(result.writes.filter(w => w.table === "provider_call_usage")).toHaveLength(1);
+    expect(result.creditEvents.map(e => e.p_status)).toEqual(["reserved", "charged"]); expect(result.quotaCalls).toHaveLength(1);
     expect(result.reads).toHaveLength(0); expect(result.calls).toHaveLength(1);
     expect(result.calls[0].messages.map((message: any) => message.content).join('\n')).toContain('Generate between 1 and 1 practice questions');
     expect(result.writes.some(write => write.table === 'practice_question_sets' && write.value.question_count === 1)).toBe(true);

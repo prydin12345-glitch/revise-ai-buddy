@@ -1,3 +1,4 @@
+import { CreditQuote } from "@/components/CreditQuote";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { MoreVertical, Eye, EyeOff, Flag, Save, ChevronLeft, Send, RotateCcw, RefreshCw, ListRestart, Compass } from "lucide-react";
@@ -105,6 +106,7 @@ export const QuestionOptionsMenu = ({
               Retry Question
             </DropdownMenuItem>
             
+            {onRegenerateQuestion && <CreditQuote action="practice_generation" className="px-2 pt-1" />}
             <DropdownMenuItem 
               onClick={onRegenerateQuestion}
               disabled={isRegenerating || !onRegenerateQuestion}

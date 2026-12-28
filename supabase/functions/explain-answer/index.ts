@@ -1,3 +1,5 @@
+import { creditKey, StudentCredits } from "../_shared/student-credits.ts";
+import { providerFetch } from "../_shared/provider-usage.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { logAIUsage } from "../_shared/usage-logger.ts";
@@ -14,8 +16,9 @@ serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
+  let credits: StudentCredits | undefined;
   try {
-    const { questionText, correctAnswer, studentAnswer, studentQuery, options } = await req.json();
+    const { actionId, questionText, correctAnswer, studentAnswer, studentQuery, options } = await req.json();
 
     // ── AUTH + RATE LIMITING ───────────────────────────────────────────
     // Identify the caller and rate limit BEFORE spending AI money.
@@ -66,7 +69,10 @@ Student asks: "${studentQuery}"
 
 Give a brief, clear explanation.`;
 
-    const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    credits = new StudentCredits(supabaseService, authedUser.id, "tutoring",
+      await creditKey("explain-answer", actionId ?? [questionText, studentAnswer, studentQuery]));
+    await credits.reserve();
+    const response = await providerFetch(supabaseService, authedUser.id, "explain-answer")("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${LOVABLE_API_KEY}`,
@@ -119,6 +125,7 @@ Give a brief, clear explanation.`;
       }
     } catch { /* non-critical */ }
 
+    await credits.finish(!!data.choices?.[0]?.message?.content?.trim());
     return new Response(JSON.stringify({ explanation }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
@@ -128,5 +135,7 @@ Give a brief, clear explanation.`;
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
+  } finally {
+    await credits?.finish(false);
   }
 });

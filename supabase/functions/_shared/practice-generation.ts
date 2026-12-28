@@ -1,3 +1,5 @@
+import { providerFetch } from "./provider-usage.ts";
+import { StudentCredits } from "./student-credits.ts";
 import { equations, graphText } from "./graph-curve.ts";
 import { questionPresentation } from "./question-presentation.ts";
 import { proseOnly } from "./programming-content.ts";
@@ -104,6 +106,8 @@ export async function generateQuestionsInBackground(
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
+  const credits = new StudentCredits(supabaseClient, userId, 'practice_generation', setId);
+  const requestAI = providerFetch(supabaseClient, userId, 'practice-generation', setId);
   try {
     console.log('Starting background generation for set:', setId);
 
@@ -300,6 +304,7 @@ export async function generateQuestionsInBackground(
       console.log('Force refresh requested — skipping cache check');
     }
 
+    await credits.reserve();
     // Interactive attempts are committed atomically; never clear an existing attempt on retry.
     if(interactiveResponses) {
       const {data:existing,error}=await supabaseClient.from('practice_questions').select('id').eq('set_id',setId).limit(1);
@@ -341,7 +346,7 @@ export async function generateQuestionsInBackground(
             String((setData as any).exam_board || '')
           );
           const figureLanguage = profileLanguageInstructions(profileIdentity);
-          const figResp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+          const figResp = await requestAI.forPurpose('insert')('https://ai.gateway.lovable.dev/v1/chat/completions', {
             method: 'POST',
             headers: { 'Authorization': `Bearer ${PRACTICE_AI_KEY}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -516,7 +521,7 @@ Return a JSON array of resources in this exact format:
 
 Extract all resources found. If the document appears to be a question paper rather than an insert, still extract any embedded sources, scenarios, or data that appear within questions.`;
 
-            const aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+            const aiResponse = await requestAI.forPurpose('resources')('https://ai.gateway.lovable.dev/v1/chat/completions', {
               method: 'POST',
               headers: {
                 Authorization: `Bearer ${LOVABLE_API_KEY}`,
@@ -2312,7 +2317,7 @@ Return valid JSON via the tool only. No outer markdown wrapper or preamble.
       let response: Response;
       try {
         console.log(`Calling Lovable AI (tool mode) with model: ${model}`);
-        response = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+        response = await requestAI.forPurpose('generation', attempt + 1)('https://ai.gateway.lovable.dev/v1/chat/completions', {
           method: 'POST',
           signal: controller.signal,
           headers: {
@@ -4115,7 +4120,7 @@ Generate questions that are meaningfully different from all of the above.`;
     const issue = presentationIssue(questionsToInsert, [...practiceInsertFigures, ...packItems]);
     if (issue) throw new Error(issue);
     if(interactiveResponses) {
-      const converted=await generateResponseFormats(questionsToInsert,generationContext,responseProposalCaller(LOVABLE_API_KEY));
+      const converted=await generateResponseFormats(questionsToInsert,generationContext,responseProposalCaller(LOVABLE_API_KEY, undefined, requestAI.forPurpose('response-format')));
       console.log('[response-formats]',converted.report.join('; '));
       assertPhysicsPractice(converted.rows);
       await commitGeneratedResponses(supabaseClient,'practice',setId,userId,generationContext,converted.rows);
@@ -4132,7 +4137,7 @@ Generate questions that are meaningfully different from all of the above.`;
     }
 
     // Update set status
-    await supabaseClient
+    const {error: completionError} = await supabaseClient
       .from('practice_question_sets')
       .update({
         extraction_status: 'completed',
@@ -4140,8 +4145,10 @@ Generate questions that are meaningfully different from all of the above.`;
       })
       .eq('id', setId);
 
+    if (completionError) throw completionError;
     }
 
+    await credits.finish(true);
     console.log('Questions generated successfully');
 
     // ── OPTIMISATION 1: SAVE TO CACHE after successful generation ──
@@ -4177,6 +4184,7 @@ Generate questions that are meaningfully different from all of the above.`;
     });
 
   } catch (error: any) {
+    await credits.finish(false);
     console.error('Error generating practice questions:', error);
     
     // Update set status to failed

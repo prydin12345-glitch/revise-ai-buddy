@@ -30,7 +30,7 @@ const jsonError = (error: string, status: number) => new Response(JSON.stringify
   headers: { ...corsHeaders, 'Content-Type': 'application/json' },
 });
 
-serve(withAIQuota('regenerate-question', async (req) => {
+serve(withAIQuota('regenerate-question', async (req, requestAI) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -151,7 +151,7 @@ serve(withAIQuota('regenerate-question', async (req) => {
         table: draft.table_data, figure: draft.diagram_config, options: draft.options,
       }),
     ].filter(Boolean).join('\n');
-    const response = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+    const response = await requestAI('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',
       signal: AbortSignal.timeout(45_000),
       headers: { 'Authorization': `Bearer ${lovableApiKey}`, 'Content-Type': 'application/json' },

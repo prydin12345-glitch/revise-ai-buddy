@@ -1,3 +1,4 @@
+import { CreditQuote } from "@/components/CreditQuote";
 import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -31,6 +32,7 @@ export const OnDemandRationaleBox = ({ question, subjectName }: Props) => {
 
   return (
     <div className="mt-4 pt-4 border-t">
+      {!show && !rationale && <CreditQuote action="tutoring" busy={loading} />}
       {!show ? (
         <Button variant="ghost" size="sm" onClick={handleExplain} disabled={loading} className="text-xs text-muted-foreground">
           {loading ? <><Loader2 className="w-3 h-3 animate-spin mr-1" /> Explaining...</> : <><Lightbulb className="w-3 h-3 mr-1" /> Explain this answer</>}

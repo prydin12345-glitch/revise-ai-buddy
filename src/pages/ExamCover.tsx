@@ -1,3 +1,4 @@
+import { getExamButtonConfig, getExamState, getMarkingStep, markingStepLabel, type ExamState, type MarkingStep } from "@/lib/exam-navigation";
 import { useLibraryItemActions } from "@/hooks/use-library-item-actions";
 import { LibraryDeleteDialog } from "@/components/shared/LibraryDeleteDialog";
 import {edexcelBiologyBPaperLabel} from '@/lib/biology-paper-display';
@@ -63,8 +64,6 @@ interface Exam {
   exam_topics: Array<{ topic_name: string }>;
 }
 
-type ExamState = "not-started" | "in-progress" | "completed";
-
 interface ExamCoverProgress {
   totalQuestions: number;
   questionsCompleted: number;
@@ -74,6 +73,7 @@ interface ExamCoverProgress {
   timeRemainingLabel: string;
   lastAccessed: string;
   examState: ExamState;
+  markingStep?: MarkingStep;
 }
 
 const formatDate = (iso?: string | null) => {
@@ -130,7 +130,7 @@ const ExamCover = () => {
           { data: examData, error: examErr },
           { data: questions },
           { data: timer },
-          { data: submission },
+          { data: submission, error: submissionError },
           { data: answers },
           { data: fav },
         ] = await Promise.all([
@@ -147,7 +147,7 @@ const ExamCover = () => {
             .maybeSingle(),
           supabase
             .from("exam_submission_metadata")
-            .select("status, time_remaining_seconds, last_accessed_at, exam_started_at")
+            .select("status, marking_method, time_remaining_seconds, last_accessed_at, exam_started_at")
             .eq("exam_id", examId)
             .eq("student_id", user.id)
             .maybeSingle(),
@@ -166,6 +166,7 @@ const ExamCover = () => {
 
         if (cancelled) return;
         if (examErr) throw examErr;
+        if (submissionError) throw submissionError;
         if (!examData) {
           toast({ title: "Not found", description: "Exam not found", variant: "destructive" });
           navigate("/my-exams");
@@ -185,21 +186,15 @@ const ExamCover = () => {
         const percentComplete =
           totalQuestions > 0 ? (questionsCompleted / totalQuestions) * 100 : 0;
 
-        let state: ExamState = "not-started";
-        if (examData.status === "published") {
-          if (
-            submission?.status === "submitted" ||
-            submission?.status === "completed" ||
-            submission?.status === "graded"
-          ) {
-            state = "completed";
-          } else if (submission?.status === "in_progress" || questionsCompleted > 0) {
-            state = "in-progress";
-          }
-        }
+        const markingStep = getMarkingStep(submission);
+        const state = examData.status === 'published'
+          ? getExamState({ status: submission?.status ?? null, marking_method: submission?.marking_method, hasAnswers: questionsCompleted > 0 })
+          : 'not-started';
 
         let timeRemainingLabel = "No timer";
-        if (state === "completed") {
+        if (markingStep) {
+          timeRemainingLabel = "Locked";
+        } else if (state === "completed") {
           timeRemainingLabel = "Completed";
         } else if (timer?.enabled) {
           const seconds =
@@ -225,6 +220,7 @@ const ExamCover = () => {
           timeRemainingLabel,
           lastAccessed,
           examState: state,
+          markingStep,
         });
       } catch (err: any) {
         toast({ title: "Load failed", description: err.message, variant: "destructive" });
@@ -251,26 +247,11 @@ const ExamCover = () => {
     ? LEVEL_DISPLAY_NAMES[exam.qualification_level] ?? exam.qualification_level
     : "Not set";
 
+  const action = getExamButtonConfig(exam?.id ?? '', progress.examState, progress.markingStep);
   const continueRoute = () => {
-    if (!exam) return;
-    switch (progress.examState) {
-      case "completed":
-        navigate(`/exam/${exam.id}/review`);
-        break;
-      case "in-progress":
-        navigate(`/exam/${exam.id}/in-progress?mode=student`);
-        break;
-      default:
-        navigate(`/exam/${exam.id}/preview`);
-    }
+    if (exam) navigate(progress.examState === 'not-started' ? `/exam/${exam.id}/preview` : action.url);
   };
-
-  const continueLabel =
-    progress.examState === "completed"
-      ? "Review"
-      : progress.examState === "in-progress"
-      ? "Continue"
-      : "Start";
+  const continueLabel = action.label;
   const ContinueIcon = progress.examState === "completed" ? Eye : ArrowRight;
 
   const handleToggleFavourite = async () => {
@@ -373,7 +354,13 @@ const ExamCover = () => {
             {/* Side panel */}
             <aside className="rounded-lg border border-border bg-card p-5 space-y-5">
               {/* Status + progress */}
-              {choices ? (
+              {progress.markingStep ? (
+                <div>
+                  <p className="text-sm font-semibold">Answers submitted</p>
+                  <p className="mt-1 text-xs text-muted-foreground">Your answers and question choices are locked.</p>
+                  <Button className="mt-3 w-full" onClick={continueRoute}>{markingStepLabel(progress.markingStep)}</Button>
+                </div>
+              ) : choices ? (
                 // The saved answers count parts, including work on alternatives.
                 // A percentage over all printed parts would misstate progress.
                 <div>
@@ -482,7 +469,7 @@ const ExamCover = () => {
               </div>
 
               {/* Continue */}
-              {showContinue && (
+              {showContinue && !progress.markingStep && (
                 <div className="border-t border-border pt-4 flex justify-end">
                   <Tooltip>
                     <TooltipTrigger asChild>

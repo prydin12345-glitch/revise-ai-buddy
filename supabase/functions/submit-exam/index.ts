@@ -1,3 +1,6 @@
+import { canSelfMark, selfPolicy, validateSelfMarks } from '../_shared/self-marking.ts';
+import { providerFetch } from "../_shared/provider-usage.ts";
+import { StudentCredits } from "../_shared/student-credits.ts";
 import { MIXED_FORMAT, assessedWork, markingText, mathResponseInstructions } from '../_shared/math-response.ts';
 import { proseOnly } from '../_shared/programming-content.ts';
 import { markingLabels, profileLanguage, profileMarkingFetch } from '../_shared/profile-language.ts';
@@ -50,6 +53,7 @@ serve(async (req) => {
   let markingExamId: string | undefined;
   let markingUserId: string | undefined;
   let markingToken: string | undefined;
+  let credits: StudentCredits | undefined;
   let markingCommitted = false;
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
@@ -68,18 +72,50 @@ serve(async (req) => {
       });
     }
 
-    const { examId, timeTakenSeconds, selfMarkScores: rawSelfMarkScores, expectedChoiceRevision } = await req.json();
+    const { examId, timeTakenSeconds, timerExpired, selfMarkScores: rawSelfMarkScores,
+      expectedChoiceRevision, method: requested, revision, marks: draftMarks } = await req.json();
+    const method = requested ?? (timerExpired === true ? 'freeze' : undefined);
+    const selfGrading = method === 'save_self' || method === 'finish_self';
+    if (method !== undefined && !['freeze','ai','self','save_self','finish_self','upgrade'].includes(method))
+      throw new ExamRequestError(400, 'Unknown marking method.');
+    const reply = (body: unknown) => new Response(JSON.stringify(body), {
+      headers:{...corsHeaders,'Content-Type':'application/json'},
+    });
     if (expectedChoiceRevision !== undefined && !validChoiceRevision(expectedChoiceRevision))
       throw new ExamRequestError(400, 'Invalid question choice revision.');
     const selfMarkScores: Record<string, number> =
-      rawSelfMarkScores && typeof rawSelfMarkScores === 'object' ? rawSelfMarkScores : {};
+      method !== 'upgrade' && rawSelfMarkScores && typeof rawSelfMarkScores === 'object' ? rawSelfMarkScores : {};
     console.log('Submitting exam:', examId, 'for user:', user.id, 'self-mark questions:', Object.keys(selfMarkScores).length);
 
     const access = await requireExamAccess(supabase, examId, user.id);
-    const { data: claim, error: claimError } = await supabase.rpc('claim_exam_responses', {
-      p_exam_id: examId, p_user_id: user.id,
+    if ((selfGrading || method === 'self') && !canSelfMark(access))
+      throw new ExamRequestError(403, 'Your teacher has not released the marking criteria.');
+    const identity = {p_exam_id:examId, p_user_id:user.id};
+    let savedSelf: any;
+    if (selfGrading || method === 'upgrade') {
+      const {data, error} = await supabase.from('exam_submissions')
+        .select('status, marking_method, self_marks, self_mark_revision, exam_choice_marking, is_late')
+        .eq('exam_id',examId).eq('student_id',user.id).maybeSingle();
+      if (error) throw new ExamRequestError(503, 'Could not read your frozen answers. Retry shortly.');
+      if (data?.status === 'graded' && (method === 'finish_self' || (method === 'upgrade' && data.marking_method === 'ai')))
+        return reply({success:true,alreadyGraded:true});
+      if (!data || data.marking_method !== 'self' ||
+          (selfGrading && (data.status !== 'submitted' || !validChoiceRevision(revision))))
+        throw new ExamRequestError(409, 'Open your submitted paper to continue marking.');
+      savedSelf = data;
+    }
+    // Old clients remain on their original claim contract. Every new route
+    // obtains the same lock before exposing criteria or starting paid work.
+    const snapshot = savedSelf?.exam_choice_marking;
+    const { data: claim, error: claimError } = selfGrading ? {
+      data:{state:'self_grading', isLate:savedSelf.is_late, ...(snapshot && {
+        selectedQuestionIds:Object.keys(snapshot.markCaps), totalMarks:snapshot.totalMarks,
+      })}, error:null,
+    } : await supabase.rpc(method ? 'begin_exam_submission' : 'claim_exam_responses', {
+      ...identity,
       p_time_taken: Number.isFinite(timeTakenSeconds) ? Math.max(0, Math.round(timeTakenSeconds)) : 0,
-      ...(expectedChoiceRevision === undefined ? {} : {p_expected_choice_revision:expectedChoiceRevision}),
+      ...(method ? {p_method:method,p_expected_choice_revision:expectedChoiceRevision ?? null} :
+        expectedChoiceRevision === undefined ? {} : {p_expected_choice_revision:expectedChoiceRevision}),
     });
     if (claimError) {
       if (claimError.code === '42501') throw new ExamRequestError(403, 'You do not have access to this exam.');
@@ -98,12 +134,19 @@ serve(async (req) => {
         headers:{...corsHeaders,'Content-Type':'application/json'},
       });
     }
-    if (claim?.state !== 'claimed') throw new ExamRequestError(409, 'This paper is already being marked. Please wait before retrying.');
-    markingClient=supabase; markingExamId=examId; markingUserId=user.id; markingToken=claim.token;
-    const requestQuota = await enforceRateLimit(supabase,user.id,'submit-exam',{dailyLimit:30,burstLimit:6});
-    if (!requestQuota.allowed) throw new ExamRequestError(requestQuota.status ?? 429, requestQuota.message);
+    if (claim?.state === 'self' || claim?.state === 'frozen')
+      return reply({success:true, frozen:true, method:claim.method});
+    if (!selfGrading) {
+      if (claim?.state !== 'claimed' || !claim.token || method === 'freeze' || method === 'self')
+        throw new ExamRequestError(409, 'This paper is already being marked. Please wait before retrying.');
+      markingClient=supabase; markingExamId=examId; markingUserId=user.id; markingToken=claim.token;
+      credits = new StudentCredits(supabase, user.id, 'exam_marking', examId, claim.token);
+      const requestQuota = await enforceRateLimit(supabase,user.id,'submit-exam',{dailyLimit:30,burstLimit:6});
+      if (!requestQuota.allowed) throw new ExamRequestError(requestQuota.status ?? 429, requestQuota.message);
+    }
     const results: Array<{question_id:string;score:number;feedback:string;is_correct:boolean;response_result?:ResponseMarkResult}> = [];
     // Each paid marking call has its own quota and timeout; refresh the claim before work.
+    const requestAI = providerFetch(supabase, user.id, 'submit-exam', examId);
     const paidMarkingFetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
       const {data: active,error: leaseError} = await supabase.from('exam_submissions')
         .update({marking_started_at:new Date().toISOString()}).eq('exam_id',examId)
@@ -111,7 +154,8 @@ serve(async (req) => {
       if(leaseError || !active) throw new Error('Marking claim expired');
       const quota=await enforceRateLimit(supabase,user.id,'submit-exam-marking',{dailyLimit:300,burstLimit:60});
       if(!quota.allowed)throw new ExamRequestError(quota.status ?? 429,quota.message);
-      const response=await fetch(url,{...init,signal:AbortSignal.timeout(45_000)});
+      await credits!.reserve();
+      const response=await requestAI(url,{...init,signal:AbortSignal.timeout(45_000)});
       if(!response.ok)throw new Error(`Marking service returned ${response.status}`);
       const usage=await response.clone().json();
       await logAIUsage(supabase,{userId:user.id,feature:'exam_marking',model:'google/gemini-2.5-flash',
@@ -149,7 +193,7 @@ serve(async (req) => {
       : [];
 
     const now = new Date();
-    const isLate = access.deadline ? now > new Date(access.deadline) : false;
+    const isLate = claim.isLate ?? (access.deadline ? now > new Date(access.deadline) : false);
     const scoresHidden = !access.gradesReleased;
 
     // Load the full paper to verify the server's marking claim before using any private keys.
@@ -191,6 +235,29 @@ serve(async (req) => {
     const tableAnswerMap = new Map((studentAnswers as any[] | null)?.map((a: any) => [a.question_id, a.table_answers]) || []);
     
     const languageCriterion = languageAssessment(profilePlan, questions, answerMap, latexAnswerMap);
+    let totalScore = 0;
+    let totalMarks = 0;
+    if (selfGrading) {
+      const answers = new Map<string,any>((studentAnswers || []).map(a => [a.question_id,a]));
+      const policies = questions.map(q => selfPolicy(q, answers.get(q.id), responseContracts.get(q.id)));
+      const complete = method === 'finish_self';
+      const scores = validateSelfMarks(complete ? savedSelf.self_marks : draftMarks, policies, complete,
+        languageCriterion ? {marks:profilePlan!.exercises!.languageMarks!, written:languageCriterion.pending} : undefined);
+      if (!complete) {
+        const {data, error} = await supabase.rpc('save_self_marks', {...identity, p_marks:scores, p_revision:revision});
+        if (data?.conflict || error?.code === '55P03')
+          throw new ExamRequestError(409, 'Marks changed in another session. Reload before continuing.');
+        if (error || !data) throw new ExamRequestError(503, 'Your marks have not been saved. Retry shortly.');
+        return reply({success:true, revision:data.revision, marks:data.marks});
+      }
+      if (savedSelf.self_mark_revision !== revision)
+        throw new ExamRequestError(409, 'Reload your latest marks before finishing.');
+      for (const q of questions) {
+        const score = scores[q.id];
+        results.push({question_id:q.id,score,is_correct:score === q.marks,feedback:labels.self});
+      }
+    }
+    if (!selfGrading) {
     const choiceKeys = new Map<string, boolean>();
     const checkedChoices = isNewPhysics || isProfileTemplate ||
       [OCR_ALEVEL_BIOLOGY_ID,EDEXCEL_ALEVEL_BIOLOGY_B_ID].includes(examData.generation_context?.course_id);
@@ -224,8 +291,6 @@ serve(async (req) => {
       return entries.join('\n');
     };
     
-    let totalScore = 0;
-    let totalMarks = 0;
 
     // Score each question
     for (const question of questions || []) {
@@ -267,14 +332,17 @@ serve(async (req) => {
 
       // Drawing self-mark short-circuit: trust the student's self-mark score and skip AI grading.
       // Triggered either by a self-mark score in the request, or by a stored answer prefixed "drawing:".
-      const hasSelfMarkScore = Object.prototype.hasOwnProperty.call(selfMarkScores, question.id);
       const isDrawingAnswer = typeof studentAnswer === 'string' && studentAnswer.startsWith('drawing:');
+      if (method === 'upgrade' && isDrawingAnswer) selfMarkScores[question.id] = savedSelf.self_marks[question.id];
+      const hasSelfMarkScore = Object.prototype.hasOwnProperty.call(selfMarkScores, question.id);
       const eligibleDrawing = !essay && !isMcqType(question.question_type) &&
         detectDrawQuestion(question.question_text, examData.subject_id, question.question_type).needsDrawingCanvas;
       if ((hasSelfMarkScore || isDrawingAnswer) && !eligibleDrawing) {
         throw new ExamRequestError(400, 'Self-marking is only available for drawing questions.');
       }
       if (hasSelfMarkScore || isDrawingAnswer) {
+        if (method && hasSelfMarkScore) validateSelfMarks({[question.id]:selfMarkScores[question.id]},
+          [selfPolicy(question,{answer_text:isDrawingAnswer ? studentAnswer : ''})], true);
         const rawScore = hasSelfMarkScore ? Number(selfMarkScores[question.id]) : 0;
         const safeScore = Number.isFinite(rawScore)
           ? Math.min(Math.max(0, rawScore), question.marks)
@@ -675,18 +743,30 @@ serve(async (req) => {
       results.push({question_id:question.id,score,feedback,is_correct:isCorrect});
     }
 
-    // One transaction commits every answer grade and the aggregate, or nothing.
-    const languageResult = languageCriterion?.finish();
-    const {data: finished,error: finishError} = await supabase.rpc(languageResult ? 'finish_language_assessment' : 'finish_exam_responses', {
-      ...(languageResult && { p_language_score: languageResult.score, p_language_feedback: languageResult.feedback }),
-      p_exam_id:examId,p_user_id:user.id,p_token:markingToken,p_results:results,p_is_late:isLate,
+    }
+    // Use one protected transaction and one submission across all modes.
+    const languageResult = selfGrading && languageCriterion
+      ? {score:savedSelf.self_marks.__language, feedback:labels.self} : languageCriterion?.finish();
+    const {data: finished,error: finishError} = await supabase.rpc(method ? 'complete_exam_submission' :
+      languageResult ? 'finish_language_assessment' : 'finish_exam_responses', {
+      ...identity, p_token:markingToken ?? null,p_results:results,p_is_late:isLate,
+      ...(method && {p_self_revision:selfGrading ? revision : null}),
+      ...((method || languageResult) && {
+        p_language_score:languageResult?.score ?? null,p_language_feedback:languageResult?.feedback ?? null,
+      }),
     });
+    if (finishError?.code === '55P03') throw new ExamRequestError(409,'Your marks changed. Reload and check them before finishing.');
     if(finishError || !finished)throw new Error('Results could not be saved. Please retry.');
     markingCommitted=true;
+    await credits?.finish(true);
     totalScore=finished.totalScore; totalMarks=finished.totalMarks;
 
     console.log('Exam submitted successfully. Score:', totalScore, '/', totalMarks, 'Late:', isLate);
 
+    // An upgraded grade is not another sitting. Skip streak and notification writes.
+    if (method === 'upgrade' || finished.alreadyGraded)
+      return reply({success:true,alreadyGraded:!!finished.alreadyGraded,scoresHidden,
+        totalScore:scoresHidden ? null : totalScore,totalMarks:scoresHidden ? null : totalMarks});
     // Create notification for tutor/teacher if this is an assigned exam
     const tutorId = examData?.assigned_by || (examData.user_id !== user.id ? examData.user_id : null);
     if (tutorId) {
@@ -789,6 +869,7 @@ serve(async (req) => {
     });
   } catch (error) {
     console.error('Error in submit-exam:', error);
+    await credits?.finish(markingCommitted);
     if (markingToken && !markingCommitted) {
       const {error: resetError} = await markingClient.rpc('fail_exam_marking', {
         p_exam_id:markingExamId,p_user_id:markingUserId,p_token:markingToken,

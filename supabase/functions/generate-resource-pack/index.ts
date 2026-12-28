@@ -237,7 +237,7 @@ Return a JSON object:
 
 /* ─── main handler ─── */
 
-serve(withAIQuota('generate-resource-pack', async (req) => {
+serve(withAIQuota('generate-resource-pack', async (req, requestAI) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -354,7 +354,7 @@ serve(withAIQuota('generate-resource-pack', async (req) => {
       ? 'You are an expert English exam paper writer. Generate realistic, high-quality exam inserts with proper literary quality. Return only valid JSON where requested, otherwise return the formatted extract followed by a JSON metadata block.'
       : 'You are an expert exam paper writer. Generate realistic, high-quality exam resources. Return only valid JSON.';
 
-    const aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+    const aiResponse = await requestAI('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${LOVABLE_API_KEY}`,

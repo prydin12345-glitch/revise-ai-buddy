@@ -1,3 +1,6 @@
+import { useRefreshExamProgress } from "@/hooks/useRefreshExamProgress";
+import { useCreditActionId } from "@/hooks/useCreditSummary";
+import { CreditQuote } from "@/components/CreditQuote";
 import { SavedAnswer } from '@/components/answer/SavedAnswer';
 import { restoreField, splitAnswer } from '../../supabase/functions/_shared/math-response';
 import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
@@ -83,6 +86,9 @@ interface Answer {
 }
 
 interface Submission {
+  marking_method?: "pending" | "ai" | "self" | null;
+  marking_started_at?: string;
+  marking_error?: string | null;
   language_result?: LanguageResult;
   submitted_at: string;
   total_score: number;
@@ -163,6 +169,7 @@ function AIExplainPanel({ question, answer }: { question: Question; answer?: Ans
   const [loading, setLoading] = useState(false);
   const [explanation, setExplanation] = useState<string | null>(null);
 
+  const explanationActions = useCreditActionId();
   const handleAsk = async () => {
     if (!query.trim()) return;
     setLoading(true);
@@ -170,6 +177,7 @@ function AIExplainPanel({ question, answer }: { question: Question; answer?: Ans
     try {
       const { data, error } = await supabase.functions.invoke("explain-answer", {
         body: {
+          actionId: await explanationActions.start(JSON.stringify([question.id,query.trim()])),
           questionText: question.question_text,
           correctAnswer: question.correct_answer,
           studentAnswer: answer?.answer_text,
@@ -178,6 +186,7 @@ function AIExplainPanel({ question, answer }: { question: Question; answer?: Ans
         },
       });
       if (error) throw error;
+      await explanationActions.complete(JSON.stringify([question.id,query.trim()]));
       setExplanation(data.explanation);
     } catch (err: any) {
       toast({ title: "Error", description: err.message || "Failed to get explanation", variant: "destructive" });
@@ -205,6 +214,7 @@ function AIExplainPanel({ question, answer }: { question: Question; answer?: Ans
           <X className="w-3.5 h-3.5" />
         </Button>
       </div>
+      {!explanation && <CreditQuote action="tutoring" busy={loading} />}
       {!explanation && (
         <div className="flex gap-2">
           <Textarea
@@ -237,9 +247,12 @@ const ExamReview = () => {
   const linkedQuestion = searchParams.get("q");
   const [loadError, setLoadError] = useState<string | null>(null);
   const navigate = useNavigate();
+  const refreshProgress = useRefreshExamProgress();
   const isMobile = useIsMobile();
   const [questions, setQuestions] = useState<Question[]>([]);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
+  const [upgrading, setUpgrading] = useState(false);
+  const upgradeInFlight = useRef(false);
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [loading, setLoading] = useState(true);
   const [scoresHidden, setScoresHidden] = useState(false);
@@ -268,7 +281,12 @@ const ExamReview = () => {
 
       const submissionStatus: string | undefined = data.submission?.status;
 
-      if (!data.submission || submissionStatus !== 'graded') {
+      if (submissionStatus === 'submitted' && data.submission.marking_method) {
+        navigate('/exam/' + examId + (data.submission.marking_method === 'self' ? '/self-mark' : '/live?mode=student'), { replace:true });
+        return;
+      }
+      const upgradingSelf = submissionStatus === 'marking' && data.submission.marking_method === 'self';
+      if (!data.submission || (submissionStatus !== 'graded' && !upgradingSelf)) {
         if (submissionStatus === 'marking_failed') {
           toast({
             title: "Marking didn't finish",
@@ -354,6 +372,24 @@ const ExamReview = () => {
       description: "Your exam results have been saved to your dashboard." 
     });
     setTimeout(() => navigate('/my-exams'), 1000);
+  };
+
+  const requestAiMarking = async () => {
+    if (upgradeInFlight.current || submission?.marking_method !== 'self') return;
+    upgradeInFlight.current = true;
+    setUpgrading(true);
+    try {
+      const {data, error} = await supabase.functions.invoke('submit-exam', {body:{examId, method:'upgrade'}});
+      if (error || !data?.success) throw new Error('Upgrade not confirmed');
+      setFilter('all');
+    } catch {
+      toast({title:'AI marking could not be confirmed', description:'Checking your saved result. Your submitted answers are locked.'});
+    } finally {
+      await refreshProgress();
+      await loadReview();
+      upgradeInFlight.current = false;
+      setUpgrading(false);
+    }
   };
 
   const criterion = !scoresHidden && submission?.language_result;
@@ -604,6 +640,32 @@ const ExamReview = () => {
         {/* Main Panel */}
         <div className="flex-1 overflow-y-auto scroll-themed">
           <div className="max-w-3xl mx-auto py-4 sm:py-8 px-3 sm:px-6 space-y-5 sm:space-y-6">
+            {submission?.marking_method === "self" && (
+              <section aria-label="Self-marked result" className="rounded-xl border border-primary/20 bg-primary/5 p-4 space-y-3">
+                <div className="flex items-center gap-2 font-semibold text-foreground">
+                  <CheckCircle className="size-5 text-primary" aria-hidden /> Self-marked
+                </div>
+                {submission.status === "marking" && Date.now() - Date.parse(submission.marking_started_at ?? "") < 300_000 ? (
+                  <>
+                    <p role="status" className="text-sm">AI marking is in progress. Your self-marked score stays saved until it succeeds.</p>
+                    <Button variant="outline" onClick={() => void loadReview()}>Check marking status</Button>
+                  </>
+                ) : (
+                  <>
+                    {submission.marking_error && <p role="alert" className="text-sm font-medium">AI marking did not finish. Your self-marked result is still saved.</p>}
+                    <p className="text-sm leading-relaxed text-muted-foreground">AI marking uses these locked answers and choices. The new result will replace your self-marked score for this attempt. Drawing scores stay self-marked.</p>
+                    <CreditQuote action="exam_marking" busy={upgrading} />
+                    <Button disabled={upgrading} onClick={() => void requestAiMarking()} className="w-full sm:w-auto gap-2">
+                      {upgrading ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+                      {upgrading ? "Marking saved answers…" : "Request AI marking"}
+                    </Button>
+                  </>
+                )}
+              </section>
+            )}
+            {submission?.marking_method === "ai" && (
+              <Badge variant="secondary">AI marking · automatic checks where applicable</Badge>
+            )}
             {insertFigures.length > 0 && (
               <div className="rounded-xl border border-border bg-[hsl(var(--surface-panel))]">
                 <InsertPanel figures={insertFigures} />
