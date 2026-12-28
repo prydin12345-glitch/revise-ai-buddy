@@ -1,0 +1,336 @@
+/* The exam page a student sits. Everything is scoped to .exam-paper, so the
+   practice quiz, review and printed papers keep their own styles.
+   Subject colours arrive as --exam-* properties from lib/exam-presentation. */
+@import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap');
+
+.exam-paper {
+  --exam-accent: var(--exam-accent-light);
+  --exam-tile: var(--exam-tile-light);
+  --exam-page: hsl(var(--card));
+  --exam-done: #1b8850;
+  --exam-working: #d07a00;
+  --exam-working-text: #8f5200;
+  --exam-empty: #c9ced8;
+  --exam-line: hsl(var(--border));
+  --exam-box: #8d919b;
+  --exam-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+  background: var(--exam-page);
+}
+.dark .exam-paper {
+  --exam-accent: var(--exam-accent-dark);
+  --exam-tile: var(--exam-tile-dark);
+  --exam-page: hsl(220 10% 10%);
+  --exam-done: #5cc794;
+  --exam-working: #f0a63c;
+  --exam-working-text: #f0b45c;
+  --exam-empty: #4d5566;
+  --exam-box: #737b8b;
+}
+
+/* No browser scrollbar beside the paper. The page still scrolls by wheel,
+   trackpad, touch and keyboard. */
+@media screen {
+  html:has(.exam-paper) { scrollbar-width: none; }
+  html:has(.exam-paper)::-webkit-scrollbar,
+  html:has(.exam-paper) body::-webkit-scrollbar { display: none; }
+  html.dark:has(.exam-paper) { color-scheme: dark; }
+  /* index.css clips overflow on both html and body. With both set, opening a
+     menu locks scrolling on body alone, the sticky bar jumps away and its menu
+     opens off screen. The clip on body is enough here. */
+  html:has(.exam-paper) { overflow-x: visible; }
+}
+
+/* ── Top bar ─────────────────────────────────────────────────────────── */
+.exam-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 8px max(24px, env(safe-area-inset-right)) 8px max(24px, env(safe-area-inset-left));
+  background: var(--exam-bar);
+  color: #fff;
+}
+.exam-bar h1 { min-width: 0; font-size: 16px; }
+.exam-bar button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  min-width: 44px;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.exam-bar button:hover { background: rgb(255 255 255 / 0.16); }
+.exam-bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.exam-bar .exam-bar-button { padding: 0 16px; border: 1px solid #fff; }
+.exam-bar .exam-bar-submit { background: #fff; color: var(--exam-bar); font-weight: 700; }
+.exam-bar .exam-bar-submit:hover { background: rgb(255 255 255 / 0.9); }
+.exam-bar .exam-bar-submit.hidden { display: none; }
+.exam-bar .exam-bar-list { gap: 6px; }
+@media (min-width: 640px) {
+  .exam-bar .exam-bar-list { margin-left: -10px; }
+  .exam-bar .exam-bar-submit.hidden { display: inline-flex; }
+}
+.exam-bar-timer {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: none;
+  margin: 0 8px 0 auto;
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.exam-bar-timer[data-urgent] { padding: 6px 12px; border-radius: 6px; background: #fff; }
+.exam-bar-timer[data-urgent='soon'] { color: #8f4a00; }
+.exam-bar-timer[data-urgent='final'] { color: #b3141c; }
+
+/* ── Question strip ──────────────────────────────────────────────────── */
+.exam-strip {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  padding: 4px 24px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: hsl(var(--card));
+  border-bottom: 1px solid var(--exam-line);
+}
+.exam-strip::-webkit-scrollbar { display: none; }
+.exam-strip button {
+  display: flex;
+  flex: 1 0 44px;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 7px;
+  max-width: 128px;
+  min-height: 46px;
+  padding: 0 4px 6px;
+  border-radius: 6px 6px 0 0;
+  color: hsl(var(--muted-foreground));
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.exam-strip button:hover { background: hsl(var(--muted)); }
+.exam-strip button[aria-current] {
+  background: var(--exam-tile);
+  color: hsl(var(--foreground));
+  font-weight: 700;
+}
+.exam-strip button:focus-visible { outline: 2px solid var(--exam-accent); outline-offset: -2px; }
+.exam-strip-number { display: inline-flex; align-items: center; gap: 4px; align-self: center; }
+.exam-strip-parts { display: flex; gap: 3px; width: 100%; }
+.exam-strip-parts > span {
+  flex: 1;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--exam-empty);
+}
+.exam-paper [data-state='done'] { background: var(--exam-done); }
+.exam-paper [data-state='working'] { background: var(--exam-working); }
+
+/* ── Question list drawer ────────────────────────────────────────────── */
+.exam-list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-feature-settings: 'liga' 0, 'dlig' 0, 'calt' 0;
+  font-variant-ligatures: none;
+  text-align: left;
+}
+.exam-list-row:hover { background: hsl(var(--muted)); }
+.exam-list-state { flex: none; width: 18px; height: 6px; border-radius: 2px; background: var(--exam-empty); }
+
+/* ── Question ────────────────────────────────────────────────────────── */
+.exam-column { box-sizing: border-box; width: 100%; max-width: 880px; margin-inline: auto; padding-inline: 24px; }
+.exam-heading {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 12px 24px;
+  padding-top: 36px;
+  padding-bottom: 20px;
+}
+.exam-heading h2 { font-size: 30px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
+.exam-heading > p { display: flex; align-items: center; font-size: 15px; color: hsl(var(--muted-foreground)); }
+.exam-view-switch { display: flex; grid-column: 1 / -1; gap: 20px; border-bottom: 1px solid var(--exam-line); }
+.exam-view-switch button {
+  min-height: 44px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: hsl(var(--muted-foreground));
+  font-size: 15px;
+  font-weight: 600;
+}
+.exam-view-switch button[aria-selected='true'] { border-color: var(--exam-accent); color: hsl(var(--foreground)); }
+
+.exam-part-wrap + .exam-part-wrap { margin-top: 40px; padding-top: 36px; border-top: 1px solid var(--exam-line); }
+.exam-paper .exam-part {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 12px;
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.exam-paper .exam-part::before { content: none; }
+.exam-paper .exam-part[data-single] { grid-template-columns: minmax(0, 1fr); }
+.exam-part-label { grid-row: 1 / span 2; }
+.exam-part-label h3 { font-size: 20px; font-weight: 700; line-height: 1.7; }
+.exam-part-word { display: none; }
+.exam-part-marks { grid-column: 2; justify-self: end; font-size: 15px; font-weight: 600; }
+.exam-part-body { min-width: 0; grid-column: -2 / -1; }
+/* A written answer already shows the marks between question and answer box. */
+.exam-part:has(.answer-slate) .exam-part-marks { display: none; }
+
+/* Question wording in the paper's serif. */
+.exam-part-body > .prose,
+.exam-part-body > :first-child:not(.answer-slate, .space-y-4, [role='radiogroup']),
+.exam-part-body > .space-y-4 > .prose:first-child {
+  margin-bottom: 6px;
+  font-family: var(--exam-serif);
+  font-size: 21px;
+  line-height: 1.55;
+}
+.exam-part-body > .prose :is(p, li, .text-base),
+.exam-part-body > .space-y-4 > .prose:first-child :is(p, li) { font-size: inherit; line-height: inherit; }
+.exam-part-body > .prose + :not(.answer-slate) { margin-top: 18px; }
+.exam-part-body .prose > :first-child { margin-top: 0; }
+.exam-part-body .prose > :last-child { margin-bottom: 0; }
+.exam-part-body .katex { font-size: 1.05em; }
+
+/* ── Answer ──────────────────────────────────────────────────────────── */
+.exam-paper .answer-slate { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+.exam-paper .slate-head { margin: 6px 0 0; }
+.exam-paper .slate-head > :last-child {
+  color: hsl(var(--foreground)) !important;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.exam-paper [data-single] .slate-head { display: none; }
+.exam-paper [data-single] .answer-slate { margin-top: 20px; }
+.exam-paper .answer-slate .slate-zone-label {
+  margin: 14px 0 8px;
+  color: hsl(var(--foreground));
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.exam-paper .answer-slate .slate-final { margin: 0; padding: 0; border: 0; }
+.exam-paper .answer-surface, .exam-paper .answer-editor > textarea {
+  border-color: var(--exam-box);
+  border-radius: 6px;
+  background: hsl(var(--card));
+}
+.exam-paper .answer-surface:focus-within { border-color: var(--exam-accent); box-shadow: 0 0 0 1px var(--exam-accent); }
+.exam-paper .answer-flow textarea { font-family: var(--exam-serif); font-size: 18px; line-height: 28px; }
+.exam-paper .math-toggle { color: var(--exam-accent); }
+.exam-paper .exam-awaiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--exam-working-text) !important;
+  font-size: 14px;
+  font-weight: 600;
+}
+.exam-awaiting::before { content: ''; flex: none; width: 18px; height: 6px; border-radius: 2px; background: var(--exam-working); }
+.exam-paper .exam-option { border-color: var(--exam-box); }
+.exam-paper .exam-option [role='radio'] { border-color: var(--exam-accent); color: var(--exam-accent); }
+.exam-paper .exam-option .prose, .exam-paper .exam-option label > span { font-family: var(--exam-serif); }
+.exam-paper .exam-option label > span.font-sans { font-family: inherit; }
+
+/* ── Footer ──────────────────────────────────────────────────────────── */
+.exam-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 30;
+  background: var(--exam-page);
+  border-top: 1px solid var(--exam-line);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.exam-footer .exam-column { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 10px; }
+.exam-footer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.exam-footer button:focus-visible { outline: 2px solid var(--exam-accent); outline-offset: 2px; }
+.exam-footer .exam-footer-plain:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
+.exam-footer .exam-footer-plain:disabled { color: hsl(var(--muted-foreground)); opacity: 0.6; }
+.exam-footer .exam-footer-plain[aria-pressed='true'] { color: var(--exam-working-text); }
+.exam-footer .exam-footer-main { padding: 0 28px; background: var(--exam-bar); color: #fff; font-weight: 700; }
+.exam-footer .exam-footer-main:hover { filter: brightness(1.08); }
+
+/* ── iPad on its side: question left, answer right ───────────────────── */
+@media (min-width: 1000px) and (orientation: landscape) and (pointer: coarse) {
+  .exam-column { max-width: 1180px; padding-inline: 32px; }
+  .exam-part-body:has(> .answer-slate) {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    /* The last row takes the spare height, so the question stays together. */
+    grid-template-rows: repeat(11, auto) 1fr;
+    column-gap: 40px;
+  }
+  .exam-part-body:has(> .answer-slate) > * { grid-column: 1; min-width: 0; }
+  .exam-part-body > .answer-slate { grid-column: 2; grid-row: 1 / span 12; }
+  .exam-part-body > .exam-awaiting { grid-column: 2; grid-row: 13; }
+}
+
+/* ── Phone ───────────────────────────────────────────────────────────── */
+@media (max-width: 639px) {
+  .exam-bar { gap: 4px; min-height: 54px; padding: 5px 4px 5px 12px; }
+  .exam-bar .exam-bar-quit { order: -1; padding: 0 12px; font-weight: 700; }
+  .exam-bar .exam-bar-list { padding: 0 8px; font-size: 16px; font-weight: 700; }
+  .exam-bar-timer { margin: 0 2px 0 auto; font-size: 16px; }
+  .exam-bar-timer[data-urgent] { padding: 4px 8px; }
+  .exam-strip { padding-inline: 8px; }
+  .exam-column { padding-inline: 20px; }
+  .exam-heading { padding-top: 20px; padding-bottom: 14px; }
+  .exam-heading h2 { font-size: 22px; }
+  .exam-part-wrap + .exam-part-wrap { margin-top: 28px; padding-top: 24px; }
+  .exam-paper .exam-part { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+  .exam-part-label { display: flex; grid-row: auto; align-items: center; gap: 12px; margin-bottom: 6px; }
+  .exam-part-label h3 { font-size: 17px; }
+  .exam-part-word { display: inline; }
+  .exam-part:has(.answer-slate) .exam-part-marks, .exam-part-marks { display: block; align-self: center; }
+  .exam-part-body { grid-column: 1 / -1; }
+  .exam-paper .slate-head { display: none; }
+  .exam-part-body > .prose,
+  .exam-part-body > :first-child:not(.answer-slate, .space-y-4, [role='radiogroup']),
+  .exam-part-body > .space-y-4 > .prose:first-child { font-size: 19px; }
+  .exam-footer .exam-column { gap: 8px; padding-inline: 12px; }
+  .exam-footer .exam-footer-plain { border: 1px solid var(--exam-box); }
+  .exam-footer .exam-footer-main { flex: 1; font-size: 16px; }
+  /* More room for the question while the maths keyboard is open. */
+  body:has(.answer-pad) .exam-strip { display: none; }
+}
+/* Short screens with the keyboard open: MathPad lets the top bar scroll away. */
+@media (max-height: 510px) {
+  body:has(.answer-pad) .exam-footer { position: static; }
+}
+@media print {
+  .exam-bar, .exam-strip, .exam-footer { display: none; }
+}

@@ -23,7 +23,7 @@ import { comprehensionInsertFigures } from '@/lib/biology-comprehension';
 import { biologyPaperDisplay } from "@/lib/biology-paper-display";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { InsertPanel } from "@/components/insert/InsertPanel";
-import { QuestionCardShell } from "@/components/quiz/QuestionCardShell";
+import { QuestionCardShell, QuestionDetails } from "@/components/quiz/QuestionCardShell";
 import { AnswerSlate } from "@/components/quiz/AnswerSlate";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -41,7 +41,7 @@ import {
 } from "@/components/nuclear/nuclear-equation-detector";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Clock, Check, Circle, AlertCircle, Menu, ChevronLeft, ChevronRight, Save, Send, Flag, BookOpen, ChevronDown, ChevronUp } from "lucide-react";
+import { Loader2, Check, AlertCircle, Menu, ChevronLeft, Flag, BookOpen, ChevronDown, ChevronUp, X } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { ResourcePack, ResourceItem } from "@/components/practice/ResourcePackUploader";
@@ -108,6 +108,9 @@ import type { DrawnElement } from "@/components/drawing/DrawingCanvas";
 import { ReviewBooklet } from "@/components/exam/QuestionSources";
 import { DrawingScores, ExamSubmissionReview, MarkingMethodPicker, type FrozenDrawing } from "@/components/exam/ExamSubmissionReview";
 import { FrozenAnswer } from "@/components/exam/FrozenAnswer";
+import { ExamQuestionStrip } from "@/components/exam/ExamQuestionStrip";
+import { awaitsFinalAnswer, examColourStyle, type PartState } from "@/lib/exam-presentation";
+import "@/styles/exam-paper.css";
 
 type SubmissionMethod = 'freeze' | 'ai' | 'self';
 const lockedStatuses = ['marking', 'marking_failed', 'submitted'];
@@ -206,9 +209,8 @@ const ExamInProgress = () => {
   useCreditActivity(isSubmitting && submittingMethod === 'ai');
   const [drawings, setDrawings] = useState<FrozenDrawing[]>([]);
   const [showQuitDialog, setShowQuitDialog] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
-  );
+  // The question list is a drawer on every screen size, closed until opened.
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isMobileLayout, setIsMobileLayout] = useState(
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false
   );
@@ -1434,7 +1436,7 @@ const ExamInProgress = () => {
 
   const toggleNavigation = () => {
     setHideNavigation(!hideNavigation);
-    setSidebarOpen(hideNavigation);
+    setSidebarOpen(false);
   };
 
   const currentGroup = questionGroups[currentPage] || { parent: '1', questions: [] };
@@ -1599,110 +1601,92 @@ const ExamInProgress = () => {
       } />
   );
 
+  // Display only: which colour each part shows in the question strip and list.
+  const partState = (q: Question): PartState =>
+    !isCompleteForAttempt(q) ? 'empty'
+      : awaitsFinalAnswer(q, examSubject, responseState.current.current[q.id]) ? 'working' : 'done';
+  const groupNumber = (group: { parent: string }) => group.parent.replace(/^Questions?\s*/, '');
+  const groupMarks = (currentGroup.questions as Question[]).reduce((sum, q) => sum + (q.marks ?? 0), 0);
+  const singlePart = currentGroup.questions.length === 1 ? currentGroup.questions[0] : null;
+  const sitting = !browsing && !isAutoSubmit && !locked;
+  const goToGroup = (index: number) => guardNavigation(async () => {
+    if (!await flushCurrentPageSaves()) return;
+    setCurrentPage(index);
+  });
+
   return (
-    <div className="examly-assessment min-h-screen flex flex-col bg-background">
-      {/* Top Bar */}
-      <div className="answer-page-header sticky top-0 z-50 border-b bg-card">
-        <div className={browsing
-          ? "flex flex-wrap items-center justify-between gap-1 px-4 py-2 sm:flex-nowrap sm:gap-4 lg:px-7 lg:py-3"
-          : "flex items-center justify-between px-3 sm:px-4 lg:px-6 h-14 lg:h-16 gap-2 lg:grid lg:grid-cols-3 max-w-none"}>
-          {/* Left: Menu and Title */}
-          <div className={`flex items-center gap-2 min-w-0 flex-1 ${browsing ? 'basis-full sm:basis-0 sm:gap-4' : 'lg:flex-none'}`}>
-            {browsing ? (
-              <span className="hidden shrink-0 items-center gap-2 border-r pr-4 text-lg font-bold md:flex">
-                <span className="rounded-lg bg-primary px-2.5 py-1 text-primary-foreground">E</span> Examly
-              </span>
-            ) : <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Toggle question navigation"
-              onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="lg:hidden flex-shrink-0"
-            >
-              <Menu className="h-5 w-5" />
-            </Button>}
-            <h1 className={`text-sm sm:text-base font-bold truncate ${browsing ? "" : "lg:text-xl"}`}>{examName || 'Exam in Progress'}</h1>
-            {biologyPaperDisplay(paperContext) && <p className="text-xs text-muted-foreground">{biologyPaperDisplay(paperContext)?.label}</p>}
-          </div>
-          
-          {/* Center: Timer */}
-          <div className="flex justify-center flex-shrink-0">
-            {timerEnabled && (
-              <div 
-                className={`flex items-center gap-2 rounded-lg transition-all ${browsing ? "px-3 py-1.5" : "px-4 py-2"} ${
-                  timeRemaining <= 60 
-                    ? 'bg-red-600 text-white animate-pulse shadow-lg shadow-red-500/50' 
-                    : timeRemaining < 300 
-                    ? 'bg-orange-500 text-white' 
-                    : 'bg-muted'
-                }`}
-                style={timeRemaining <= 60 ? {
-                  animation: 'pulse 1s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-                  boxShadow: '0 0 20px rgba(220, 38, 38, 0.6)'
-                } : undefined}
-              >
-                <Clock className={`w-5 h-5 ${timeRemaining <= 60 ? 'animate-bounce' : ''}`} />
-                {browsing && <span className="hidden text-sm font-medium sm:inline">Time left</span>}
-                <span className={`font-mono font-semibold ${browsing ? 'text-sm' : 'text-lg'}`}>{formatTime(timeRemaining)}</span>
-                {timeRemaining <= 60 && (
-                  <span className="ml-2 hidden text-xs font-bold uppercase sm:inline">Final Minute!</span>
-                )}
-              </div>
-            )}
-            {!timerEnabled && !isReadOnly && (
-              <div className="flex items-center gap-2 px-4 py-2 rounded-lg bg-muted">
-                <Clock className="w-5 h-5" />
-                <span className="font-mono text-lg">{formatTime(timeElapsed)}</span>
-              </div>
-            )}
-          </div>
-          
-          {/* Right: Autosave & Menu */}
-          <div className="flex items-center justify-end gap-2 lg:gap-4 flex-shrink-0">
-            
-            {/* Auto-save status indicator - hidden visually but accessible to screen readers */}
-            {!isReadOnly && (
-              <div className="sr-only">
-                {autoSaveStatus === 'saving' && (
-                  <span className="flex items-center gap-1">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Saving...
-                  </span>
-                )}
-                {autoSaveStatus === 'saved' && (
-                  <span className="flex items-center gap-1 text-green-600">
-                    <Check className="w-4 h-4" />
-                    Saved
-                  </span>
-                )}
-                {autoSaveStatus === 'error' && (
-                  <span className="flex items-center gap-1 text-destructive">
-                    <AlertCircle className="w-4 h-4" />
-                    Save failed
-                  </span>
-                )}
-              </div>
-            )}
-            
-            {isReadOnly ? null : browsing ? <>
-              <Button variant="ghost" size="icon" aria-label="Save and quit" title="Save and quit" onClick={() => setShowQuitDialog(true)}><Save /></Button>
-              <Button variant="outline" size="sm" onClick={() => setReviewStep('review')}>Submit exam</Button>
-            </> : (
-              <QuestionOptionsMenu
-                mode="exam"
-                hideNavigation={hideNavigation}
-                onToggleNavigation={toggleNavigation}
-                isFlagged={flaggedQuestions.has(currentGroup.questions[0]?.id)}
-                onToggleFlag={() => currentGroup.questions[0] && toggleFlag(currentGroup.questions[0].id)}
-                onQuitAndSave={() => guardNavigation(() => setShowQuitDialog(true))}
-                onSubmitAll={() => guardNavigation(() => setReviewStep('review'))}
-                isReadOnly={isReadOnly}
-                showProtractor={showProtractor}
-                onToggleProtractor={() => setShowProtractor(prev => !prev)}
-              />
-            )}
-          </div>
+    <div className="examly-assessment exam-paper min-h-screen flex flex-col bg-background" style={examColourStyle(subjectColor)}>
+      {/* Top bar. MathPad looks for .answer-page-header, so keep that class. */}
+      <div className="answer-page-header sticky top-0 z-50 bg-card">
+        <div className="exam-bar">
+          {sitting && (
+            <button type="button" className="exam-bar-list" aria-label="Toggle question navigation" aria-expanded={sidebarOpen}
+              onClick={() => setSidebarOpen(!sidebarOpen)}>
+              <Menu aria-hidden className="hidden h-5 w-5 sm:block" />
+              <span className="sm:hidden">{currentGroup.parent}</span>
+              <ChevronDown aria-hidden className="h-4 w-4 shrink-0 sm:hidden" />
+            </button>
+          )}
+          <h1 className={`truncate font-bold ${sitting ? 'sr-only sm:not-sr-only sm:truncate' : ''}`}>{examName || 'Exam in Progress'}</h1>
+
+          {timerEnabled ? (
+            <div className="exam-bar-timer" data-urgent={timeRemaining <= 60 ? 'final' : timeRemaining < 300 ? 'soon' : undefined}>
+              {browsing && <span className="hidden text-sm font-medium sm:inline">Time left</span>}
+              <span>{formatTime(timeRemaining)}</span>
+              {timeRemaining <= 60 && <span className="hidden text-xs font-bold sm:inline">Final minute</span>}
+            </div>
+          ) : !isReadOnly && (
+            <div className="exam-bar-timer"><span>{formatTime(timeElapsed)}</span></div>
+          )}
+
+          {/* Auto-save status, for screen readers */}
+          {!isReadOnly && (
+            <div className="sr-only">
+              {autoSaveStatus === 'saving' && <span>Saving...</span>}
+              {autoSaveStatus === 'saved' && <span>Saved</span>}
+              {autoSaveStatus === 'error' && <span>Save failed</span>}
+            </div>
+          )}
+
+          {!isReadOnly && (
+            <button type="button" className="exam-bar-button exam-bar-quit" aria-label="Save and quit"
+              onClick={() => guardNavigation(() => setShowQuitDialog(true))}>
+              <span className="sm:hidden">Quit</span><span className="hidden sm:inline">Save and quit</span>
+            </button>
+          )}
+          {!isReadOnly && (
+            <button type="button" className={`exam-bar-button exam-bar-submit ${browsing ? '' : 'hidden sm:inline-flex'}`}
+              onClick={() => guardNavigation(() => setReviewStep('review'))}>
+              Submit exam
+            </button>
+          )}
+          {!isReadOnly && !browsing && (
+            <QuestionOptionsMenu
+              mode="exam"
+              hideNavigation={hideNavigation}
+              onToggleNavigation={toggleNavigation}
+              isFlagged={flaggedQuestions.has(currentGroup.questions[0]?.id)}
+              onToggleFlag={() => currentGroup.questions[0] && toggleFlag(currentGroup.questions[0].id)}
+              onQuitAndSave={() => guardNavigation(() => setShowQuitDialog(true))}
+              onSubmitAll={() => guardNavigation(() => setReviewStep('review'))}
+              isReadOnly={isReadOnly}
+              showProtractor={showProtractor}
+              onToggleProtractor={() => setShowProtractor(prev => !prev)}
+            />
+          )}
         </div>
+        {sitting && !hideNavigation && (
+          <ExamQuestionStrip
+            questions={questionGroups.map(group => ({
+              id: group.id,
+              number: groupNumber(group),
+              parts: group.questions.map(partState),
+              flagged: group.questions.some(q => flaggedQuestions.has(q.id)),
+            }))}
+            current={currentPage}
+            onSelect={goToGroup}
+          />
+        )}
         {hasChoiceLayout && !browsing && !choiceLocked && !isAutoSubmit && (
           <div className="flex flex-wrap items-center justify-between gap-1 border-t px-3 py-1.5 sm:px-6">
             <Button variant="outline" size="sm" className="font-semibold text-primary" disabled={openingChoices} onClick={openChoices}>
@@ -1749,42 +1733,30 @@ const ExamInProgress = () => {
           <Button disabled={choiceSaveFailed} onClick={() => submitExam(isAutoSubmit && !locked ? 'freeze' : 'ai')}>Retry submission</Button>
         </main>
       ) : <>
-      {/* Mobile progress bar */}
-      {isMobileLayout && (
-        <div className="h-1 bg-muted lg:hidden sticky top-14 z-40">
-          <div
-            className="h-full transition-all duration-500"
-            style={{
-              width: `${(answeredCount / Math.max(hasChoiceLayout ? requiredAnswerCount : questions.length, 1)) * 100}%`,
-              background: 'hsl(var(--primary))',
-            }}
-          />
-        </div>
-      )}
-
       <div className="flex flex-1">
-        {/* Mobile overlay backdrop */}
-        {isMobileLayout && sidebarOpen && (
-          <div
-            className="fixed inset-0 bg-black/50 z-40 lg:hidden"
-            onClick={() => setSidebarOpen(false)}
-          />
+        {sidebarOpen && (
+          <div className="fixed inset-0 z-[55] bg-black/50" onClick={() => setSidebarOpen(false)} />
         )}
 
-        {/* Left Sidebar - Overlay on mobile, flex column on desktop */}
-        <div className={`
-          ${isMobileLayout
-            ? `fixed top-0 left-0 h-full z-50 transition-transform duration-300 w-[280px]
-               ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`
-            : `relative transition-all duration-300
-               ${sidebarOpen ? 'w-64' : 'w-0 overflow-hidden'}`
-          }
-          border-r bg-card overflow-y-auto scrollbar-hide
-          ${!isMobileLayout ? 'sticky top-16 h-[calc(100vh-4rem)]' : ''}
-        `}>
-          <div className="p-4 lg:p-6 flex flex-col gap-4 lg:gap-6 h-full">
+        {/* Question list. Choosing a question closes it. */}
+        <div
+          className={`fixed left-0 top-0 z-[60] h-full w-[300px] max-w-[88vw] overflow-y-auto border-r bg-card scrollbar-hide transition-[transform,visibility] duration-200 motion-reduce:transition-none
+            ${sidebarOpen ? 'translate-x-0' : '-translate-x-full invisible'}`}
+          onClick={event => { if ((event.target as Element).closest('[data-question-link]')) setSidebarOpen(false); }}
+          onKeyDown={event => { if (event.key === 'Escape') setSidebarOpen(false); }}
+        >
+          <div className="flex min-h-full flex-col gap-5 p-4">
             <div>
-              <h2 className="text-sm font-semibold mb-3 text-muted-foreground">QUESTIONS</h2>
+              <div className="mb-4 flex items-start justify-between gap-2">
+                <div className="min-w-0 pt-2">
+                  <p className="font-bold leading-snug">{examName || 'Exam in Progress'}</p>
+                  {biologyPaperDisplay(paperContext) && <p className="mt-1 text-xs text-muted-foreground">{biologyPaperDisplay(paperContext)?.label}</p>}
+                </div>
+                <Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" aria-label="Close question list" onClick={() => setSidebarOpen(false)}>
+                  <X className="h-5 w-5" />
+                </Button>
+              </div>
+              <h2 className="mb-2 text-sm font-semibold text-muted-foreground">Questions</h2>
               {/* Tree-style navigation: group by root question number */}
               <div className="space-y-1">
                 {(() => {
@@ -1799,27 +1771,17 @@ const ExamInProgress = () => {
                   const entries = hasChoiceLayout ? route.map(id => [id, tree[id]] as const) : Object.entries(tree);
                   return entries.map(([rootNum, subQuestions]) => {
                     const isMultiPart = subQuestions.length > 1 || subQuestions[0].question_number !== rootNum;
-                    const allAnswered = subQuestions.every(isCompleteForAttempt);
-                    const someAnswered = subQuestions.some(isCompleteForAttempt);
                     
                     return (
                       <div key={rootNum} className="mb-1">
                         {isMultiPart ? (
                           <Collapsible defaultOpen>
-                            <CollapsibleTrigger className="flex items-center justify-between w-full px-2 py-1.5 rounded-md hover:bg-muted/50 text-sm font-medium">
-                              <div className="flex items-center gap-2">
-                                <span className="w-6 h-6 rounded flex items-center justify-center text-xs font-bold" style={{
-                                  backgroundColor: allAnswered ? subjectColor : someAnswered ? subjectColor + '60' : undefined,
-                                  color: allAnswered || someAnswered ? '#fff' : undefined
-                                }}>
-                                  {rootNum}
-                                </span>
-                              </div>
-                              <ChevronDown className="h-3 w-3 text-muted-foreground transition-transform" />
+                            <CollapsibleTrigger className="flex min-h-11 w-full items-center justify-between rounded-md px-2 text-sm font-semibold hover:bg-muted">
+                              <span>Question {rootNum}</span>
+                              <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform" />
                             </CollapsibleTrigger>
                             <CollapsibleContent className="pl-4 space-y-0.5 mt-0.5">
                               {subQuestions.map((q, subIdx) => {
-                                const hasAnswer = isCompleteForAttempt(q);
                                 const isFlagged = flaggedQuestions.has(q.id);
                                 // Extract sub-label robustly: prefer any letter inside parens,
                                 // fall back to alphabetical position when the tail is empty or "(".
@@ -1839,16 +1801,13 @@ const ExamInProgress = () => {
                                         setTimeout(() => scrollToQuestion(q.id), 100);
                                       }
                                     })}
-                                    className={`relative flex items-center gap-2 w-full px-2 py-1 rounded text-xs transition-all hover:bg-muted/50 ${isFlagged ? 'ring-1 ring-yellow-500' : ''}`}
+                                    data-question-link
+                                    className="exam-list-row"
                                   >
-                                    <span className="w-5 h-5 rounded flex items-center justify-center text-[10px] font-semibold" style={{
-                                      backgroundColor: hasAnswer ? subjectColor : undefined,
-                                      color: hasAnswer ? '#fff' : undefined
-                                    }} >
-                                      {subLabel || rootNum}
-                                    </span>
-                                    {/* marks label removed for cleaner sidebar */}
-                                    {isFlagged && <Flag className="w-2.5 h-2.5 text-yellow-500 ml-auto" fill="currentColor" />}
+                                    <span aria-hidden className="exam-list-state" data-state={partState(q)} />
+                                    <span>{subLabel || rootNum}</span>
+                                    {isFlagged && <Flag aria-label="Flagged" className="h-3.5 w-3.5 text-warning" fill="currentColor" />}
+                                    <span className="ml-auto text-xs font-normal text-muted-foreground">{q.marks} {q.marks === 1 ? 'mark' : 'marks'}</span>
                                   </button>
                                 );
                               })}
@@ -1857,7 +1816,6 @@ const ExamInProgress = () => {
                         ) : (
                           (() => {
                             const q = subQuestions[0];
-                            const hasAnswer = isCompleteForAttempt(q);
                             const isFlagged = flaggedQuestions.has(q.id);
                             
                             return (
@@ -1870,16 +1828,13 @@ const ExamInProgress = () => {
                                     setTimeout(() => scrollToQuestion(q.id), 100);
                                   }
                                 })}
-                                className={`relative flex items-center gap-2 w-full px-2 py-1.5 rounded-md text-sm font-medium hover:bg-muted/50 transition-all ${isFlagged ? 'ring-1 ring-yellow-500' : ''}`}
+                                data-question-link
+                                className="exam-list-row"
                               >
-                                <span className="w-6 h-6 rounded flex items-center justify-center text-xs font-bold" style={{
-                                  backgroundColor: hasAnswer ? subjectColor : undefined,
-                                  color: hasAnswer ? '#fff' : undefined
-                                }}>
-                                  {rootNum}
-                                </span>
-                                {/* marks label removed for cleaner sidebar */}
-                                {isFlagged && <Flag className="w-2.5 h-2.5 text-yellow-500 ml-auto" fill="currentColor" />}
+                                <span aria-hidden className="exam-list-state" data-state={partState(q)} />
+                                <span className="font-semibold">Question {rootNum}</span>
+                                {isFlagged && <Flag aria-label="Flagged" className="h-3.5 w-3.5 text-warning" fill="currentColor" />}
+                                <span className="ml-auto text-xs font-normal text-muted-foreground">{q.marks} {q.marks === 1 ? 'mark' : 'marks'}</span>
                               </button>
                             );
                           })()
@@ -1908,8 +1863,8 @@ const ExamInProgress = () => {
                 size="lg" 
                 onClick={() => guardNavigation(() => setReviewStep('review'))}
                 disabled={isSubmitting}
-                variant="destructive"
-                className="mt-auto"
+                variant="outline"
+                className="mt-auto border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive"
               >
                 {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                 End Exam Early
@@ -1971,58 +1926,35 @@ const ExamInProgress = () => {
         </div>
 
         {/* Main Panel - Wider with page navigation */}
-        <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Page Navigation Header */}
-          <div className="border-b bg-muted/30 px-4 sm:px-6 py-3 flex items-center gap-3">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="hidden lg:flex h-8 w-8 shrink-0"
-            >
-              <Menu className="h-4 w-4" />
-            </Button>
-            <h2 ref={pageHeading} tabIndex={-1} className="scroll-mt-32 text-base sm:text-lg font-semibold flex-1 text-center lg:text-left outline-none">
-              {currentGroup.parent}
-            </h2>
-            <div className="flex items-center rounded-token-sm border border-border p-0.5 shrink-0 mr-2" role="tablist" aria-label="Exam view">
-              <button
-                role="tab"
-                aria-selected={examView === 'questions'}
-                onClick={() => setExamView('questions')}
-                className={`px-3 py-1 rounded-[6px] text-xs font-medium transition-colors ${examView === 'questions' ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground'}`}
-              >
-                Questions
-              </button>
-              <button
-                role="tab"
-                aria-selected={examView === 'insert'}
-                onClick={() => setExamView('insert')}
-                className={`px-3 py-1 rounded-[6px] text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${examView === 'insert' ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground'}`}
-              >
-                Insert
-                {insertFigures.length > 0 && (
-                  <span className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[10px] font-semibold tabular-nums ${examView === 'insert' ? 'bg-background/20' : 'bg-muted'}`}>
-                    {insertFigures.length}
-                  </span>
-                )}
-              </button>
-            </div>
-            <span className="text-sm text-muted-foreground shrink-0">
-              {currentPage + 1} / {questionGroups.length}
-            </span>
+        <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
+          <div className="exam-column exam-heading">
+            <h2 ref={pageHeading} tabIndex={-1} className="scroll-mt-32 outline-none">{currentGroup.parent}</h2>
+            <p>
+              {groupMarks} {groupMarks === 1 ? 'mark' : 'marks'}
+              {singlePart && <QuestionDetails className="-my-3 -mr-3" metadata={{ topic: (singlePart as any).topic, difficulty: (singlePart as any).difficulty }} />}
+            </p>
+            {(insertFigures.length > 0 || examView === 'insert') && (
+              <div className="exam-view-switch" role="tablist" aria-label="Exam view">
+                <button type="button" role="tab" aria-selected={examView === 'questions'} onClick={() => setExamView('questions')}>
+                  Question
+                </button>
+                <button type="button" role="tab" aria-selected={examView === 'insert'} onClick={() => setExamView('insert')}>
+                  Insert ({insertFigures.length})
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Insert view — figures the questions reference */}
           {examView === 'insert' && (
-            <div className="flex-1 overflow-y-auto scrollbar-hide">
+            <div className="flex-1">
               <InsertPanel figures={insertFigures} />
             </div>
           )}
 
           {/* Questions Container */}
-          <div className={`flex-1 overflow-y-auto scrollbar-hide ${examView === 'insert' ? 'hidden' : ''}`}>
-            <div className="container max-w-5xl py-4 sm:py-6 lg:py-8 px-3 sm:px-4 lg:px-8 space-y-4 sm:space-y-6 lg:space-y-8 min-h-[calc(100vh-12rem)] flex flex-col justify-start">
+          <div className={`flex-1 ${examView === 'insert' ? 'hidden' : ''}`}>
+            <div className="exam-column pb-12">
               {currentGroup.questions.map((question, qIdx) => {
                 // Determine if this is a sub-part (e.g., "1a", "2b") vs standalone ("1", "2")
                 // In a multi-part group, EVERY question gets a clean letter label (a, b, c)
@@ -2046,7 +1978,7 @@ const ExamInProgress = () => {
                 const showParentHeader = isSubPart && qIdx > 0 && parentNum !== prevParent;
                 
                 return (
-                  <div key={question.id} className={isSubPart ? 'ml-2' : ''}>
+                  <div key={question.id} className="exam-part-wrap">
                     <PaperSectionHeading context={paperContext} number={question.question_number} previous={prevQuestion?.question_number} />
                     {/* Parent question header for first sub-part */}
                     {showParentHeader && (
@@ -2055,6 +1987,7 @@ const ExamInProgress = () => {
                     
                     <div tabIndex={-1} className="scroll-mt-32 outline-none" ref={(el) => questionRefs.current[question.id] = el}>
                     <QuestionCardShell
+                      variant="paper"
                       parent={parentNum || String(question.question_number ?? '')}
                       part={isSubPart ? subPart : undefined}
                       subtopic={(question as any).subtopic}
@@ -2066,8 +1999,6 @@ const ExamInProgress = () => {
                         difficulty: (question as any).difficulty,
                       }}
                     >
-
-
                       {renderQuestionBody(question, questionReadOnly)}
                 </QuestionCardShell>
                     </div>
@@ -2077,49 +2008,38 @@ const ExamInProgress = () => {
             </div>
           </div>
 
-          {/* Bottom Navigation — section-level, aligned with practice workspace radius/typography */}
-          <div className="border-t border-border bg-card px-3 sm:px-4 lg:px-6 py-3 sm:py-4 flex items-center justify-between">
-            <Button
-              variant="ghost"
-              className="rounded-token-sm px-3 sm:px-5 min-h-[44px] text-foreground hover:bg-muted"
-              onClick={() => guardNavigation(async () => {
-                if (!await flushCurrentPageSaves()) return;
-                setCurrentPage(currentPage - 1);
-              })}
-              aria-label={hasChoiceLayout ? 'Previous question' : undefined}
-              disabled={!hasPrevPage}
-            >
-              <ChevronLeft className="h-4 w-4 shrink-0" />
-              <span className="hidden sm:inline ml-1.5 font-medium">{hasChoiceLayout ? 'Previous question' : 'Previous section'}</span>
-            </Button>
+          {/* Bottom navigation */}
+          <div className="exam-footer">
+            <div className="exam-column">
+              <button type="button" className="exam-footer-plain" aria-label="Previous question"
+                onClick={() => goToGroup(currentPage - 1)} disabled={!hasPrevPage}>
+                <ChevronLeft aria-hidden className="h-5 w-5 sm:hidden" /><span className="hidden sm:inline">Previous question</span>
+              </button>
 
-            <span className="text-[11px] uppercase tracking-wider text-muted-foreground tabular-nums hidden sm:inline">
-              {hasChoiceLayout ? 'Question' : 'Section'} {currentPage + 1} of {questionGroups.length}
-            </span>
+              {!isReadOnly && currentGroup.questions[0] && (() => {
+                const first = currentGroup.questions[0].id;
+                const flagged = flaggedQuestions.has(first);
+                return (
+                  <button type="button" className="exam-footer-plain" aria-pressed={flagged}
+                    aria-label={`Flag ${currentGroup.parent.toLowerCase()} for review`} onClick={() => void toggleFlag(first)}>
+                    <Flag aria-hidden className="h-[18px] w-[18px]" fill={flagged ? 'currentColor' : 'none'} />
+                    <span className="hidden sm:inline">{flagged ? 'Flagged' : 'Flag'} {currentGroup.parent.toLowerCase()}</span>
+                  </button>
+                );
+              })()}
 
-            {hasNextPage ? (
-              <Button
-                aria-label={hasChoiceLayout ? 'Next question' : undefined}
-                className="rounded-token-sm px-4 sm:px-5 min-h-[44px] font-semibold bg-foreground text-background hover:bg-foreground/90"
-                onClick={() => guardNavigation(async () => {
-                  if (!await flushCurrentPageSaves()) return;
-                  setCurrentPage(currentPage + 1);
-                })}
-              >
-                <span className="hidden sm:inline mr-1.5">{hasChoiceLayout ? 'Next question' : 'Next section'}</span>
-                <ChevronRight className="h-4 w-4 shrink-0" />
-              </Button>
-            ) : !isReadOnly && (
-              <Button
-                className="rounded-token-sm px-4 sm:px-6 min-h-[44px] font-semibold"
-                style={{ backgroundColor: subjectColor, color: '#fff' }}
-                onClick={() => guardNavigation(() => setReviewStep('review'))}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                Submit exam
-              </Button>
-            )}
+              {hasNextPage ? (
+                <button type="button" className="exam-footer-main" onClick={() => goToGroup(currentPage + 1)}>
+                  Next question
+                </button>
+              ) : !isReadOnly && (
+                <button type="button" className="exam-footer-main" disabled={isSubmitting}
+                  onClick={() => guardNavigation(() => setReviewStep('review'))}>
+                  {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  Submit exam
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -2732,7 +2652,7 @@ const ExamInProgress = () => {
                             return (
                             <div 
                                 key={idx} 
-                                className={`flex items-center space-x-3 px-3 py-2.5 sm:p-4 rounded-lg border transition-colors cursor-pointer min-h-[44px] ${
+                                className={`exam-option flex items-center space-x-3 rounded-md border px-4 py-3 transition-colors cursor-pointer min-h-[52px] ${
                                   isSelected ? '' : 'border-border hover:bg-accent'
                                 }`}
                                 style={isSelected ? {
@@ -2742,7 +2662,7 @@ const ExamInProgress = () => {
                               >
                                 <RadioGroupItem value={optionLetter} id={`${question.id}-${idx}`} />
                                 <Label htmlFor={`${question.id}-${idx}`} className="min-w-0 flex-1 cursor-pointer text-base sm:text-lg">
-                                  <span className="font-medium mr-2">{optionLetter})</span>
+                                  <span className="mr-4 font-sans font-bold">{optionLetter}</span>
                                   <MathRenderer 
                                     content={scrubOptionText(option)}
                                     hasMath={question.has_math}
@@ -2801,14 +2721,16 @@ const ExamInProgress = () => {
                       clearTimeout(saveTimeouts.current[question.id]);
                       void handleSaveAnswer(question.id);
                     };
-                    return <AnswerSlate marks={question.marks} mode="text" onModeChange={()=>{}} showModeToggle={false}
+                    return <><AnswerSlate workingLabel={useSplit ? 'Working' : 'Your answer'} alwaysLabel marks={question.marks} mode="text" onModeChange={()=>{}} showModeToggle={false}
                       workingSlot={<AnswerField maths={supportsMathsInput(examSubject, question)} fieldId={question.id+':primary'} label={useSplit?'Working':'Your answer'}
                         value={primaryValue || ''} onChange={v=>setField(primaryField,v)} onBlur={save}
                         rows={Math.min(10,Math.max(3,question.marks))} disabled={questionReadOnly}
                         placeholder={useSplit ? "Show your working…" : "Type your answer here…"}/>}
                       finalSlot={useSplit && <AnswerField fieldId={question.id+':final'} label="Final answer"
                         value={answer.finalAnswer || ''} onChange={v=>setField('finalAnswer',v)} onBlur={save}
-                        rows={1} disabled={questionReadOnly} placeholder="Your final answer"/>}/>;
+                        rows={1} disabled={questionReadOnly} placeholder="Your final answer"/>}/>
+                      {partState(question) === 'working' && <p role="status" className="exam-awaiting">Working added. No final answer yet.</p>}
+                    </>;
                   })()}
                     </>
                   )}
