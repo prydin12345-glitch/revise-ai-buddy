@@ -32,6 +32,7 @@ const RedirectToReview = lazyWithReload(() => import("./pages/RedirectToReview")
 const ExamInProgress = lazyWithReload(() => import("./pages/ExamInProgress"));
 const ExamPreview = lazyWithReload(() => import("./pages/ExamPreview"));
 const ExamCover = lazyWithReload(() => import("./pages/ExamCover"));
+const SelfMarkExam = lazyWithReload(() => import("./pages/SelfMarkExam"));
 const ExamReview = lazyWithReload(() => import("./pages/ExamReview"));
 const Stats = lazyWithReload(() => import("./pages/Stats"));
 const MySubjects = lazyWithReload(() => import("./pages/MySubjects"));
@@ -132,6 +133,7 @@ const App = () => {
               <Route path="/exam/:examId/cover" element={<ExamCover />} />
               <Route path="/exam/:examId/live" element={<ExamInProgress />} />
               <Route path="/exam/:examId/in-progress" element={<ExamInProgress />} />
+              <Route path="/exam/:examId/self-mark" element={<SelfMarkExam />} />
               <Route path="/exam/:examId/review" element={<ExamReview />} />
               
               {/* Tutor Routes */}

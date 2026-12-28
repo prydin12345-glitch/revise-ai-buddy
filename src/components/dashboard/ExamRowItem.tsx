@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Eye, Play, AlertCircle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { getExamState, getExamButtonConfig } from "@/lib/exam-navigation";
+import { getExamState, getExamButtonConfig, getMarkingStep } from "@/lib/exam-navigation";
 import { format } from "date-fns";
 
 export interface ExamWithSubmission {
@@ -21,7 +21,8 @@ export interface ExamWithSubmission {
     id: string;
     total_score: number;
     total_marks: number;
-    status: 'in_progress' | 'submitted' | 'graded' | 'completed';
+    status: 'in_progress' | 'submitted' | 'graded' | 'completed' | 'marking' | 'marking_failed';
+    marking_method?: string | null;
     last_accessed_at?: string;
   };
 }
@@ -35,12 +36,8 @@ interface ExamRowItemProps {
 export const ExamRowItem = ({ exam, subjectColor = "#3B82F6", showLastAccessed = false }: ExamRowItemProps) => {
   const navigate = useNavigate();
   
-  const state = getExamState(
-    exam.submission 
-      ? { id: exam.submission.id, status: exam.submission.status } 
-      : null
-  );
-  const config = getExamButtonConfig(exam.id, state);
+  const state = getExamState(exam.submission);
+  const config = getExamButtonConfig(exam.id, state, getMarkingStep(exam.submission));
   const isCompleted = state === 'completed' || state === 'graded';
   const isInProgress = state === 'in-progress';
 

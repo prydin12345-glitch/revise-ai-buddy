@@ -1,3 +1,4 @@
+import { markingStepShortLabel } from "@/lib/exam-navigation";
 import { FileText, ListChecks } from 'lucide-react';
 import { useRetainedState } from '@/hooks/use-workspace-session';
 import type { MockExam, Quiz } from '../types';
@@ -26,7 +27,7 @@ export default function MobileActivityStats({ mockExams, quizzes, onOpenExam, on
         : tab === 'exams' ? mockExams.slice(0, 4).map(exam => <button key={exam.id} type="button" onClick={() => onOpenExam?.(exam.id)} className="flex min-h-[76px] w-full items-center gap-3 border-b border-border py-3 text-left last:border-0">
           <FileText aria-hidden="true" className="h-[18px] w-[18px] shrink-0 text-primary" />
           <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-semibold">{exam.title}</span><span className="mt-1 block truncate text-[11px] text-muted-foreground">{exam.subject} · {exam.when}</span></span>
-          <span className={`shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-semibold tabular-nums ${exam.status === 'done' ? 'bg-accent text-accent-foreground' : 'bg-muted text-muted-foreground'}`}>{exam.status === 'done' ? `${exam.score}%` : exam.status === 'in-progress' ? 'In progress' : 'New'}</span>
+          <span className={`shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-semibold tabular-nums ${exam.status === 'done' ? 'bg-accent text-accent-foreground' : 'bg-muted text-muted-foreground'}`}>{exam.status === 'done' ? exam.score == null ? 'Completed' : `${exam.score}%` : exam.markingStep ? markingStepShortLabel(exam.markingStep) : exam.status === 'in-progress' ? 'In progress' : 'New'}</span>
         </button>) : quizzes.slice(0, 4).map(quiz => <button key={quiz.id} type="button" onClick={() => onStartQuiz?.(quiz.id)} className="flex min-h-[76px] w-full items-center gap-3 border-b border-border py-3 text-left last:border-0">
           <ListChecks aria-hidden="true" className="h-[18px] w-[18px] shrink-0 text-primary" />
           <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-semibold">{quiz.title}</span><span className="mt-1 block truncate text-[11px] text-muted-foreground">{quiz.subject} · {quiz.questions} questions</span></span>

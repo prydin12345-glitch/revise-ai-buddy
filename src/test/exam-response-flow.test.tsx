@@ -4,11 +4,11 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import ExamInProgress from '@/pages/ExamInProgress';
 import { sanitiseQuestionText } from '../../supabase/functions/_shared/plain-notation';
 const fixture = vi.hoisted(() => ({
-    existing: [] as any[], writes: [] as any[], calls: [] as string[], fail: false, owner: false,
+    pending:false, self:false, canSelfMark:true, existing: [] as any[], writes: [] as any[], calls: [] as string[], fail: false, owner: false,
     text: 'The sugar is [ BLANK ].', choicePaper: false as false | 'History' | 'Geography', failChoice: false, failSubmit: false, freezeOnFailure: false, frozen: false,
     selectedParentIds: [] as string[], choiceRevision: 0, choiceDelay: null as Promise<void> | null,
     choiceWrites: [] as { selectedParentIds: string[]; expectedRevision: number }[],
-    submissions: [] as { examId: string; expectedChoiceRevision?: number }[],
+    submissions: [] as { method:string; examId: string; expectedChoiceRevision?: number }[],
     timer: null as { enabled: boolean; duration_minutes: number; time_remaining_seconds: number } | null,
 }));
 
@@ -45,7 +45,9 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: {
                 if (name === 'get-exam-questions') {
                     return { data: {
                         questions: fixture.choicePaper === 'Geography' ? [...geographyQuestions] : fixture.choicePaper ? [...choiceQuestions] : [{ id: 'q1', question_number: '1', question_type: 'written', question_text: fixture.text, marks: 1 }],
-                        existingAnswers: fixture.existing, submission: { status: fixture.frozen ? 'marking_failed' : 'in_progress', exam_started_at: '2026-03-10T12:00:00Z' }, isTeacher: fixture.owner,
+                        canSelfMark: fixture.canSelfMark, existingAnswers: fixture.existing, submission: {
+                            status: fixture.pending || fixture.self ? 'submitted' : fixture.frozen ? 'marking_failed' : 'in_progress',
+                            marking_method: fixture.self ? 'self' : fixture.pending ? 'pending' : null, exam_started_at: '2026-03-10T12:00:00Z' }, isTeacher: fixture.owner,
                         timer: fixture.timer,
                         ...(fixture.choicePaper ? {
                             choiceSections: fixture.choicePaper === 'Geography' ? geographySections : choiceSections,
@@ -81,6 +83,15 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: {
                 }
                 if (name === 'submit-exam') {
                     fixture.submissions.push(args.body);
+                    if (args.body.method === 'freeze' && !fixture.failSubmit) {
+                        fixture.pending = true;
+                        return {data:{success:true,method:'pending',frozen:true},error:null};
+                    }
+                    if (args.body.method === 'self' && (!fixture.failSubmit || fixture.freezeOnFailure)) {
+                        fixture.pending = false;
+                        fixture.self = true;
+                        if (!fixture.failSubmit) return {data:{success:true,method:'self',frozen:true},error:null};
+                    }
                     if (fixture.failSubmit) {
                         fixture.frozen = fixture.freezeOnFailure;
                         return { data: null, error: new Error('network') };
@@ -97,9 +108,17 @@ vi.stubGlobal('ResizeObserver', class {
 });
 Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
 Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
-const open = (path = '/exam/exam1') => render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/exam/:examId" element={<ExamInProgress />}/><Route path="/exam/:examId/review" element={<div>Exam review</div>}/><Route path="/my-exams" element={<div>My exams</div>}/></Routes></MemoryRouter>);
+const open = (path = '/exam/exam1') => render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/exam/:examId" element={<ExamInProgress />}/><Route path="/exam/:examId/review" element={<div>Exam review</div>}/><Route path="/exam/:examId/self-mark" element={<div>Self marking page</div>}/><Route path="/my-exams" element={<div>My exams</div>}/></Routes></MemoryRouter>);
+const chooseAI = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Ready to submit' }));
+    expect(fixture.submissions).toEqual([]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose AI marking' }));
+};
 afterEach(() => {
     cleanup();
+    fixture.pending = false;
+    fixture.self = false;
+    fixture.canSelfMark = true;
     fixture.existing = [];
     fixture.writes = [];
     fixture.fail = false;
@@ -168,7 +187,7 @@ it('opens a paper straight into sitting mode for the person who made it', async 
     expect(screen.queryByRole('button', { name: 'View or change choices' })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Current exam route' })).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: /Submit exam/i })[0]);
-    fireEvent.click(await screen.findByRole('button', { name: /Yes, submit|Submit now|Submit exam/i }));
+    await chooseAI();
     await waitFor(() => expect(fixture.writes.some(x => x.answerText === '{"blank_0":"glucose"}')).toBe(true));
 });
 it('submits a just-edited blank even before its debounce fires', async () => {
@@ -176,7 +195,7 @@ it('submits a just-edited blank even before its debounce fires', async () => {
     fireEvent.change(await screen.findByPlaceholderText('answer'), { target: { value: 'glucose' } });
     const buttons = screen.getAllByRole('button', { name: /Submit exam/i });
     fireEvent.click(buttons[0]);
-    fireEvent.click(await screen.findByRole('button', { name: /Yes, submit|Submit now|Submit exam/i }));
+    await chooseAI();
     await waitFor(() => expect(fixture.writes.some(x => x.answerText === '{"blank_0":"glucose"}')).toBe(true));
 });
 it('saves a clicked grid cell from the current state and retains clearing it', async () => {
@@ -192,7 +211,7 @@ it('does not begin marking when a just-edited response fails to save', async () 
     open();
     fireEvent.change(await screen.findByPlaceholderText('answer'), { target: { value: 'glucose' } });
     fireEvent.click(screen.getAllByRole('button', { name: /Submit exam/i })[0]);
-    fireEvent.click(await screen.findByRole('button', { name: /Submit exam/i }));
+    await chooseAI();
     await waitFor(() => expect(fixture.writes.length).toBeGreaterThan(0));
     expect(fixture.calls).not.toContain('submit-exam');
     expect(JSON.parse(sessionStorage.getItem('exam:exam1:user:student:draft:q1')!).draft.blanks.blank_0).toBe('glucose');
@@ -274,9 +293,9 @@ it('counts whole question groups for a History-style paper and submits its saved
     fireEvent.change(screen.getByPlaceholderText('Type your answer here…'), { target: { value: 'Opposition answer' } });
     expect(screen.getByText('3 answered')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'End Exam Early' }));
-    const dialog = await screen.findByRole('alertdialog');
+    const dialog = await screen.findByRole('main', {name: 'Review your answers'});
     expect(within(dialog).getByText("You've answered the required questions.")).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    await chooseAI();
     expect(await screen.findByText('Exam review')).toBeInTheDocument();
     expect(fixture.submissions).toMatchObject([{ examId: 'exam1', expectedChoiceRevision: 2 }]);
     expect(fixture.writes.map(write => write.questionId)).not.toContain('q4');
@@ -314,7 +333,9 @@ it('submits the current saved choice revision when the timer expires with a slot
     fixture.choiceRevision = 4;
     fixture.timer = { enabled: true, duration_minutes: 150, time_remaining_seconds: 1 };
     open();
-    expect(await screen.findByText('Exam review', {}, { timeout: 3500 })).toBeInTheDocument();
+    expect(await screen.findByText('Choose how to mark your exam', {}, { timeout: 3500 })).toBeInTheDocument();
+    expect(fixture.submissions.every(s => s.method === 'freeze')).toBe(true);
+    expect(screen.queryByRole('button', {name: 'Back to review'})).toBeNull();
     expect(fixture.submissions).toMatchObject([{ examId: 'exam1', expectedChoiceRevision: 4, timeTakenSeconds: expect.any(Number) }]);
     expect(fixture.choiceWrites).toEqual([]);
 });
@@ -336,7 +357,9 @@ it('keeps an expired choice paper locked after a failed auto-submission and relo
     open();
     expect(await screen.findByText(/Time is up/i)).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Read-only question preview' })).toBeNull();
-    expect(await screen.findByText('Exam review', {}, { timeout: 3500 })).toBeInTheDocument();
+    expect(await screen.findByText('Choose how to mark your exam', {}, { timeout: 3500 })).toBeInTheDocument();
+    expect(fixture.submissions.every(s => s.method === 'freeze')).toBe(true);
+    expect(screen.queryByRole('button', {name: 'Back to review'})).toBeNull();
     expect(fixture.submissions).toMatchObject([
         { examId: 'exam1', expectedChoiceRevision: 4 },
         { examId: 'exam1', expectedChoiceRevision: 4 },
@@ -386,10 +409,13 @@ it('previews every Geography alternative before choosing, while the clock runs, 
     click('Previous question');
     expect(await screen.findByDisplayValue('Waves break on the shore.')).toBeInTheDocument();
     click('End Exam Early');
-    const dialog = await screen.findByRole('alertdialog');
+    const dialog = await screen.findByRole('main', {name: 'Review your answers'});
     expect(dialog).toHaveTextContent(/Q1.*Q3.*Q6/);
     expect(dialog).toHaveTextContent(/120 marks/);
-    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    expect(dialog).toHaveTextContent('Waves break on the shore.');
+    expect(dialog).not.toHaveTextContent(/Private solution|Private hint|Private marking guide/);
+    expect(dialog).not.toHaveTextContent('Explain glacial erosion.');
+    await chooseAI();
     await screen.findByText('Exam review');
     expect(fixture.selectedParentIds).toEqual(['3', '6']);
     expect(fixture.submissions).toMatchObject([{ examId: 'exam1', expectedChoiceRevision: 2 }]);
@@ -440,10 +466,11 @@ it('switches optional Geography questions without dropping drafts, and waits for
     fixture.writes = [];
     click('Switch to Question 4');
     click('Submit exam');
-    const dialog = await screen.findByRole('alertdialog');
+    const dialog = await screen.findByRole('main', {name: 'Review your answers'});
     expect(dialog).toHaveTextContent(/Q1.*Q4.*Q6/);
     expect(dialog).toHaveTextContent(/120 marks/);
-    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    expect(dialog).not.toHaveTextContent('Coastal draft');
+    await chooseAI();
     await waitFor(() => expect(fixture.choiceWrites).toHaveLength(5));
     expect(fixture.submissions).toEqual([]);
     resolve();
@@ -465,8 +492,7 @@ it('shows a failed switch instead of submitting the old Geography option, even w
     preview(4);
     click('Switch to Question 4');
     click('Submit exam');
-    const dialog = await screen.findByRole('alertdialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    await chooseAI();
     resolve();
     expect(await screen.findByRole('button', { name: 'Retry saving choices' })).toBeEnabled();
     expectRoute(1, 3, 6);
@@ -485,12 +511,12 @@ it('flags missing Geography choices and allows incomplete submission without fil
     await choose(6);
     preview(2);
     click('Submit exam');
-    const dialog = await screen.findByRole('alertdialog');
+    const dialog = await screen.findByRole('main', {name: 'Review your answers'});
     expect(dialog).toHaveTextContent('Q1 → Q6');
     expect(dialog).toHaveTextContent('120 marks');
     expect(dialog).toHaveTextContent(/Section B.*None selected.*1 required choice missing/);
     expect(dialog).toHaveTextContent(/Section C.*Q6/);
-    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    await chooseAI();
     await screen.findByText('Exam review');
     expect(fixture.selectedParentIds).toEqual(['6']);
     expect(fixture.choiceWrites).toHaveLength(1);
@@ -523,8 +549,7 @@ it('carries the provisional timer across the first refresh and rejects a differe
     fixture.choiceRevision++;
     fixture.selectedParentIds = ['3'];
     click('Submit exam');
-    const dialog = await screen.findByRole('alertdialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    await chooseAI();
     fireEvent.click(await screen.findByRole('button', { name: 'Reload choices' }));
     await waitFor(() => expectRoute(1, 3));
     expect(fixture.submissions).toEqual([]);
@@ -540,8 +565,7 @@ it('keeps the submitted route locked if the marking response fails after the ser
     open();
     await screen.findByRole('navigation', { name: 'Current exam route' });
     click('Submit exam');
-    const dialog = await screen.findByRole('alertdialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: /Submit Exam/ }));
+    await chooseAI();
     expect(await screen.findByText('Marking interrupted')).toBeVisible();
     expect(screen.queryByRole('button', { name: /Switch to/ })).toBeNull();
     fixture.failSubmit = false;
@@ -549,4 +573,87 @@ it('keeps the submitted route locked if the marking response fails after the ser
     await screen.findByText('Exam review');
     expect(fixture.submissions.map(s => s.expectedChoiceRevision)).toEqual([5, 5]);
     expect(fixture.choiceWrites).toEqual([]);
+});
+
+it('reviews, edits and self-submits the latest work with an unchanged optional route', async () => {
+    fixture.choicePaper = 'Geography';
+    fixture.selectedParentIds = ['3','6'];
+    fixture.choiceRevision = 8;
+    fixture.existing = [
+        {question_id:'q3a',answer_text:'Previous coast answer'},
+        {question_id:'q4',answer_text:'Unselected draft'},
+    ];
+    fixture.timer = { enabled:true, duration_minutes:150, time_remaining_seconds:122 };
+    open();
+    await screen.findByRole('navigation', {name:'Current exam route'});
+    click('Submit exam');
+    const review = await screen.findByRole('main',{name:'Review your answers'});
+    expect(review).toHaveTextContent('Previous coast answer');
+    expect(review).not.toHaveTextContent('Unselected draft');
+    expect(within(review).getAllByText('Unanswered')).toHaveLength(3);
+    expect(within(review).getAllByText('Answered')).toHaveLength(1);
+    expect(screen.getByRole('timer')).toHaveTextContent('2:02');
+    click('Edit question 3(a)');
+    fireEvent.change(await screen.findByDisplayValue('Previous coast answer'), {target:{value:'Edited response'}});
+    click('End Exam Early');
+    expect(await screen.findByText('Edited response')).toBeVisible();
+    click('Ready to submit');
+    expect(screen.getByText('0 credits')).toBeVisible();
+    click('Back to review');
+    expect(screen.getByText('Edited response')).toBeVisible();
+    expect(fixture.submissions).toEqual([]);
+    click('Ready to submit');
+    click('Choose self-marking');
+    expect(await screen.findByText('Self marking page')).toBeVisible();
+    expect(fixture.submissions).toMatchObject([{method:'self',expectedChoiceRevision:8}]);
+    expect(fixture.writes.some(a=>a.answerText==='Edited response')).toBe(true);
+    expect(fixture.writes.some(a=>a.questionId==='q4')).toBe(false);
+    expect(fixture.choiceWrites).toEqual([]);
+});
+
+it('locks an expired compulsory exam during review, resumes the method step, and submits only once on repeated clicks', async () => {
+    fixture.timer = {enabled:true, duration_minutes:90, time_remaining_seconds:1};
+    const view = open();
+    fireEvent.change(await screen.findByPlaceholderText('answer'), {target:{value:'sucrose'}});
+    fireEvent.click(screen.getAllByRole('button',{name:/submit exam/i})[0]);
+    expect(await screen.findByText('sucrose')).toBeVisible();
+    expect(await screen.findByText('Choose how to mark your exam',{}, {timeout:3500})).toBeVisible();
+    expect(fixture.submissions.map(s=>s.method)).toEqual(['freeze']);
+    expect(screen.queryByRole('button',{name:'Back to review'})).toBeNull();
+    view.unmount();
+    const count = fixture.writes.length;
+    open();
+    const mark = await screen.findByRole('button',{name:'Choose AI marking'});
+    expect(screen.queryByRole('timer')).toBeNull();
+    fireEvent.click(mark);
+    fireEvent.click(mark);
+    expect(await screen.findByText('Exam review')).toBeVisible();
+    expect(fixture.submissions.map(s=>s.method)).toEqual(['freeze','ai']);
+    expect(fixture.writes).toHaveLength(count);
+});
+
+it('recovers a lost self-submission receipt without exposing answers for editing', async () => {
+    fixture.failSubmit = true;
+    fixture.freezeOnFailure = true;
+    const view = open();
+    await screen.findByPlaceholderText('answer');
+    fireEvent.click(screen.getAllByRole('button',{name:/submit exam/i})[0]);
+    click('Ready to submit');
+    click('Choose self-marking');
+    expect(await screen.findByText('Self marking page')).toBeVisible();
+    view.unmount();
+    open();
+    expect(await screen.findByText('Self marking page')).toBeVisible();
+    expect(fixture.submissions.map(s=>s.method)).toEqual(['self']);
+});
+
+it('keeps self-marking unavailable while tutor criteria are withheld', async () => {
+    fixture.canSelfMark = false;
+    open();
+    await screen.findByPlaceholderText('answer');
+    fireEvent.click(screen.getAllByRole('button',{name:/submit exam/i})[0]);
+    click('Ready to submit');
+    expect(button('Choose self-marking')).toBeDisabled();
+    expect(button('Choose AI marking')).toBeEnabled();
+    expect(fixture.submissions).toEqual([]);
 });

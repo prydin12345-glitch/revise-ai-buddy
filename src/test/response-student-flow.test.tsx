@@ -44,14 +44,19 @@ function setup(kind:Parameters<typeof responseFixture>[0]='choice'){
 afterEach(()=>{cleanup();Object.assign(state,{optional:false,question:null,snapshot:null,revision:0,calls:[],failSave:false,failMark:false,grade:false,answers:[]});sessionStorage.clear();vi.clearAllMocks();});
 it('the real exam page saves a multi-tick envelope before submitting, with no legacy write',async()=>{
  setup();open();fireEvent.click(await screen.findByLabelText('Glucose'));fireEvent.click(screen.getByLabelText('Starch'));
- fireEvent.click(screen.getAllByRole('button',{name:/Submit exam/i})[0]);fireEvent.click(await screen.findByRole('button',{name:/Yes, submit|Submit now|Submit exam/i}));
+ fireEvent.click(screen.getAllByRole('button',{name:/Submit exam/i})[0]);
+ expect(await screen.findByLabelText('Glucose')).toBeChecked();
+ expect(screen.getByLabelText('Starch')).toBeChecked();
+ fireEvent.click(await screen.findByRole('button',{name:'Ready to submit'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Choose AI marking'}));
  await waitFor(()=>expect(state.calls.some(c=>c.name==='submit-exam')).toBe(true));
  expect(state.snapshot.value.selectedIds).toEqual(['a','b']);expect(state.calls.some(c=>c.name==='submit-student-answer')).toBe(false);
 });
 it('the real exam page blocks marking on failed grid save and restores its cells after remount',async()=>{
  setup('grid');state.failSave=true;const view=open();fireEvent.click(await screen.findByRole('checkbox',{name:'Is a polymer — DNA'}));
  await screen.findByRole('button',{name:'Retry saving'});
- fireEvent.click(screen.getAllByRole('button',{name:/Submit exam/i})[0]);fireEvent.click(await screen.findByRole('button',{name:/Yes, submit|Submit now|Submit exam/i}));
+ fireEvent.click(screen.getAllByRole('button',{name:/Submit exam/i})[0]);fireEvent.click(await screen.findByRole('button',{name:'Ready to submit'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Choose AI marking'}));
  await waitFor(()=>expect(state.calls.filter(c=>c.name==='question-response').length).toBeGreaterThan(0));expect(state.calls.some(c=>c.name==='submit-exam')).toBe(false);
  view.unmount();state.failSave=false;open();expect(await screen.findByRole('checkbox',{name:'Is a polymer — DNA'})).toBeChecked();
 });

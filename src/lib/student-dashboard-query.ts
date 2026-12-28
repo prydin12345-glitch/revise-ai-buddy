@@ -92,7 +92,8 @@ export const studentDashboardQuery = (ownerId: string | null, generation = 0) =>
             assigned_by: "teacher",
             deadline: a.deadline,
           })) || [];
-      const examsData = [...ownExams, ...assignedExams].filter(isLiveExam);
+      // A class and a direct assignment can both refer to the same sitting.
+      const examsData = [...new Map([...assignedExams, ...ownExams].map(e => [e.id, e])).values()];
       const examIds = examsData.map((e) => e.id).filter(Boolean);
 
       // Practice sets: hide deleted (defensive filter on id) and tombstoned/archived statuses
@@ -111,11 +112,11 @@ export const studentDashboardQuery = (ownerId: string | null, generation = 0) =>
       const [submissionsRes, progressRes, groupMembersRes, tutorsRes, annsRes] = await Promise.all([
         examIds.length
           ? supabase
-              .from("exam_submissions")
-              .select("id, exam_id, total_score, total_marks, status, last_accessed_at")
+              .from("exam_submission_metadata")
+              .select("id, exam_id, total_score, total_marks, status, marking_method, last_accessed_at")
               .in("exam_id", examIds)
               .eq("student_id", uid)
-          : Promise.resolve({ data: [] as any[] }),
+          : Promise.resolve({ data: [] as any[], error: null }),
         setIds.length
           ? supabase
               .from("practice_set_progress")
@@ -139,6 +140,7 @@ export const studentDashboardQuery = (ownerId: string | null, generation = 0) =>
           : Promise.resolve({ data: [] as any[] }),
       ]);
 
+      if (submissionsRes.error) throw submissionsRes.error;
       const subByExam = new Map<string, any>();
       (submissionsRes.data || []).forEach((s: any) => subByExam.set(s.exam_id, s));
       const allExams: ExamWithSubmission[] = examsData.map((exam) => {

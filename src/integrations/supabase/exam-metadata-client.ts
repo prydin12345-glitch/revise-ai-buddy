@@ -21,6 +21,7 @@ type PendingExamViews = {
       exam_id: string;
       student_id: string;
       status: string | null;
+      marking_method: string | null;
       time_remaining_seconds: number | null;
       last_accessed_at: string | null;
       exam_started_at: string | null;

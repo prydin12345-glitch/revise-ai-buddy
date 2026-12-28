@@ -14,7 +14,10 @@ import { AccountSection } from "@/components/settings/sections/AccountSection";
 import { accountQuery } from "@/lib/workspace-account-query";
 import { subjectAverageQuery } from "@/lib/subject-average-query";
 import { useSubjectAverage } from "@/hooks/useSubjectAverage";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { studentDashboardQuery } from "@/lib/student-dashboard-query";
+import { ExamRowItem } from "@/components/dashboard/ExamRowItem";
+import { ExamCard } from "@/components/exam/ExamCard";
 import { SubjectCard } from "@/components/subjects/SubjectCard";
 
 type ReadCall = { table: string; steps: unknown[][] };
@@ -443,6 +446,58 @@ describe("account-scoped workspace reads", () => {
       expect(String(columns)).not.toMatch(/correct_answer|mark_scheme|answer_text|feedback|solution/);
     }
     expect(fixture.calls.filter(call => ["student_answers", "exam_submission_metadata", "question_feedback_threads"].includes(call.table)).every(call => hasFilter(call, "student_id", "alice"))).toBe(true);
+  });
+
+  it.each([
+    ["submitted", "pending", "Choose marking method", "live?mode=student"],
+    ["submitted", "self", "Resume self-marking", "self-mark"],
+    ["marking", "self", "Check AI marking", "review"],
+    ["graded", "self", "Review", "review"],
+    ["graded", "ai", "Review", "review"],
+    ["submitted", null, "Review", "review"],
+  ] as const)("routes %s / %s from the dashboard and library without duplicating a paper", async (status, marking_method, label, route) => {
+    const paper = { id: "paper", title: "Test paper", status: "published", subject_id: "Mathematics", created_at: "2026-01-01", type: "generated", exam_topics: [] };
+    const submission = { id: "result", exam_id: paper.id, status, marking_method, total_score: null, total_marks: null };
+    fixture.execute = call => {
+      if (call.table === "exams") return {data:[paper],error:null};
+      if (call.table === "exam_assignments") return {data:[{exams:paper}],error:null};
+      if (call.table === "exam_submission_metadata") return {data:[submission],error:null};
+      return responseFor(call);
+    };
+    const store = storeFor();
+    const client = workspaceQueryClient(store);
+    const [library, home] = await Promise.all([
+      client.fetchQuery(examLibraryQuery(store)), client.fetchQuery(studentDashboardQuery("alice")),
+    ]);
+    const reads = fixture.calls.filter(c => c.table === "exam_submission_metadata");
+    expect(reads).toHaveLength(2);
+    for (const call of reads) {
+      expect(hasFilter(call, "student_id", "alice")).toBe(true);
+      expect(call.steps.find(([op]) => op === "select")?.[1]).toContain("marking_method");
+    }
+    const progress = library.progressMap.get(paper.id)!;
+    const finished = label === "Review";
+    expect(progress.examState).toBe(finished ? "completed" : "in-progress");
+    expect(progress.timeRemaining).toBe(finished ? "Completed" : "Locked");
+    expect(library.completedExamIds).toEqual(finished ? ["paper"] : []);
+    expect(home.allExams).toHaveLength(1);
+    function Path() {
+      const current = useLocation();
+      return <output>{current.pathname + current.search}</output>;
+    }
+    render(<MemoryRouter><ExamRowItem exam={home.allExams[0]} /><Path /></MemoryRouter>);
+    expect(screen.queryByText("0%")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", {name:label}));
+    expect(screen.getByRole("status")).toHaveTextContent("/exam/paper/" + route);
+    cleanup();
+
+    render(<MemoryRouter><ExamCard exam={paper} progress={progress} subjectColor="#2563eb" /><Path /></MemoryRouter>);
+    const openPaper = screen.getByRole("button", {name:"Open Test paper"});
+    expect(openPaper).toHaveTextContent(finished ? "Completed" : label);
+    fireEvent.click(openPaper);
+    expect(screen.getByRole("status")).toHaveTextContent("/exam/paper/" + (finished ? "cover" : route));
+    expect(fixture.calls.every(call => !isWrite(call))).toBe(true);
+    expect(fixture.invoke).not.toHaveBeenCalled();
   });
 
   it("does not request dependent class data when no active groups exist", async () => {

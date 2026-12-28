@@ -1,3 +1,7 @@
+import { languageAssessment } from '../_shared/paper-language-assessment.ts';
+import { markingText, MIXED_FORMAT } from '../_shared/math-response.ts';
+import { canSelfMark, selfPolicy, selfCriteria } from '../_shared/self-marking.ts';
+import { detectDrawQuestion } from '../_shared/draw-question-detector.ts';
 import {projectResponseQuestions} from '../_shared/response-service.ts';
 import {paperPlanForAttempt} from '../_shared/course-selection.ts';
 import { choiceParentIds, choiceQuestionParents, eligibleChoiceQuestions, validChoiceRevision } from '../_shared/exam-question-choices.ts';
@@ -22,6 +26,9 @@ interface ExamSubmissionRow {
   exam_started_at: string | null;
   marking_started_at: string | null;
   marking_error: string | null;
+  marking_method?: string | null;
+  self_marks?: Record<string,number>;
+  self_mark_revision?: number;
   exam_choice_selection?: unknown;
   exam_choice_revision?: unknown;
   exam_choice_marking?: { markCaps?: Record<string, number>; totalMarks?: number } | null;
@@ -48,7 +55,7 @@ serve(async (req) => {
       });
     }
 
-    const { examId, isPreview, studentId } = await req.json();
+    const { examId, isPreview, studentId, selfMarking, drawingCriteria } = await req.json();
 
     if (!examId) {
       return new Response(JSON.stringify({ error: 'Exam ID required' }), {
@@ -68,7 +75,7 @@ serve(async (req) => {
     // Check if user is exam creator
     const { data: exam, error: examError } = await supabase
       .from('exams')
-      .select('user_id, paper_blueprint, generation_context')
+      .select('user_id, paper_blueprint, generation_context, subject_id, insert_figures')
       .eq('id', examId)
       .single();
     if (examError) throw new ExamRequestError(503, 'The exam layout could not be loaded. Please retry.');
@@ -109,15 +116,18 @@ serve(async (req) => {
     // Check if student has already submitted
     const { data: submission, error: submissionError } = await supabase
       .from('exam_submissions')
-      .select('submitted_at, total_score, total_marks, status, is_late, time_taken_seconds, time_remaining_seconds, exam_started_at, marking_started_at, marking_error' +
+      .select('submitted_at, total_score, total_marks, status, is_late, time_taken_seconds, time_remaining_seconds, exam_started_at, marking_started_at, marking_error, marking_method' +
+        (selfMarking === true ? ', self_marks, self_mark_revision' : '') +
         (languageMarks ? ', id' : '') +
         (hasChoices ? ', exam_choice_selection, exam_choice_revision, exam_choice_marking' : ''))
       .eq('exam_id', examId)
       .eq('student_id', answerUserId)
       .maybeSingle<ExamSubmissionRow>();
-    if ((hasChoices || languageMarks) && submissionError) throw new ExamRequestError(503, 'Saved question choices could not be loaded. Please retry.');
-    const choicesFrozen = hasChoices && !isPreview && ['marking', 'marking_failed', 'graded'].includes(submission?.status ?? '');
+    if (submissionError) throw new ExamRequestError(503, 'Saved question choices could not be loaded. Please retry.');
+    const choicesFrozen = hasChoices && !isPreview && ['submitted','marking', 'marking_failed', 'graded'].includes(submission?.status ?? '');
     const snapshot = choicesFrozen ? submission?.exam_choice_marking : null;
+    if (choicesFrozen && submission?.marking_method && !snapshot)
+      throw new ExamRequestError(503, 'The submitted question choices could not be verified.');
     let selectedParentIds = hasChoices ? submission?.exam_choice_selection ?? [] : [];
     const choiceRevision = submission?.exam_choice_revision ?? 0;
     const optionalParents = new Set(choiceSections.flatMap(section => section.parentIds));
@@ -177,11 +187,13 @@ serve(async (req) => {
     }
 
     // Fetch student's existing answers (including table_answers and answer_latex for math input)
-    const { data: existingAnswers } = await supabase
+    const { data: existingAnswers, error: answerError } = await supabase
       .from('student_answers')
       .select('question_id, answer_text, answer_latex, answer_format, score, feedback, is_correct, table_answers, is_flagged')
       .eq('exam_id', examId)
       .eq('student_id', answerUserId);
+
+    if (answerError) throw new ExamRequestError(503, 'Your saved answers could not be loaded. Retry shortly.');
 
     // Robust question number parser
     const parseQuestionNumber = (numStr: string) => {
@@ -229,18 +241,47 @@ serve(async (req) => {
 
     // Preview is a presentation mode, never a permission grant.
     const ownAttempt = answerUserId === user.id;
-    const optionalSitting = hasChoices && !isPreview && ownAttempt && submission?.status !== 'graded';
-    const canRead = !optionalSitting && mayReadSolutions(access, submission?.status);
-    const decorated = await projectResponseQuestions(supabase, 'exam', sortedQuestions, answerUserId, q => canRead && counts(q.id));
-    const responseQuestions = decorated.map(q => ({
-      ...(canRead && counts(q.id) ? q : studentQuestion(q)),
-      ...(choicesFrozen ? {countsTowardsResult:counts(q.id)} : {}),
-      ...(q.response_definition ? {response_definition:q.response_definition,response_resources:q.response_resources,
-        ...(isPreview || (!ownAttempt && !counts(q.id)) ? {} : {response_snapshot:q.response_snapshot}),
-        ...(canRead && q.response_key ? {response_key:q.response_key,response_result:q.response_result} : {})} : {}),
-    }));
+    const permitted = ownAttempt && !isPreview && canSelfMark(access);
+    const self = selfMarking === true;
+    const drawing = drawingCriteria === true;
+    if (self && ownAttempt && !isPreview && ['graded','marking'].includes(submission?.status ?? '')) {
+      return new Response(JSON.stringify({submission:{status:submission?.status}}),
+        {headers:{...corsHeaders,'Content-Type':'application/json'}});
+    }
+    if (self && (!permitted || submission?.marking_method !== 'self' ||
+        !['submitted', 'graded'].includes(submission.status ?? '')))
+      throw new ExamRequestError(403, 'Submit this paper for self-marking before viewing the criteria.');
+    const retryDrawing = submission?.marking_method === 'ai' && (submission.status === 'marking_failed' ||
+      (submission.status === 'marking' && Date.now() - Date.parse(submission.marking_started_at ?? '') >= 300_000));
+    if (drawing && (!permitted || (!retryDrawing && !(submission?.status === 'submitted' && submission.marking_method === 'pending'))))
+      throw new ExamRequestError(403, 'Drawing guidance requires a locked submission.');
+    // Never serve the owner's key as part of their active student sitting.
+    const sitting = !isPreview && ownAttempt && submission?.status !== 'graded';
+    const canRead = self || (!sitting && mayReadSolutions(access, submission?.status));
+    const eligible = (self || drawing) ? sortedQuestions.filter(q => counts(q.id)) : sortedQuestions;
+    const decorated = await projectResponseQuestions(supabase, 'exam', eligible, answerUserId, q => canRead && counts(q.id));
+    const savedById = new Map<string,any>((existingAnswers ?? []).map(a => [a.question_id, a]));
+    const writtenLanguageEvidence = self && languageMarks ? languageAssessment(plan, eligible,
+      new Map((existingAnswers ?? []).map(a => [a.question_id, a.answer_format === MIXED_FORMAT ? markingText(a.answer_text ?? '') : a.answer_text])),
+      new Map((existingAnswers ?? []).map(a => [a.question_id, a.answer_format === MIXED_FORMAT ? null : a.answer_latex])))?.pending : undefined;
+    const responseQuestions = decorated.map(q => {
+      const answer = savedById.get(q.id);
+      const policy = self ? selfPolicy(q, answer, q.response_definition
+        ? {definition:q.response_definition, key:q.response_key} : undefined) : null;
+      const showDrawing = drawing && answer?.answer_text?.startsWith('drawing:') &&
+        detectDrawQuestion(q.question_text, exam?.subject_id, q.question_type).needsDrawingCanvas;
+      return {
+        ...(canRead && counts(q.id) ? q : studentQuestion(q)),
+        ...(policy && {scoreIncrement:policy.scoreIncrement, answerPresent:policy.answerPresent, selfCriteria:selfCriteria(q)}),
+        ...(showDrawing && {correct_answer:q.correct_answer, scoreIncrement:selfPolicy(q,answer).scoreIncrement}),
+        ...(choicesFrozen ? {countsTowardsResult:counts(q.id)} : {}),
+        ...(q.response_definition ? {response_definition:q.response_definition,response_resources:q.response_resources,
+          ...(isPreview || (!ownAttempt && !counts(q.id)) ? {} : {response_snapshot:q.response_snapshot}),
+          ...(canRead && q.response_key ? {response_key:q.response_key,response_result:q.response_result} : {})} : {}),
+      };
+    });
     const safeAnswers = (existingAnswers || [])
-      .filter(answer => ownAttempt || counts(answer.question_id))
+      .filter(answer => (ownAttempt && !self && !drawing) || counts(answer.question_id))
       .map(answer => canRead && counts(answer.question_id) ? answer : {
         ...answer, score: null, feedback: null, is_correct: null,
       });
@@ -257,7 +298,13 @@ serve(async (req) => {
       total_score: canRead ? submission.total_score : null,
       total_marks: canRead ? snapshot?.totalMarks ?? submission.total_marks : null,
     } : null;
-    if (safeSubmission) delete safeSubmission.id;
+    if (safeSubmission) {
+      delete safeSubmission.id;
+      if (!self) {
+        delete safeSubmission.self_marks;
+        delete safeSubmission.self_mark_revision;
+      }
+    }
     if (safeSubmission && hasChoices) {
       delete safeSubmission.exam_choice_selection;
       delete safeSubmission.exam_choice_revision;
@@ -268,6 +315,10 @@ serve(async (req) => {
       paperBlueprint: canRead ? (exam as any)?.paper_blueprint ?? null : stripSolutionData((exam as any)?.paper_blueprint ?? null),
       ...(hasChoices ? { choiceSections, choiceTotalMarks: plan!.totalMarks,
         selectedParentIds: isPreview ? [] : selectedParentIds, choiceRevision: isPreview ? 0 : choiceRevision } : {}),
+      canSelfMark: permitted,
+      ...(self && {insertFigures:Array.isArray(exam?.insert_figures) ? exam.insert_figures : [],
+        selfTotalMarks: snapshot?.totalMarks ?? eligible.reduce((sum,q) => sum + q.marks, 0),
+        ...(languageMarks && {languageMarks, writtenLanguageEvidence})}),
       scoresHidden: !canRead,
       isAssigned: access.isAssigned,
       questions: responseQuestions,
