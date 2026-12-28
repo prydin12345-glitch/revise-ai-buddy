@@ -120,6 +120,27 @@
       "when": 1798212499227,
       "tag": "0016_profile_deletion_closes_build_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798471495056,
+      "tag": "0017_provider_call_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798471520631,
+      "tag": "0018_simulated_credits",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798471533725,
+      "tag": "0019_frozen_exam_marking",
+      "breakpoints": true
     }
   ]
 }

@@ -843,8 +843,11 @@ export type Database = {
           is_late: boolean | null
           last_accessed_at: string | null
           marking_error: string | null
+          marking_method: string | null
           marking_started_at: string | null
           marking_token: string | null
+          self_mark_revision: number
+          self_marks: NonNullable<Json>
           status: string | null
           student_id: string
           submitted_at: string | null
@@ -865,8 +868,11 @@ export type Database = {
           is_late?: boolean | null
           last_accessed_at?: string | null
           marking_error?: string | null
+          marking_method?: string | null
           marking_started_at?: string | null
           marking_token?: string | null
+          self_mark_revision?: number
+          self_marks?: NonNullable<Json>
           status?: string | null
           student_id: string
           submitted_at?: string | null
@@ -886,8 +892,11 @@ export type Database = {
           is_late?: boolean | null
           last_accessed_at?: string | null
           marking_error?: string | null
+          marking_method?: string | null
           marking_started_at?: string | null
           marking_token?: string | null
+          self_mark_revision?: number
+          self_marks?: NonNullable<Json>
           status?: string | null
           student_id?: string
           submitted_at?: string | null
@@ -965,6 +974,101 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      examly_credit_actions: {
+        Row: {
+          action: string
+          action_key: string
+          amount: number
+          charged_at: string | null
+          created_at: string
+          id: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          action_key: string
+          amount: number
+          charged_at?: string | null
+          created_at?: string
+          id?: never
+          user_id: string
+        }
+        Update: {
+          action?: string
+          action_key?: string
+          amount?: number
+          charged_at?: string | null
+          created_at?: string
+          id?: never
+          user_id?: string
+        }
+        Relationships: []
+      }
+      examly_credit_attempts: {
+        Row: {
+          action_id: number
+          attempt_key: string
+          expires_at: string
+          refunded_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          action_id: number
+          attempt_key: string
+          expires_at: string
+          refunded_at?: string | null
+        }
+        Update: {
+          action_id?: number
+          attempt_key?: string
+          expires_at?: string
+          refunded_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "examly_credit_attempts_action_id_fkey"
+            columns: ["action_id"]
+            isOneToOne: false
+            referencedRelation: "examly_credit_actions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      examly_credit_settings: {
+        Row: {
+          allowance: number
+          exam_generation: number
+          exam_marking: number
+          id: boolean
+          practice_generation: number
+          practice_marking: number
+          profile_creation: number
+          tutoring: number
+        }
+        ComputedFields: never
+        Insert: {
+          allowance?: number
+          exam_generation?: number
+          exam_marking?: number
+          id?: boolean
+          practice_generation?: number
+          practice_marking?: number
+          profile_creation?: number
+          tutoring?: number
+        }
+        Update: {
+          allowance?: number
+          exam_generation?: number
+          exam_marking?: number
+          id?: boolean
+          practice_generation?: number
+          practice_marking?: number
+          profile_creation?: number
+          tutoring?: number
+        }
+        Relationships: []
       }
       exams: {
         Row: {
@@ -1810,6 +1914,73 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      provider_call_usage: {
+        Row: {
+          attempt: number | null
+          cached_input_tokens: number | null
+          call_index: number
+          cost_unit: string | null
+          created_at: string
+          duration_ms: number
+          feature: string
+          http_status: number | null
+          id: string
+          input_tokens: number | null
+          operation_id: string | null
+          outcome: string
+          output_tokens: number | null
+          purpose: string | null
+          reported_cost: number | null
+          requested_model: string | null
+          run_id: string
+          served_model: string | null
+          user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          attempt?: number | null
+          cached_input_tokens?: number | null
+          call_index: number
+          cost_unit?: string | null
+          created_at?: string
+          duration_ms: number
+          feature: string
+          http_status?: number | null
+          id?: string
+          input_tokens?: number | null
+          operation_id?: string | null
+          outcome: string
+          output_tokens?: number | null
+          purpose?: string | null
+          reported_cost?: number | null
+          requested_model?: string | null
+          run_id: string
+          served_model?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          attempt?: number | null
+          cached_input_tokens?: number | null
+          call_index?: number
+          cost_unit?: string | null
+          created_at?: string
+          duration_ms?: number
+          feature?: string
+          http_status?: number | null
+          id?: string
+          input_tokens?: number | null
+          operation_id?: string | null
+          outcome?: string
+          output_tokens?: number | null
+          purpose?: string | null
+          reported_cost?: number | null
+          requested_model?: string | null
+          run_id?: string
+          served_model?: string | null
+          user_id?: string | null
+        }
+        Relationships: []
       }
       question_feedback_threads: {
         Row: {
@@ -3534,6 +3705,7 @@ export type Database = {
           exam_started_at: string | null
           id: string | null
           last_accessed_at: string | null
+          marking_method: string | null
           status: string | null
           student_id: string | null
           submitted_at: string | null
@@ -3548,6 +3720,7 @@ export type Database = {
           exam_started_at?: string | null
           id?: string | null
           last_accessed_at?: string | null
+          marking_method?: string | null
           status?: string | null
           student_id?: string | null
           submitted_at?: string | null
@@ -3561,6 +3734,7 @@ export type Database = {
           exam_started_at?: string | null
           id?: string | null
           last_accessed_at?: string | null
+          marking_method?: string | null
           status?: string | null
           student_id?: string | null
           submitted_at?: string | null
@@ -3614,6 +3788,16 @@ export type Database = {
     Functions: {
       acquire_profile_builder_job: {
         Args: { p_owner: string; p_request: string }
+        Returns: Json
+      }
+      begin_exam_submission: {
+        Args: {
+          p_exam_id: string
+          p_expected_choice_revision: number
+          p_method: string
+          p_time_taken: number
+          p_user_id: string
+        }
         Returns: Json
       }
       begin_profile_builder_job_call: {
@@ -3680,6 +3864,19 @@ export type Database = {
           p_revision: number
           p_stage: string
           p_token: string
+        }
+        Returns: Json
+      }
+      complete_exam_submission: {
+        Args: {
+          p_exam_id: string
+          p_is_late: boolean
+          p_language_feedback: string
+          p_language_score: number
+          p_results: Json
+          p_self_revision: number
+          p_token: string
+          p_user_id: string
         }
         Returns: Json
       }
@@ -3758,6 +3955,17 @@ export type Database = {
         Args: { p_exam_id: string; p_selected_parent_ids: string[] }
         Returns: Json
       }
+      examly_credit_action: {
+        Args: {
+          p_action: string
+          p_attempt: string
+          p_key: string
+          p_status: string
+          p_user: string
+        }
+        Returns: undefined
+      }
+      examly_credit_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       fail_exam_marking: {
         Args: { p_exam_id: string; p_token: string; p_user_id: string }
         Returns: undefined
@@ -3931,6 +4139,15 @@ export type Database = {
           p_expected_revision: number
           p_request_id: string
           p_response: Json
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      save_self_marks: {
+        Args: {
+          p_exam_id: string
+          p_marks: Json
+          p_revision: number
           p_user_id: string
         }
         Returns: Json
