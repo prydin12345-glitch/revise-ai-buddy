@@ -94,7 +94,7 @@ function setup(owned: boolean, output: Record<string, unknown>, choice = false, 
     },
   };
   const runtime: any = {
-    client, Request, Response, AbortSignal, TextEncoder, Deno: { env: { get: () => 'test-only' } },
+    client, Request, Response, AbortSignal, TextEncoder, crypto, Deno: { env: { get: () => 'test-only' } },
     console: { log() {}, error() {} },
     fetch: async (_url: string, request: RequestInit) => {
       calls.push(JSON.parse(String(request.body)));
