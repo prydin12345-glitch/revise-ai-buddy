@@ -49,6 +49,7 @@ function Equation(
       el.popoverPolicy = 'off';
       el.setAttribute('aria-label', label);
       el.setAttribute('inputmode', 'none');
+      el.setAttribute('aria-keyshortcuts', 'Alt+ArrowDown');
       el.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || (e.altKey && e.shiftKey && e.code === 'Space')) {
           e.preventDefault();
@@ -101,46 +102,63 @@ type Segment = ReturnType<typeof segment>;
 const parse = (text: string) => readRuns(text).map((r) => segment(r.kind, r.value));
 const isText = (el?: Control): el is HTMLTextAreaElement => el instanceof HTMLTextAreaElement;
 
-// Closing the dock removes the extra scrolling room at the end of the paper.
-// If that happens between pointerdown and click, Submit can move out from
-// under the pointer. Keep the layout until the press finishes. Never delay
-// saving the answer or transferring focus to another editor.
-function useDockPress(open: boolean) {
-  const press = useRef<{ dismiss?: () => void } | null>(null);
+// MathLive can lose focus with no relatedTarget during a press. The dock
+// lives in a portal, so use actual destinations in either DOM subtree.
+// Only listen for the lifetime of this editor's dock.
+function useDockBoundary(
+  open: boolean,
+  root: React.RefObject<HTMLDivElement>,
+  dock: React.RefObject<HTMLDivElement>,
+  dismiss: () => void,
+) {
+  const latest = useRef(dismiss);
+  useLayoutEffect(() => { latest.current = dismiss; });
   useLayoutEffect(() => {
     if (!open) return;
-    let timer: number;
-    const start = (event: PointerEvent) => {
-      const target = event.target;
-      if (
-        target instanceof Element && target.closest('button, a, [role="button"]') &&
-        !target.closest('.answer-editor, .answer-pad')
-      ) press.current = {};
+    let dockPointer: number | null = null;
+    let outsidePointer: number | null = null;
+    let timer: number | undefined;
+    const inside = (event: Event) => {
+      const path = event.composedPath();
+      return (root.current && path.includes(root.current)) || (dock.current && path.includes(dock.current));
     };
-    const finish = () => {
-      const current = press.current;
-      if (!current) return;
+    const start = (event: PointerEvent) => {
       window.clearTimeout(timer);
+      dockPointer = dock.current && event.composedPath().includes(dock.current) ? event.pointerId : null;
+      outsidePointer = inside(event) ? null : event.pointerId;
+    };
+    const finish = (event: PointerEvent) => {
+      if (dockPointer === event.pointerId) dockPointer = null;
+      if (outsidePointer !== event.pointerId) return;
+      // Preserve scroll space through click. Removing it on pointerdown
+      // can move Submit out from under the pointer.
       timer = window.setTimeout(() => {
-        if (press.current !== current) return;
-        press.current = null;
-        current.dismiss?.();
+        outsidePointer = null;
+        latest.current();
       }, 0);
     };
-    document.addEventListener('pointerdown', start, true);
-    document.addEventListener('pointerup', finish, true);
-    document.addEventListener('pointercancel', finish, true);
-    window.addEventListener('blur', finish);
-    return () => {
-      press.current = null;
+    const cancel = () => {
       window.clearTimeout(timer);
-      document.removeEventListener('pointerdown', start, true);
-      document.removeEventListener('pointerup', finish, true);
-      document.removeEventListener('pointercancel', finish, true);
-      window.removeEventListener('blur', finish);
+      outsidePointer = dockPointer = null;
     };
-  }, [open]);
-  return press;
+    const entered = (event: FocusEvent) => {
+      if (dockPointer !== null || inside(event)) return;
+      if (outsidePointer === null || (event.target instanceof Element && event.target.closest('[data-field]'))) {
+        latest.current();
+      }
+    };
+    window.addEventListener('pointerdown', start, true);
+    window.addEventListener('pointerup', finish, true);
+    window.addEventListener('pointercancel', cancel, true);
+    window.addEventListener('focusin', entered, true);
+    return () => {
+      cancel();
+      window.removeEventListener('pointerdown', start, true);
+      window.removeEventListener('pointerup', finish, true);
+      window.removeEventListener('pointercancel', cancel, true);
+      window.removeEventListener('focusin', entered, true);
+    };
+  }, [open, root, dock]);
 }
 
 function Editor(
@@ -154,7 +172,7 @@ function Editor(
   const pending = useRef<{ id: number; offset?: number } | null>(null);
   const active = useRef((runs.find((r) => r.kind === 'math') ?? runs[0]).id);
   const [pad, setPad] = useState<MathfieldElement>();
-  const press = useDockPress(!!pad);
+  const dock = useRef<HTMLDivElement>(null);
   const [notice, setNotice] = useState('');
   const root = useRef<HTMLDivElement>(null);
   const math = () => {
@@ -294,15 +312,36 @@ function Editor(
     if (content) commit(list);
     else update(list);
   };
+  useDockBoundary(!!pad, root, dock, () => {
+    setPad(undefined);
+    if (math()?.value === '') textAt(1, '', false);
+    onBlur?.();
+  });
+  useLayoutEffect(() => {
+    if (!pad) return;
+    return () => {
+      // MathLive sets hasFocus() before its delayed native focus. If the
+      // student already switched or closed the dock, that pending focus
+      // must not reopen it or steal the next field's keystrokes.
+      if (pad.isConnected && pad.hasFocus() && document.activeElement !== pad) {
+        pad.addEventListener('focus', (event) => {
+          const next = event.relatedTarget;
+          pad.blur();
+          if (next instanceof HTMLElement && next.isConnected) next.focus({ preventScroll: true });
+        }, { once: true });
+      }
+    };
+  }, [pad]);
+  const focusTab = () => {
+    dock.current?.querySelector<HTMLButtonElement>('.pad-tabs [aria-pressed=true]')?.focus();
+  };
   const close = () => {
     const el = math();
-    if (el && !el.value) {
-      setPad(undefined);
-      textAt(1, '', false);
+    setPad(undefined);
+    // Focusing a blurred MathLive field here would asynchronously reopen it.
+    if (!el?.value || !el.hasFocus()) {
+      if (el && !el.value) textAt(1, '', false);
       root.current?.querySelector<HTMLButtonElement>('.math-toggle')?.focus({ preventScroll: true });
-    } else {
-      el?.focus();
-      setPad(undefined);
     }
   };
   const paste = (e: ClipboardEvent) => {
@@ -350,18 +389,8 @@ function Editor(
       onPasteCapture={paste}
       onCopyCapture={copy}
       onBlur={(e) => {
-        const next = e.relatedTarget as HTMLElement | null;
-        if (
-          root.current?.contains(next) ||
-          next?.closest?.('[data-pad-for]')?.getAttribute('data-pad-for') === fieldId
-        ) return;
-        if (pending.current) return;
-        const dismiss = () => {
-          setPad(undefined);
-          if (math()?.value === '') textAt(1, '', false);
-        };
-        if (press.current) press.current.dismiss = dismiss;
-        else dismiss();
+        // An open dock owns its dismissal, including null-target blur.
+        if (pad || pending.current || (e.relatedTarget instanceof Node && root.current?.contains(e.relatedTarget))) return;
         onBlur?.();
       }}
     >
@@ -393,6 +422,12 @@ function Editor(
                   onKeyDownCapture={(e) => {
                     const el = math();
                     if (!el) return;
+                    if (pad && e.altKey && e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      focusTab();
+                      return;
+                    }
                     if (e.key === 'Escape') {
                       e.preventDefault();
                       e.stopPropagation();
@@ -476,8 +511,7 @@ function Editor(
             onKeyDown={(e) => {
               if (pad && e.key === 'ArrowDown') {
                 e.preventDefault();
-                document.querySelector<HTMLButtonElement>('.answer-pad .pad-tabs [aria-pressed=true]')
-                  ?.focus();
+                focusTab();
               }
             }}
             onClick={(event) => {
@@ -492,6 +526,7 @@ function Editor(
       </div>
       {pad && (
         <MathPad
+          dock={dock}
           field={pad}
           fieldId={fieldId}
           label={label}

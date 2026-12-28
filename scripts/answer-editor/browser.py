@@ -354,6 +354,254 @@ def external(browser):
 
 
 
+def dock_presses(browser, width, pointer):
+    page = new_page(browser, width=width)
+    editor = field(page, "a:primary")
+    mf = editor.locator("math-field")
+    dock = page.locator(".answer-pad")
+    cdp = page.context.new_cdp_session(page)
+    page.evaluate("""() => {
+      window.pressTrace = [];
+      for (const event of ['pointerdown','blur','focusout','focusin','pointerup','click','input']) {
+        window.addEventListener(event, e => {
+          if (e.target.closest?.('.answer-pad, .answer-editor')) {
+            pressTrace.push([event, e.pointerType, e.relatedTarget?.tagName]);
+          }
+        }, true);
+      }
+      // Stress a real browser focus loss between pointerdown and pointerup.
+      // Do not synthesize a click or call MathLive's insertion API.
+      window.addEventListener('pointerdown', e => {
+        if (window.dropFocus && e.target.closest('.answer-pad')) document.activeElement.blur();
+      }, true);
+    }""")
+    for lose_focus in [False, True]:
+        for existing in ["", "x"]:
+            for key in ["Power", "Fraction", "Letters"]:
+                keys(editor, "Maths keyboard")
+                expect(mf).to_be_focused()
+                equation(editor, "")
+                expect(editor.locator(".answer-surface")).to_have_count(1)
+                expect(editor.locator(".answer-notice")).to_be_empty()
+                if existing:
+                    page.keyboard.type(existing)
+                page.evaluate("loss => { window.dropFocus = loss; pressTrace.length = 0 }", lose_focus)
+                button = dock.get_by_role("button", name=key, exact=True)
+                if pointer == "touch":
+                    button.tap()
+                elif pointer == "pen" or lose_focus:
+                    button.scroll_into_view_if_needed()
+                    box = button.bounding_box()
+                    x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
+                    if pointer == "pen":
+                        for event in ["mousePressed", "mouseReleased"]:
+                            cdp.send("Input.dispatchMouseEvent", dict(type=event, x=x, y=y, button="left",
+                                                                      clickCount=1, pointerType="pen"))
+                    else:
+                        page.mouse.click(x, y, delay=60)
+                else:
+                    button.click()
+                trace = page.evaluate("pressTrace")
+                events = [event for event, device, target in trace]
+                assert trace[events.index("pointerdown")][:2] == ["pointerdown", pointer], trace
+                assert events.index("pointerup") < events.index("click"), trace
+                if lose_focus:
+                    assert events.index("blur") < events.index("pointerup") and ["blur", None, None] in trace, trace
+                expect(dock).to_have_attribute("data-pad-for", "a:primary")
+                if key == "Letters":
+                    expect(dock.locator(".pad-keys")).to_have_attribute("data-category", "Letters")
+                    keys(editor, "h")
+                    equation(editor, existing + "h")
+                elif key == "Power":
+                    if not existing:
+                        keys(editor, "2", "Next slot")
+                    keys(editor, "3")
+                    equation(editor, (existing or "2") + "^3")
+                else:
+                    keys(editor, "1", "Next slot", "2")
+                    equation(editor, existing + r"\frac12")
+                expect(mf).to_be_focused()
+                assert mf.evaluate("(el) => el.getBoundingClientRect().bottom <= document.querySelector('.answer-pad').getBoundingClientRect().top")
+                page.keyboard.press("Control+a")
+                page.keyboard.press("Backspace")
+                equation(editor, "")
+                keys(editor, "Hide keyboard")
+                expect(dock).to_have_count(0)
+                expect(editor.locator(".answer-notice")).to_be_empty()
+    if pointer == "mouse":
+        # Switch before MathLive's deferred native focus from the first key.
+        final = field(page, "a:final")
+        keys(editor, "Maths keyboard")
+        expect(mf).to_be_focused()
+        final.locator(".math-toggle").scroll_into_view_if_needed()
+        first = dock.get_by_role("button", name="7", exact=True).bounding_box()
+        switch = final.locator(".math-toggle").bounding_box()
+        for box in [first, switch]:
+            page.mouse.click(box["x"] + box["width"]/2, box["y"] + box["height"]/2)
+        expect(final.locator("math-field")).to_be_focused()
+        page.keyboard.type("9")
+        equation(editor, "7")
+        equation(final, "9")
+        keys(final, "Hide keyboard")
+        keys(editor, "Maths keyboard")
+        expect(mf).to_be_focused()
+        page.keyboard.press("Control+a")
+        page.keyboard.press("Backspace")
+        equation(editor, "")
+        keys(editor, "Hide keyboard")
+    # Boundary commands should never tab to another field.
+    keys(editor, "Maths keyboard", "Prev slot", "Left", "Right", "Next slot", "Exit structure", "1")
+    equation(editor, "1")
+    other = field(page, "b:final")
+    keys(other, "Maths keyboard", "2")
+    expect(dock).to_have_count(1)
+    equation(other, "2")
+    equation(editor, "1")
+    expect(other.locator("math-field")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(dock).to_have_count(0)
+    keys(other, "Maths keyboard")
+    expect(dock).to_be_visible()
+    page.locator("article").first.click(position={"x": 6, "y": 8})
+    expect(dock).to_have_count(0)
+    page.close()
+    print("PASS", width, pointer, "Power / Fraction / Letters, normal and null blur, empty and existing, navigation")
+
+
+def physical_navigation(browser):
+    page = new_page(browser)
+    editor = field(page, "a:primary")
+    toggle = editor.get_by_role("button", name="Maths keyboard")
+    editor.locator("textarea").focus()
+    page.keyboard.press("Tab")
+    expect(toggle).to_be_focused()
+    page.keyboard.press("Enter")
+    mf = editor.locator("math-field")
+    expect(mf).to_be_focused()
+    page.keyboard.type("x")
+    equation(editor, "x")
+    page.keyboard.press("Alt+ArrowDown")
+    dock = page.locator(".answer-pad")
+    expect(dock.get_by_role("button", name="Basic", exact=True)).to_be_focused()
+    page.keyboard.press("Tab")
+    page.keyboard.press("Space")
+    expect(dock.locator(".pad-keys")).to_have_attribute("data-category", "Functions")
+    for _ in range(24):
+        if page.evaluate("document.activeElement?.getAttribute('aria-label') === 'sin'"):
+            break
+        page.keyboard.press("Tab")
+    expect(dock.get_by_role("button", name="sin", exact=True)).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(mf).to_be_focused()
+    page.keyboard.type("t")
+    equation(editor, r"x\sin\left(t\right)")
+    page.keyboard.press("Escape")
+    expect(dock).to_have_count(0)
+    page.close()
+    print("PASS physical keyboard only, Tab, category and key activation, Escape")
+
+
+def key_library(browser):
+    page = new_page(browser)
+    editor = field(page, "a:primary")
+    keys(editor, "Maths keyboard")
+    el = editor.locator("math-field")
+    dock = page.locator(".answer-pad")
+    expect(el).to_be_focused()
+    categories = dock.locator(".pad-tabs button").all_text_contents()
+    count = 0
+    assert "Letters" in categories and len(categories) >= 7
+    for index, category in enumerate(categories + ["Letters"]):
+        keys(editor, category)
+        if index == len(categories):
+            keys(editor, "Uppercase letters")
+        grid = dock.locator(".pad-keys")
+        expect(grid).to_have_attribute("data-category", category)
+        for key in grid.locator("button").all():
+            name = key.get_attribute("aria-label")
+            if name == "Uppercase letters":
+                continue
+            # Real clicks in each tab. Reset the fixture between independent symbols.
+            el.evaluate("el=>{el.setValue(''); el.position=-1}")
+            matrix = name.startswith(("Add ", "Remove "))
+            if matrix:
+                keys(editor, "Matrix")
+            key.click()
+            expect(dock).to_have_count(1)
+            text = el.evaluate("el=>el.value")
+            assert text and "#" not in text and not el.evaluate("el=>el.errors.length"), (category, name, text)
+            if matrix:
+                rows = text.split(r"\\")
+                assert len(rows) == {"Add row": 3, "Remove row": 1}.get(name, 2), (name, text)
+                columns = {"Add column": 3, "Remove column": 1}.get(name, 2)
+                assert all(row.count("&") == columns - 1 for row in rows), (name, text)
+                if name.startswith("Add "):
+                    keys(editor, "Basic", "7", "Vectors")
+                    assert "7" in el.evaluate("el=>el.value")
+            count += 1
+    print("PASS real button clicks across", len(categories), "categories and", count, "keys")
+    page.close()
+
+
+def graph_equations(browser, practice):
+    page = new_page(browser, "?fixture=graph" + ("#practice" if practice else ""), 393 if practice else 820)
+    c, d = [field(page, "a:transformation:" + part) for part in ["c", "d"]]
+    expect(page.locator('[data-field^="a:transformation:"]')).to_have_count(2)
+    expect(page.locator("input[placeholder='Enter your answer...']").first).to_be_visible()
+    expect(page.locator('input[type="number"]').first).to_be_visible()
+    keys(c, "Maths keyboard", "x", "Power", "2", "Hide keyboard")
+    equation(c, "x^2")
+    def saved(text):
+        raw = ("JSON.parse(localStorage.progress||'{}').session_data?.draft_answers?.a?.text"
+               if practice else "JSON.parse(localStorage.rows||'{}').a?.answer_text")
+        page.wait_for_function("value => " + raw + " === value", arg=text)
+    payload = {"_type": "graph_transformation", "version": 1, "partAnswers": {"c": {"textAnswer": r"\(x^2\)"}}}
+    saved(json.dumps(payload, separators=(",", ":")))
+    page.evaluate("sessionStorage.clear()")
+    page.reload()
+    equation(c, "x^2")
+    keys(d, "Maths keyboard", "x", "Greater or equal", "0", "Hide keyboard")
+    equation(c, "x^2")
+    bound = d.locator("math-field").evaluate("el=>el.value")
+    assert re.fullmatch(r"x\\geq?\s*0", bound), bound
+    payload["partAnswers"]["d"] = {"textAnswer": r"\(" + bound + r"\)"}
+    saved(json.dumps(payload, separators=(",", ":")))
+    if practice:
+        page.get_by_role("button", name="Submit answer").click()
+        page.wait_for_function("()=>!!localStorage.calls")
+        calls = json.loads(page.evaluate("localStorage.calls"))
+        assert len(calls) == 1 and json.loads(calls[0]["answerText"]) == payload and not calls[0].get("answerFormat")
+        page.reload()
+        expect(c.locator(".katex annotation")).to_have_text("x^2")
+        expect(d.locator(".katex annotation")).to_have_text(bound)
+    else:
+        page.get_by_role("button", name="Submit exam", exact=True).first.click()
+        expect(page.get_by_role("heading", name="Review your answers")).to_be_visible()
+        expect(page.locator(".katex annotation")).to_have_count(2)
+        page.get_by_role("button", name="Ready to submit").click()
+        page.get_by_role("button", name="Choose AI marking", exact=True).click()
+        page.wait_for_function("()=>!!localStorage.submitted")
+        assert json.loads(json.loads(page.evaluate("localStorage.rows"))["a"]["answer_text"]) == payload
+        expect(page.locator(".katex annotation")).to_have_count(2)
+        assert "x^2" in page.locator(".katex annotation").all_text_contents()
+    print("PASS legacy graph equations, autosave, resume, separate parts and review", "practice" if practice else "exam")
+    page.close()
+
+
+def graph_interpretation(browser):
+    page = new_page(browser, "?fixture=interpretation#practice")
+    editor = field(page, "a:interpretation:line")
+    expect(editor).to_be_visible()
+    expect(page.locator(".math-toggle")).to_have_count(1)
+    expect(page.get_by_role("radio")).to_have_count(2)
+    expect(page.locator("input[inputmode=decimal]")).to_have_count(1)
+    expect(page.locator('input[placeholder="Enter your answer"]')).to_have_count(2)
+    keys(editor, "Maths keyboard", "y", "=", "x", "Hide keyboard")
+    equation(editor, "y=x")
+    page.close()
+    print("PASS graph interpretation equation alongside numeric, description and multiple choice")
+
+
 def editing(browser):
     page = new_page(browser)
     a, b = field(page, "a:primary"), field(page, "b:primary")
@@ -497,6 +745,13 @@ def screenshots(browser):
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"),args=["--no-sandbox"])
     try:
+        for width, pointer in [(1200, "mouse"), (393, "touch"), (820, "pen")]:
+            dock_presses(browser, width, pointer)
+        physical_navigation(browser)
+        key_library(browser)
+        graph_equations(browser, False)
+        graph_equations(browser, True)
+        graph_interpretation(browser)
         editing(browser)
         responsive_dock(browser)
         screenshots(browser)

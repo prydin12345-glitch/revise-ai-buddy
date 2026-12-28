@@ -36,6 +36,7 @@ import {
   FrequencyPolygonChart, isFrequencyPolygonQuestion,
   ClimateChart, isClimateChartQuestion,
 } from "@/components/graph";
+import { FrozenAnswer } from "@/components/exam/FrozenAnswer";
 import { parseGraphQuestionData } from "@/components/graph/types";
 import { getChartData, getCorrectChartData } from "@/utils/chartData";
 import { AssessmentPhysicsFigure } from "@/components/physics/AssessmentPhysicsFigure";
@@ -975,6 +976,9 @@ const ExamReview = () => {
                           try {
                             const parsed = JSON.parse(answer.answer_text);
                             if (parsed._type === 'table_grid') return null;
+                            if (parsed._type === 'graph_transformation' || parsed._type === 'graph_interpretation') {
+                              return <FrozenAnswer question={question} answer={answer} />;
+                            }
                             if (parsed.workingOut || parsed.finalAnswer) {
                               return (
                                 <>

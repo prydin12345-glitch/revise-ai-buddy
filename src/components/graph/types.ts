@@ -439,6 +439,7 @@ export interface GraphTransformationResponse {
     // For sketch parts
     sketchPoints?: GraphPoint[];
     sketchCurve?: DrawingPath[];
+    sketchSegments?: LineSegment[];
     // For other answer types
     textAnswer?: string;
     numericAnswer?: number;

@@ -1,3 +1,4 @@
+import { transformationParts, graphExpressions } from '@/lib/graph-answers';
 import { incompleteAnswer } from "@/components/answer/expressionStatus";
 import { useCreditActivity } from "@/hooks/useCreditSummary";
 import { CreditQuote } from "@/components/CreditQuote";
@@ -1700,6 +1701,9 @@ const TakePracticeQuiz = () => {
     const answer = userAnswers[q.id];
     if (answer?.submitted) return false;
     const draft = structuredDrafts.get(q.id)?.response;
+    const graph = answer?.answer?.startsWith('{') && parseGraphResponse(answer.answer);
+    if (graph && graph._type === 'graph_transformation') return incompleteAnswer(...graphExpressions(graph.partAnswers));
+    if (graph && graph._type === 'graph_interpretation') return incompleteAnswer(...graphExpressions({}, graph.answers));
     return draft?.kind === 'text' ? incompleteAnswer(draft.value.text, draft.value.working)
       : incompleteAnswer(answer?.answer, answer?.finalAnswer);
   }) : [];
@@ -2124,19 +2128,20 @@ const TakePracticeQuiz = () => {
                     
                     // Render graph transformation (multi-part sketch)
                     if (isGraphTransformation && graphData?.transformationConfig) {
+                      const parts = transformationParts(currentAnswer.answer);
                       return (
                         <div className="space-y-4">
                           <GraphTransformationQuestion
+                            questionId={currentQuestion.id}
                             config={graphData.transformationConfig as any}
-                            answers={(currentAnswer as any).transformationAnswers || {}}
+                            answers={parts}
                             onAnswerChange={(partId, partAnswer) => {
-                              const merged = { ...((currentAnswer as any).transformationAnswers || {}), [partId]: partAnswer };
-                              const serialized = serializeGraphTransformationResponse(merged as any);
+                              const merged = { ...parts, [partId]: partAnswer };
+                              const serialized = serializeGraphTransformationResponse(merged);
                               const newAnswer = {
                                 ...currentAnswer,
                                 answer: serialized,
-                                transformationAnswers: merged,
-                              } as any;
+                              };
                               setUserAnswers({ ...userAnswers, [currentQuestion.id]: newAnswer });
                               debouncedSave(currentQuestion.id, { answer: serialized });
                             }}
@@ -2182,6 +2187,7 @@ const TakePracticeQuiz = () => {
                       return (
                         <div className="space-y-4">
                           <GraphInterpretationQuestion
+                            questionId={currentQuestion.id}
                             config={config}
                             fields={fields}
                             answers={currentAnswer.graphInterpretationAnswers || {}}

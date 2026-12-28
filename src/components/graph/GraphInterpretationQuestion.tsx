@@ -2,6 +2,8 @@
 // Renders a pre-generated graph with answer inputs (numeric, text, MCQ, T/F)
 
 import { useMemo } from 'react';
+import { AnswerField } from '@/components/answer/AnswerField';
+import { asksForGraphExpression } from '../../../supabase/functions/_shared/graph-answer-text';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -14,6 +16,7 @@ import type {
 } from './types';
 
 interface GraphInterpretationQuestionProps {
+  questionId: string;
   config: GraphInterpretationConfig;
   fields: GraphInterpretationField[];
   answers: Record<string, string | number | boolean>;
@@ -38,6 +41,7 @@ const statusTextClasses = {
 };
 
 export function GraphInterpretationQuestion({
+  questionId,
   config,
   fields,
   answers,
@@ -134,7 +138,19 @@ export function GraphInterpretationQuestion({
               {field.marks && <span className="text-muted-foreground ml-1">({field.marks} mark{field.marks > 1 ? 's' : ''})</span>}
             </Label>
             <div className="flex items-center gap-2">
-              <Input
+              {asksForGraphExpression(field.question) ? (
+                <div className="min-w-0 flex-1">
+                  <AnswerField
+                    fieldId={questionId + ':interpretation:' + field.id}
+                    label={field.question}
+                    rows={1}
+                    value={String(currentValue ?? '')}
+                    onChange={value => handleFieldChange(field.id, value)}
+                    disabled={readOnly}
+                    placeholder={getPlaceholder(field)}
+                  />
+                </div>
+              ) : <Input
                 type="text"
                 value={typeof currentValue === 'boolean' ? '' : String(currentValue ?? '')}
                 onChange={(e) => handleFieldChange(field.id, e.target.value)}
@@ -144,7 +160,7 @@ export function GraphInterpretationQuestion({
                   status && statusTextClasses[status]
                 )}
                 placeholder={getPlaceholder(field)}
-              />
+              />}
               {showCorrectAnswers && status && markingResult && (
                 <span className={cn('text-sm font-medium', statusTextClasses[status])}>
                   {status === 'correct' ? '✓' : status === 'missed' ? '—' : '✗'}

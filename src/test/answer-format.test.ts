@@ -153,3 +153,18 @@ it('keeps an unresolved subject usable as prose when the catalogue is offline', 
   const offline = async () => { throw new Error('Offline'); };
   expect(await resolvePracticeSubjectName({ subject_id: subjectId }, offline)).toBe('');
 });
+
+it('keeps graph expressions in the original JSON contract and ignores emptied parts', () => {
+  const graph = (textAnswer: string) => ({ transformationAnswers: { c: { textAnswer } } });
+  const practice = (text: string) => ({
+    answer: JSON.stringify({ _type: 'graph_transformation', version: 1, partAnswers: graph(text).transformationAnswers }),
+  });
+  expect(legacyDraftHasAnswer({ version: 1, graph: graph('') })).toBe(false);
+  expect(hasPracticeAnswer(practice(''))).toBe(false);
+  expect(legacyDraftHasAnswer({ version: 1, graph: { transformationAnswers: { a: { numericAnswer: 0 } } } })).toBe(true);
+  expect(legacyDraftHasAnswer({ version: 1, graph: { transformationAnswers: { b: { sketchPoints: [{ x: 0, y: 0 }] } } } })).toBe(true);
+  expect(legacyDraftHasAnswer({ version: 1, graph: { graphInterpretationAnswers: { a: false } } })).toBe(true);
+  const response = practice(equation('x^{2}'));
+  expect(hasPracticeAnswer(response)).toBe(true);
+  expect(practiceSubmission(response)).toEqual({ answerText: response.answer, workingOut: '' });
+});

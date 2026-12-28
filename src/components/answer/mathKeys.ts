@@ -137,7 +137,15 @@ export function pressKey(field: MathfieldElement, value: string) {
   field.focus();
   if (value.startsWith(':') && value.length > 1) {
     if (/^:(add|remove)/.test(value) && !insideMatrix(field)) return;
-    field.executeCommand(value.slice(1) as Parameters<typeof field.executeCommand>[0] & string);
+    // MathLive normally tabs to a different control after the last slot.
+    // Explicit dock navigation stays local. Physical Tab still works normally.
+    const stay = (event: Event) => event.preventDefault();
+    field.addEventListener('move-out', stay);
+    try {
+      field.executeCommand(value.slice(1) as Parameters<typeof field.executeCommand>[0] & string);
+    } finally {
+      field.removeEventListener('move-out', stay);
+    }
     return;
   }
   const selected = field.selectionIsCollapsed ? '' : field.getValue(field.selection, 'latex');

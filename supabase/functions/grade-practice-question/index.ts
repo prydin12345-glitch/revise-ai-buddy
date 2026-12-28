@@ -1,5 +1,6 @@
 import { providerFetch } from "../_shared/provider-usage.ts";
 import { StudentCredits } from "../_shared/student-credits.ts";
+import { richGraphMatch } from '../_shared/graph-answer-text.ts';
 import { MIXED_FORMAT, assessedWork, mathResponseInstructions, singleLatex } from '../_shared/math-response.ts';
 import { markingLabels, profileLanguage, profileMarkingFetch } from '../_shared/profile-language.ts';
 import {paperPlanForAttempt} from '../_shared/course-selection.ts';
@@ -330,6 +331,9 @@ serve(async (req) => {
                     }
                   }
                 }
+              } else if (field.type === 'text' && typeof studentVal === 'string' && studentVal.includes('\\(')) {
+                // A matching number inside a different equation is not an exact match.
+                isCorrect = richGraphMatch(studentVal, [correctVal, ...field.synonyms ?? [], ...field.acceptedFormats ?? []]) === true;
               } else if (field.type === 'text') {
                 // TEXT MATCHING with synonyms (like table questions)
                 const normalized = normalizeText(studentVal);
@@ -490,7 +494,8 @@ serve(async (req) => {
                 const st = String(ans.textAnswer ?? '').toLowerCase().trim();
                 const ct = String(correct.textAnswer ?? correct.setAnswer ?? '').toLowerCase().trim();
                 const alts: string[] = (correct.alternatives || []).map((a: string) => String(a).toLowerCase().trim());
-                const ok = !!st && (st === ct || alts.includes(st));
+                const ok = richGraphMatch(ans.textAnswer, [correct.textAnswer ?? correct.setAnswer, ...correct.alternatives ?? []])
+                  ?? (!!st && (st === ct || alts.includes(st)));
                 earned = ok ? partMarks : 0;
                 feedback = `Part (${partId}): ${ok ? 'correct' : `expected ${ct}`}`;
               }

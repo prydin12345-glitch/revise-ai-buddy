@@ -1,4 +1,4 @@
-import { type CSSProperties, memo, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, memo, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { MathfieldElement } from 'mathlive';
 import katex from 'katex';
@@ -71,6 +71,7 @@ const Face = memo(function Face({ value }: { value: string }) {
 });
 
 type Props = {
+  dock: React.RefObject<HTMLDivElement>;
   field: MathfieldElement;
   fieldId: string;
   label: string;
@@ -78,10 +79,9 @@ type Props = {
   typeText: () => void;
 };
 
-export function MathPad({ field, fieldId, label, close, typeText }: Props) {
+export function MathPad({ dock, field, fieldId, label, close, typeText }: Props) {
   const [tab, setTab] = useState('Basic');
   const [upper, setUpper] = useState(false);
-  const dock = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     let frame = 0;
     const reveal = () => {
@@ -116,7 +116,7 @@ export function MathPad({ field, fieldId, label, close, typeText }: Props) {
       field.removeEventListener('selection-change', reveal);
       window.visualViewport?.removeEventListener('resize', reveal);
     };
-  }, [field]);
+  }, [field, dock]);
 
   const keys = tab === 'Letters' ? alphabet(upper) : layout[tab];
   return createPortal(
@@ -126,7 +126,8 @@ export function MathPad({ field, fieldId, label, close, typeText }: Props) {
       data-pad-for={fieldId}
       role='group'
       aria-label='Maths keyboard'
-      onPointerDown={(e) => e.preventDefault()}
+      onPointerDownCapture={(e) => e.preventDefault()}
+      onMouseDownCapture={(e) => e.preventDefault()}
       onKeyDown={(event) => {
         if (event.key === 'Escape') close();
       }}
@@ -141,6 +142,7 @@ export function MathPad({ field, fieldId, label, close, typeText }: Props) {
                 key={t}
                 aria-pressed={tab === t}
                 onClick={(event) => {
+                  if (event.detail && !field.hasFocus()) field.focus();
                   setTab(t);
                   event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
                 }}
