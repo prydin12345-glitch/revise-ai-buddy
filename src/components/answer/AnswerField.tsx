@@ -1,12 +1,8 @@
 import { type ClipboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MathfieldElement } from 'mathlive';
-import { Sigma, Type } from 'lucide-react';
-import {
-  equationIsIncomplete,
-  readRuns,
-  type Run,
-  writeRuns,
-} from '../../../supabase/functions/_shared/math-response';
+import { Keyboard } from 'lucide-react';
+import { readRuns, type Run, writeRuns } from '../../../supabase/functions/_shared/math-response';
+import { emptyTemplate, unfinished } from './expressionStatus';
 import { MathPad } from './MathPad';
 import { AnswerView } from './SavedAnswer';
 import { clipboardEquation } from './mathClipboard';
@@ -22,6 +18,7 @@ type Props = {
   placeholder?: string;
   onBlur?: () => void;
   disabled?: boolean;
+  maths?: boolean;
   rows?: number;
   maxLength?: number;
 };
@@ -34,7 +31,7 @@ function Equation(
     register: (el: Control | null) => void;
   },
 ) {
-  const host = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLSpanElement>(null);
   const mf = useRef<MathfieldElement>();
   const latest = useRef({ value, onChange, register });
   latest.current = { value, onChange, register };
@@ -90,7 +87,7 @@ function Equation(
       </label>
     );
   }
-  return <div ref={host} />;
+  return <span className='math-inline' ref={host} />;
 }
 
 /** Keep focus and selection local to one exact question and role. Each equation
@@ -98,116 +95,227 @@ function Equation(
 export function AnswerField({ fieldId, ...props }: Props) {
   return <Editor key={fieldId} fieldId={fieldId} {...props} />;
 }
+let nextId = 0;
+const segment = (kind: Run['kind'], value = '') => ({ kind, value, id: ++nextId });
+type Segment = ReturnType<typeof segment>;
+const parse = (text: string) => readRuns(text).map((r) => segment(r.kind, r.value));
+const isText = (el?: Control): el is HTMLTextAreaElement => el instanceof HTMLTextAreaElement;
+
+// Closing the dock removes the extra scrolling room at the end of the paper.
+// If that happens between pointerdown and click, Submit can move out from
+// under the pointer. Keep the layout until the press finishes. Never delay
+// saving the answer or transferring focus to another editor.
+function useDockPress(open: boolean) {
+  const press = useRef<{ dismiss?: () => void } | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    let timer: number;
+    const start = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element && target.closest('button, a, [role="button"]') &&
+        !target.closest('.answer-editor, .answer-pad')
+      ) press.current = {};
+    };
+    const finish = () => {
+      const current = press.current;
+      if (!current) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (press.current !== current) return;
+        press.current = null;
+        current.dismiss?.();
+      }, 0);
+    };
+    document.addEventListener('pointerdown', start, true);
+    document.addEventListener('pointerup', finish, true);
+    document.addEventListener('pointercancel', finish, true);
+    window.addEventListener('blur', finish);
+    return () => {
+      press.current = null;
+      window.clearTimeout(timer);
+      document.removeEventListener('pointerdown', start, true);
+      document.removeEventListener('pointerup', finish, true);
+      document.removeEventListener('pointercancel', finish, true);
+      window.removeEventListener('blur', finish);
+    };
+  }, [open]);
+  return press;
+}
+
 function Editor(
-  { fieldId, label, value, onChange, onBlur, placeholder, disabled, rows = 3, maxLength }: Props,
+  { fieldId, label, value, onChange, onBlur, placeholder, disabled, rows = 3, maxLength, maths = true }:
+    Props,
 ) {
-  const [runs, setRuns] = useState(() => readRuns(value));
+  const [runs, setRuns] = useState(() => parse(value));
   const current = useRef(runs);
   const sent = useRef(value);
   const controls = useRef(new Map<number, Control>());
-  const pending = useRef<number | null>(null);
-  const [index, setIndex] = useState(0);
-  const [open, setOpen] = useState(false);
-  const [ready, setReady] = useState<MathfieldElement>();
+  const pending = useRef<{ id: number; offset?: number } | null>(null);
+  const active = useRef((runs.find((r) => r.kind === 'math') ?? runs[0]).id);
+  const [pad, setPad] = useState<MathfieldElement>();
+  const press = useDockPress(!!pad);
   const [notice, setNotice] = useState('');
-  const active = () => controls.current.get(index);
+  const root = useRef<HTMLDivElement>(null);
   const math = () => {
-    const c = active();
-    return c instanceof HTMLTextAreaElement ? undefined : c;
+    const el = controls.current.get(active.current);
+    return !isText(el) ? el : undefined;
   };
-  const focus = (i: number) => {
-    const field = controls.current.get(i);
-    if (field) {
+  const update = (next: Segment[]) => {
+    current.current = next;
+    setRuns(next);
+  };
+  const commit = (next: Segment[]) => {
+    // Empty insertion points are local UI. Never save a new equation on focus.
+    const raw = writeRuns(
+      next.filter((r) => r.value !== '' && !(r.kind === 'math' && emptyTemplate(r.value))),
+    );
+    if (maxLength && raw.length > maxLength) {
+      setNotice('Answer length limit reached.');
+      const old = current.current.find((r) => r.id === active.current);
+      if (old) math()?.setValue(old.value, { silenceNotifications: true });
       pending.current = null;
-      field.focus({ preventScroll: true });
-      requestAnimationFrame(() => field.scrollIntoView?.({ block: 'nearest' }));
+      return;
+    }
+    update(next);
+    setNotice('');
+    if (raw !== sent.current) {
+      sent.current = raw;
+      onChange(raw);
     }
   };
-  const register = (i: number, el: Control | null) => {
-    if (!el) controls.current.delete(i);
-    else {
-      controls.current.set(i, el);
-      if (!(el instanceof HTMLTextAreaElement)) setReady(el);
-      if (pending.current === i) focus(i);
+  const change = (id: number, v: string) =>
+    commit(current.current.map((r) => r.id === id ? { ...r, value: v } : r));
+
+  const focusPending = () => {
+    const target = pending.current;
+    if (!target) return;
+    const el = controls.current.get(target.id);
+    if (!el) return;
+    pending.current = null;
+    // A slow MathLive import must not take focus back from a different answer.
+    const focused = document.activeElement?.closest('[data-field]');
+    if (focused && focused !== root.current && !isText(el)) return;
+    active.current = target.id;
+    el.focus({ preventScroll: true });
+    if (isText(el)) {
+      const offset = target.offset ?? el.value.length;
+      el.setSelectionRange(offset, offset);
+      setPad(undefined);
+      requestAnimationFrame(() => el.scrollIntoView?.({ block: 'nearest' }));
+    } else {
+      if (target.offset !== undefined) el.position = target.offset;
+      setPad(el);
     }
+  };
+  const register = (id: number, el: Control | null) => {
+    if (!el) controls.current.delete(id);
+    else {
+      controls.current.set(id, el);
+      if (!isText(el) && pending.current?.id === id) focusPending();
+    }
+  };
+  const focus = (id: number, offset?: number) => {
+    pending.current = { id, offset };
+    focusPending();
   };
   useLayoutEffect(() => {
     if (value === sent.current) return;
     sent.current = value;
-    current.current = readRuns(value);
-    setRuns(current.current);
-    setIndex(0);
-    setOpen(false);
+    const next = parse(value);
+    pending.current = null;
+    active.current = (next.find((r) => r.kind === 'math') ?? next[0]).id;
+    setPad(undefined);
+    update(next);
   }, [value]);
+  useLayoutEffect(focusPending, [runs]);
   useLayoutEffect(() => {
-    if (pending.current !== null) focus(pending.current);
-  }, [runs]);
-  useEffect(() => {
-    if (!open || !ready) return;
-    // Keep the active expression and as much of its dock as fits in view.
-    const block = ready.parentElement?.parentElement;
-    if (block && block.offsetHeight < window.innerHeight - 150) block.scrollIntoView?.({ block: 'nearest' });
-  }, [ready, open]);
-  const commit = (next: Run[]) => {
-    const raw = writeRuns(next);
-    if (maxLength && raw.length > maxLength) {
-      setNotice('Answer length limit reached.');
-      const el = math();
-      if (el) el.setValue(current.current[index].value, { silenceNotifications: true });
+    if (disabled) {
+      setPad(undefined);
+      pending.current = null;
+    }
+  }, [disabled]);
+
+  const insertMath = (content = '') => {
+    const list = [...current.current];
+    const index = list.findIndex((r) => r.id === active.current);
+    const run = list[index];
+    if (!run || pending.current) return;
+    if (run.kind === 'math') {
+      focus(run.id);
+      if (content) math()?.insert(content, { format: 'latex', selectionMode: 'after' });
       return;
     }
-    current.current = next;
-    setRuns(next);
-    sent.current = raw;
-    setNotice('');
-    onChange(raw);
+    const area = controls.current.get(run.id);
+    const at = isText(area) ? area.selectionStart : run.value.length;
+    const end = content && isText(area) ? area.selectionEnd : at;
+    // Reuse an adjacent expression at a text boundary. A paste replacing
+    // prose is an edit, while merely opening the keyboard never deletes text.
+    const previous = list[index - 1], following = list[index + 1];
+    if (!content && at === 0 && previous?.kind === 'math') return focus(previous.id, -1);
+    if (!content && at === run.value.length && following?.kind === 'math') return focus(following.id, 0);
+    const expr = segment('math', content);
+    const before = run.value.slice(0, at);
+    const after = run.value.slice(end);
+    const parts = [segment('text', before), expr, segment('text', after)];
+    list.splice(index, 1, ...parts);
+    pending.current = { id: expr.id, offset: -1 };
+    if (content) commit(list);
+    else update(list);
   };
-  const change = (i: number, v: string) =>
-    commit(current.current.map((r, j) => i === j ? { ...r, value: v } : r));
-  const add = (kind: Run['kind'], content = '') => {
-    const next = [...current.current];
-    const run = next[index];
-    const field = active();
-    let target = index;
-    if (run.kind === kind) {
-      focus(index);
-      if (kind === 'math' && content) math()?.insert(content, { format: 'latex', selectionMode: 'after' });
-    } else if (kind === 'math') {
-      const text = field instanceof HTMLTextAreaElement ? field : null;
-      const before = run.value.slice(0, text?.selectionStart ?? run.value.length);
-      const after = run.value.slice(text?.selectionEnd ?? run.value.length);
-      const parts: Run[] = [{ kind, value: content }];
-      if (before) {
-        parts.unshift({ kind: 'text', value: before });
-        target++;
+
+  const textAt = (side: 1 | -1, content = '', resume = true) => {
+    const list = [...current.current];
+    const index = list.findIndex((r) => r.id === active.current);
+    if (index < 0) return;
+    if (!list[index].value) {
+      const before = list[index - 1]?.kind === 'text' ? list[index - 1].value : '';
+      const after = list[index + 1]?.kind === 'text' ? list[index + 1].value : '';
+      const target = segment('text', before + content + after);
+      const from = list[index - 1]?.kind === 'text' ? index - 1 : index;
+      list.splice(from, index - from + 1 + Number(list[index + 1]?.kind === 'text'), target);
+      if (resume) pending.current = { id: target.id, offset: before.length + content.length };
+      else {
+        active.current = target.id;
+        requestAnimationFrame(() => {
+          const input = controls.current.get(target.id);
+          if (isText(input) && document.activeElement !== input) {
+            input.setSelectionRange(before.length, before.length);
+          }
+        });
       }
-      if (after) parts.push({ kind: 'text', value: after });
-      next.splice(index, 1, ...parts);
     } else {
-      if (run.value) target++;
-      else next.splice(index, 1);
-      if (next[target]?.kind !== 'text') next.splice(target, 0, { kind, value: content });
-      else next[target] = { kind, value: content + next[target].value };
+      if (list[index + side]?.kind !== 'text') list.splice(index + Number(side === 1), 0, segment('text'));
+      const target = list[index + side];
+      const at = side === 1 ? 0 : target.value.length;
+      list[index + side] = { ...target, value: target.value.slice(0, at) + content + target.value.slice(at) };
+      pending.current = { id: target.id, offset: at + content.length };
     }
-    if (run.kind !== kind) {
-      pending.current = target;
-      setIndex(target);
-      commit(next);
+    if (content) commit(list);
+    else update(list);
+  };
+  const close = () => {
+    const el = math();
+    if (el && !el.value) {
+      setPad(undefined);
+      textAt(1, '', false);
+      root.current?.querySelector<HTMLButtonElement>('.math-toggle')?.focus({ preventScroll: true });
+    } else {
+      el?.focus();
+      setPad(undefined);
     }
-    setOpen(kind === 'math');
   };
   const paste = (e: ClipboardEvent) => {
     const latex = clipboardEquation(e.clipboardData);
     const plain = e.clipboardData.getData('text/plain');
-    if (!latex && plain && runs[index]?.kind === 'text') return;
-    if (!runs[index]) return;
+    if (!latex && plain && !math()) return;
     e.preventDefault();
     e.stopPropagation();
-    if (latex) add('math', latex);
+    if (latex) insertMath(latex);
     else if (!plain) setNotice('Paste text or a supported equation. Images cannot be converted.');
-    else if (/^[\d.+\-=(), a-zA-Z]+$/.test(plain) && !/[a-z]{2,}/i.test(plain)) add('math', plain);
+    else if (/^[\d.+\-=(), a-zA-Z]+$/.test(plain) && !/[a-z]{2,}/i.test(plain)) insertMath(plain);
     else {
-      add('text', plain);
+      textAt(1, plain);
       setNotice('Pasted as text. Check the notation before continuing.');
     }
   };
@@ -220,17 +328,21 @@ function Editor(
     e.clipboardData.setData('application/x-latex', latex);
     e.clipboardData.setData('text/plain', '\\(' + latex + '\\)');
   };
+
   if (disabled) {
     return (
       <div data-field={fieldId} className='answer-editor'>
-        {readRuns(value).some((run) => run.kind === 'math')
+        {readRuns(value).some((r) => r.kind === 'math')
           ? <AnswerView value={value} />
           : <textarea aria-label={label} placeholder={placeholder} rows={rows} disabled value={value} />}
       </div>
     );
   }
+  const hasMath = runs.some((r) => r.kind === 'math');
+  const showToggle = maths || hasMath;
   return (
     <div
+      ref={root}
       className='answer-editor'
       data-field={fieldId}
       role='group'
@@ -238,67 +350,158 @@ function Editor(
       onPasteCapture={paste}
       onCopyCapture={copy}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) {
-          setOpen(false);
-          onBlur?.();
-        }
+        const next = e.relatedTarget as HTMLElement | null;
+        if (
+          root.current?.contains(next) ||
+          next?.closest?.('[data-pad-for]')?.getAttribute('data-pad-for') === fieldId
+        ) return;
+        if (pending.current) return;
+        const dismiss = () => {
+          setPad(undefined);
+          if (math()?.value === '') textAt(1, '', false);
+        };
+        if (press.current) press.current.dismiss = dismiss;
+        else dismiss();
+        onBlur?.();
       }}
     >
-      <div className='mb-1 flex items-center justify-end gap-1'>
-        <button type='button' onPointerDown={(e) => e.preventDefault()} onClick={() => add('text')}>
-          <Type size={14} />Text
-        </button>
-        <button type='button' onPointerDown={(e) => e.preventDefault()} onClick={() => add('math')}>
-          <Sigma size={15} />Equation
-        </button>
-      </div>
-      {runs.map(({ kind, value: v }, i) => (
+      <div className='answer-surface' style={{ minHeight: 'max(48px, ' + (rows * 1.5 + 1.25) + 'rem)' }}>
         <div
-          key={kind + i}
-          className='min-w-0 scroll-mt-24 scroll-mb-16'
-          onFocus={() => {
-            setIndex(i);
-            if (kind === 'math') setReady(controls.current.get(i) as MathfieldElement);
-            setOpen(kind === 'math');
-          }}
-          onClick={() => {
-            if (kind === 'math') {
-              setIndex(i);
-              setOpen(true);
+          className='answer-flow'
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              const last = runs[runs.length - 1];
+              focus(last.id);
+              if (last.kind === 'math') textAt(1);
             }
           }}
         >
-          {kind === 'math'
-            ? (
-              <Equation
-                label={label + ' equation'}
-                register={(el) => register(i, el)}
-                value={v}
-                onChange={(s) => change(i, s)}
-              />
-            )
-            : (
-              <textarea
-                ref={(el) => register(i, el)}
-                value={v}
-                rows={runs.length === 1 ? rows : Math.max(1, Math.min(5, v.split('\n').length))}
-                aria-label={label}
-                maxLength={maxLength}
-                placeholder={i === 0 ? placeholder : 'Continue in text or add units…'}
-                onChange={(e) => change(i, e.target.value)}
-              />
-            )}
-          {kind === 'math' && open && index === i && ready && controls.current.get(i) === ready && (
-            <MathPad
-              field={math}
-              close={() => setOpen(false)}
-            />
+          {runs.map(({ kind, value: v, id }, i) =>
+            kind === 'math'
+              ? (
+                <span
+                  key={id}
+                  className='math-host'
+                  onFocus={() => {
+                    active.current = id;
+                    setPad(math());
+                  }}
+                  onClick={() => {
+                    active.current = id;
+                    setPad(math());
+                  }}
+                  onKeyDownCapture={(e) => {
+                    const el = math();
+                    if (!el) return;
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      close();
+                    }
+                    if (e.shiftKey || !el.selectionIsCollapsed) return;
+                    if (
+                      (e.key === 'ArrowRight' && el.position === el.lastOffset) ||
+                      (e.key === 'ArrowLeft' && el.position === 0)
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      textAt(e.key === 'ArrowLeft' ? -1 : 1);
+                    }
+                  }}
+                >
+                  <Equation
+                    label={label + ' equation'}
+                    register={(el) => register(id, el)}
+                    value={v}
+                    onChange={(s) => change(id, s)}
+                  />
+                </span>
+              )
+              : (
+                <textarea
+                  key={id}
+                  ref={(el) => register(id, el)}
+                  value={v}
+                  rows={1}
+                  className={i === runs.length - 1 ? 'answer-tail' : ''}
+                  aria-label={i === 0 ? label : label + ' continued'}
+                  maxLength={maxLength}
+                  placeholder={!hasMath && !i ? placeholder : undefined}
+                  onFocus={(e) => {
+                    const empty = current.current.findIndex((r) => r.kind === 'math' && !r.value);
+                    if (empty >= 0 && Math.abs(empty - i) === 1) {
+                      const left = current.current[empty - 1];
+                      const right = current.current[empty + 1];
+                      const before = left?.kind === 'text' ? left.value : '';
+                      const after = right?.kind === 'text' ? right.value : '';
+                      const offset = (i > empty ? before.length : 0) + e.currentTarget.selectionStart;
+                      const next = [...current.current];
+                      next.splice(
+                        empty - Number(left?.kind === 'text'),
+                        1 + Number(left?.kind === 'text') + Number(right?.kind === 'text'),
+                        { id, kind: 'text', value: before + after },
+                      );
+                      pending.current = { id, offset };
+                      update(next);
+                    }
+                    active.current = id;
+                    setPad(undefined);
+                  }}
+                  onKeyDown={(e) => {
+                    const area = e.currentTarget;
+                    if (e.shiftKey || area.selectionStart !== area.selectionEnd) return;
+                    const left = area.selectionStart === 0 &&
+                      (e.key === 'ArrowLeft' || e.key === 'Backspace');
+                    const right = area.selectionEnd === v.length &&
+                      (e.key === 'ArrowRight' || e.key === 'Delete');
+                    const neighbour = left ? runs[i - 1] : right ? runs[i + 1] : null;
+                    if (neighbour?.kind === 'math') {
+                      e.preventDefault();
+                      focus(neighbour.id, left ? -1 : 0);
+                    }
+                  }}
+                  onChange={(e) => change(id, e.target.value)}
+                />
+              )
           )}
         </div>
-      ))}
-      <div role='status' className='text-xs text-muted-foreground'>
-        {notice || (runs.some((r) => r.kind === 'math' && equationIsIncomplete(r.value))
-          ? 'Unfinished equation. You can still submit partial working.'
+        {showToggle && (
+          <button
+            type='button'
+            aria-label='Maths keyboard'
+            title='Maths keyboard'
+            aria-expanded={!!pad}
+            className='math-toggle'
+            onPointerDown={(e) => e.preventDefault()}
+            onKeyDown={(e) => {
+              if (pad && e.key === 'ArrowDown') {
+                e.preventDefault();
+                document.querySelector<HTMLButtonElement>('.answer-pad .pad-tabs [aria-pressed=true]')
+                  ?.focus();
+              }
+            }}
+            onClick={(event) => {
+              if (pad) return close();
+              event.currentTarget.focus({ preventScroll: true });
+              insertMath();
+            }}
+          >
+            <Keyboard size={21} aria-hidden />
+          </button>
+        )}
+      </div>
+      {pad && (
+        <MathPad
+          field={pad}
+          fieldId={fieldId}
+          label={label}
+          close={close}
+          typeText={() => textAt(1)}
+        />
+      )}
+      <div role='status' className='answer-notice text-xs text-muted-foreground'>
+        {notice || (!pad && runs.some((r) => r.kind === 'math' && unfinished(r.value))
+          ? 'Incomplete expression. You can still submit partial working.'
           : '')}
       </div>
     </div>

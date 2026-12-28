@@ -1,3 +1,4 @@
+import { supportsMathsInput } from '@/lib/subjectKind';
 import { AnswerField } from '@/components/answer/AnswerField';
 import { hasMarkingWarning, MarkingFeedback } from "@/components/MarkingFeedback";
 /**
@@ -468,7 +469,7 @@ export function QuestionItem({
         
         <div className="space-y-2">
           <span className="text-sm font-medium text-muted-foreground">Your Answer</span>
-          <AnswerField fieldId={question.id+':answer'} label="Your answer" value={answer.answer} onChange={handleTextChange}
+          <AnswerField maths={supportsMathsInput(question.subject,question)} fieldId={question.id+':answer'} label="Your answer" value={answer.answer} onChange={handleTextChange}
             disabled={answer.submitted} rows={5} placeholder="Type your answer here…"/>
         </div>
       </div>

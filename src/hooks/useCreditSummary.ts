@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { useWorkspaceSession } from "@/hooks/use-workspace-session";
@@ -28,12 +28,31 @@ const summary = z.object({
   })),
 });
 
+const creditKey = (ownerId: string | null) => ["examly-credit-summary", ownerId] as const;
+
+/** Ask the server for the reservation during a long action, then reconcile
+ * on success, failure or navigation. No optimistic balance arithmetic. */
+export function useCreditActivity(busy: boolean) {
+  const { store, ownerId, ready } = useWorkspaceSession();
+  useEffect(() => {
+    if (!busy || !ready || !ownerId) return;
+    const refresh = () => {
+      void workspaceQueryClient(store).invalidateQueries({ queryKey: creditKey(ownerId), exact: true });
+    };
+    const timer = window.setTimeout(refresh, 750);
+    return () => {
+      window.clearTimeout(timer);
+      refresh();
+    };
+  }, [busy, store, ownerId, ready]);
+}
+
 /** Quotes are advisory. Only the server reserves, charges and refunds credits. */
 export function useCreditSummary() {
   const { store, ownerId, ready } = useWorkspaceSession();
   return useQuery({
     ...boundedQuery({
-      queryKey: ["examly-credit-summary", ownerId],
+      queryKey: creditKey(ownerId),
       queryFn: async () => {
         const { data, error } = await supabase.rpc("examly_credit_summary");
         if (error) throw error;
@@ -42,6 +61,10 @@ export function useCreditSummary() {
     }),
     enabled: ready && !!ownerId,
     staleTime: 0,
+    // A job may outlive the initiating page or lose its HTTP response.
+    refetchInterval: query => query.state.data?.history.some(entry =>
+      entry.status === "reserved" && Date.now() - Date.parse(entry.created_at) < 30 * 60_000
+    ) ? 5000 : false,
   }, workspaceQueryClient(store));
 }
 

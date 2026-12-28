@@ -3,95 +3,195 @@
   text-align: left;
   color: hsl(var(--foreground));
 }
-.answer-editor textarea,
-.answer-editor math-field {
-  display: block;
+.answer-surface, .answer-editor > textarea {
+  display: flex;
+  align-items: start;
   width: 100%;
   min-width: 0;
-  margin: 4px 0;
-  padding: 10px 12px;
+  padding: 2px 3px 2px 12px;
   border: 1px solid hsl(var(--border));
-  border-radius: 10px;
+  border-radius: 12px;
   background: hsl(var(--background));
+}
+.answer-editor > textarea { padding: 10px 12px; }
+.answer-surface:focus-within {
+  border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 3px hsl(var(--primary)/.12);
+}
+.answer-flow {
+  align-self: stretch;
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-content: start;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 0;
+  cursor: text;
+}
+.answer-flow textarea {
+  field-sizing: content;
+  display: block;
+  width: auto;
+  max-width: 100%;
+  min-width: 3px;
+  min-height: 26px;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-size: 16px;
+  line-height: 26px;
+  resize: none;
+  border: 0;
+  background: transparent;
   color: inherit;
+  box-shadow: none;
+  outline: none;
   scroll-margin-block: 96px;
+  overflow-wrap: anywhere;
+}
+.answer-flow textarea.answer-tail { flex: 1 0 14px; }
+.answer-flow textarea:only-child { align-self: stretch; min-width: 100%; }
+.answer-flow textarea::placeholder { color: hsl(var(--muted-foreground)); }
+@supports not (field-sizing: content) {
+  .answer-flow textarea { min-height: 44px; resize: vertical; }
+}
+.math-host, .math-inline {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
 }
 .answer-editor math-field {
+  min-width: 24px;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
   padding: 0;
+  color: inherit;
   font-size: 21px;
-  --primary: hsl(var(--primary));
+  line-height: 1.5;
+  --caret-color: hsl(var(--primary));
+  --contains-highlight-background-color: transparent;
+  --selection-background-color: hsl(var(--primary)/.20);
+  --placeholder-color: hsl(var(--primary)/.65);
+  --box-placeholder-color: hsl(var(--primary)/.7);
 }
-.answer-editor math-field::part(content) {
-  min-height: 52px;
-  padding: 9px 12px;
-}
+.answer-editor math-field::part(content) { padding: 1px 3px; min-height: 0; }
 .answer-editor math-field::part(menu-toggle),
-.answer-editor math-field::part(virtual-keyboard-toggle) {
-  display: none;
-}
-.answer-editor textarea:focus,
-.answer-editor math-field:focus-within {
-  outline: 2px solid hsl(var(--primary));
-  outline-offset: 1px;
-}
-.answer-editor button {
+.answer-editor math-field::part(virtual-keyboard-toggle) { display: none; }
+.answer-editor math-field:focus-within { outline: none; }
+.answer-notice:not(:empty) { padding-top: 6px; }
+.math-toggle, .answer-pad button {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 5px;
+  height: 44px;
+  min-width: 44px;
   font-weight: 500;
-  font-size: 12px;
-  padding: 5px 8px;
-  min-height: 32px;
-  border-radius: 7px;
+  font-size: 13px;
+  border-radius: 9px;
   touch-action: manipulation;
-  color: hsl(var(--primary));
   white-space: nowrap;
+  color: hsl(var(--foreground));
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
+.math-toggle { color: hsl(var(--primary)); }
+.math-toggle[aria-expanded=true] { background: hsl(var(--primary)/.1); }
+.math-toggle:focus-visible, .answer-pad button:focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: -2px;
+}
+:root { --math-dock: min(354px, 54dvh); }
+body:has(.answer-pad)::after {
+  display: block;
+  content: '';
+  height: calc(var(--math-dock) + env(safe-area-inset-bottom) + 80px);
+}
+html:has(.answer-pad) { scroll-padding-bottom: calc(var(--math-dock) + env(safe-area-inset-bottom) + 16px); }
 .answer-pad {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 70;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: hsl(var(--muted));
-  border-radius: 12px;
-  border: 1px solid hsl(var(--border));
-  margin-block: 6px;
-  padding: 8px;
-  max-height: 46dvh;
-  overflow: auto;
+  border-top: 1px solid hsl(var(--border));
+  box-shadow: 0 -6px 24px hsl(var(--foreground)/.08);
 }
-.answer-pad .grid button {
-  color: inherit;
+.pad-inner {
+  display: grid;
+  grid-template-rows: 48px minmax(0,1fr) 48px;
+  height: var(--math-dock);
+  width: min(100%, 864px);
+  margin-inline: auto;
+  padding-inline: clamp(6px, 1.7vw, 16px);
+}
+.pad-head, .pad-tabs, .pad-tools { display: flex; align-items: center; min-width: 0; }
+.pad-label { font-size: 13px; font-weight: 600; padding-right: 16px; }
+.pad-tabs { flex: 1; overflow: auto hidden; scrollbar-width: none; mask-image: linear-gradient(to right, black calc(100% - 9px), transparent); padding-right: 9px; }
+.pad-tabs button { padding-inline: 10px; color: hsl(var(--muted-foreground)); }
+.pad-tabs button[aria-pressed=true] { color: hsl(var(--primary)); font-weight: 700; box-shadow: inset 0 -3px hsl(var(--primary)); border-radius: 0; }
+.pad-keys {
+  display: grid;
+  grid-template-columns: repeat(6,minmax(0,1fr));
+  grid-auto-rows: 46px;
+  gap: 5px;
+  align-content: start;
+  padding-block: 4px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.pad-keys button {
+  container-type: inline-size;
+  width: 100%;
+  height: 100%;
   background: hsl(var(--background));
   border: 1px solid hsl(var(--border));
   box-shadow: 0 1px 1px #0001;
-  font-size: clamp(13px,2vw,17px);
-  padding: 3px;
-  min-height: 38px;
 }
-.answer-editor button:hover,
-.answer-editor button:focus-visible {
-  background: hsl(var(--primary)/.12);
+.pad-face { font-size: 17px; pointer-events: none; }
+.pad-face .katex { font-size: 1.1em; }
+.pad-keys button[aria-label="Standard form"] .pad-face { font-size: clamp(11px, 3.2vw, 16px); }
+.pad-keys:is([data-category=Functions],[data-category=Calculus]) .pad-face { font-size: min(15px, 20cqw); }
+.pad-keys[data-category=Vectors] button:has(.katex .mtable) .pad-face { font-size: min(17px, 22cqw); }
+.pad-keys[data-category=Basic] button:nth-child(-n+6),
+.pad-tools button:last-child { color: hsl(var(--primary)); }
+.pad-tools { justify-content: space-between; }
+.pad-tools button { flex: 1; color: hsl(var(--foreground)); }
+.pad-tools span { font-size: 12px; }
+@media (hover:hover) {
+  .answer-pad button:hover, .math-toggle:hover { background: hsl(var(--primary)/.11); }
 }
-.answer-editor button:active,
-.answer-editor button[aria-pressed=true] {
+.answer-pad button:active,.math-toggle:active,.pad-keys button[aria-pressed=true] {
   background: hsl(var(--primary));
   color: hsl(var(--primary-foreground));
 }
-@media (max-width:600px) {
-  .answer-pad {
-    padding: 4px;
-  }
-  .answer-pad .grid button {
-    font-size: 13px;
-  }
-  .answer-editor button {
-    padding-inline: 5px;
-  }
-  .answer-editor textarea {
-    font-size: 16px;
-  }
+@media (min-width: 720px) {
+  :root { --math-dock: min(268px, 50dvh); }
+  .pad-keys { grid-template-columns: repeat(10,minmax(0,1fr)); grid-auto-rows: 50px; gap: 6px; }
+  .pad-keys[data-category=Basic] button { order: var(--wide-order); }
+  .pad-inner { grid-template-rows: 49px minmax(0,1fr) 49px; }
+}
+@media (max-width: 790px) { .pad-label { display: none; } }
+@media (max-width: 540px) { .pad-tools span { display: none; } }
+@media (max-width: 390px) {
+  .pad-keys { gap: 4px; grid-auto-rows: 46px; scrollbar-width: none; }
+  .pad-face { font-size: 15px; }
+  .pad-keys button { font-size: 11px; }
+}
+@media (max-height: 510px) {
+  body:has(.answer-pad) .answer-page-header { position: relative; top: auto; }
+  :root { --math-dock: 196px; }
+  .pad-inner { grid-template-rows: 44px minmax(0,1fr) 44px; }
+  .pad-keys { grid-auto-rows: 46px; }
+}
+@media (max-height: 380px) {
+  :root { --math-dock: 144px; }
+  .pad-keys { grid-auto-rows: 44px; }
 }
 @media print {
-  .answer-pad,
-  .answer-editor button {
-    display: none;
-  }
+  .answer-pad, .math-toggle, body:has(.answer-pad)::after { display: none; }
 }

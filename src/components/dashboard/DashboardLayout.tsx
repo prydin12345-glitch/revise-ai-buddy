@@ -1,3 +1,4 @@
+import { HeaderCreditBadge } from "./HeaderCreditBadge";
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { Brain, FileText, Target, FolderOpen, MessageSquare, Settings, LogOut, User, Menu, Search, Sparkles, Calendar, Users, MessageCircle, Link2, Sun, Moon, Plus, ChevronDown, ListChecks, GraduationCap, X } from "lucide-react";
@@ -255,9 +256,9 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
             ? 'bg-card border-border'
             : 'bg-card border-border shadow-none'
         }`}>
-          <div className="h-full flex items-center justify-between gap-4 px-4 lg:px-6">
+          <div className="h-full flex items-center justify-between gap-1 px-2 sm:gap-4 sm:px-4 lg:px-6">
             {/* Left: navigation menu + logo */}
-            <div className="flex items-center gap-3 flex-1">
+            <div className="flex items-center gap-1 sm:gap-3 flex-1">
               <ResponsiveActionSheet open={menuOpen} onOpenChange={setMenuOpen} title="Workspace menu" description="Your other Examly tools and account controls."
                 trigger={<Button variant="ghost" size="icon" className="examly-workspace-menu xl:hidden shrink-0" aria-label="Open workspace menu"><Menu className="h-5 w-5" /></Button>}>
                 <div className="grid gap-1">
@@ -275,7 +276,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
             </div>
 
             {/* Right: Join Class + Upgrade + Notifications + Profile */}
-            <div className="flex items-center gap-2 sm:gap-3">
+            <div className="flex items-center gap-1 sm:gap-3">
               {primaryRole !== 'tutor' && (
                 <>
                   <Button
@@ -348,6 +349,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
                 </DropdownMenu>
               )}
 
+              <HeaderCreditBadge key={location.key} />
               <NotificationDropdown />
 
               <DropdownMenu>

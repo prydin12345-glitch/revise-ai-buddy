@@ -1,3 +1,5 @@
+import { HeaderCreditBadge } from "@/components/dashboard/HeaderCreditBadge";
+import { MemoryRouter } from "react-router-dom";
 import { webcrypto } from "node:crypto";
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -84,4 +86,54 @@ it("retains an action ID across retries and issues a fresh ID for the next inten
   expect(await reloaded.result.current.start("original")).toBe(first);
   await result.current.complete("original");
   expect(await result.current.start("original")).not.toBe(first);
+});
+
+it("shows the server balance after reservations, retries, refunds, route changes and reload", async () => {
+  const session = owner();
+  let balance = 250;
+  let status = "charged";
+  rpc.mockImplementation(async () => {
+    const response = summary(balance);
+    response.data.prices.exam_marking = 5;
+    response.data.history = [{ action: "exam_marking", status, amount: 5, created_at: new Date().toISOString() }];
+    return response;
+  });
+  const dashboard = (busy: boolean, route = "home") => (
+    <MemoryRouter>
+      <WorkspaceContext.Provider value={session}>
+        <HeaderCreditBadge key={route} />
+        <CreditQuote action="exam_marking" busy={busy} />
+      </WorkspaceContext.Provider>
+    </MemoryRouter>
+  );
+  const page = render(dashboard(false));
+  const badge = (remaining: number) => screen.findByRole("link", {
+    name: new RegExp("^" + remaining + " of 250 test credits"),
+  }, { timeout: 3500 });
+  expect(await badge(250)).toHaveAttribute("href", "/settings?tab=ai");
+  expect(screen.getByText(/Balance 250 → 245/)).toBeVisible();
+  status = "reserved";
+  balance = 245;
+  page.rerender(dashboard(true));
+  expect(await badge(245)).toHaveTextContent("/ 250 credits");
+  status = "charged";
+  const before = rpc.mock.calls.length;
+  page.rerender(dashboard(false));
+  await waitFor(() => expect(rpc.mock.calls.length).toBeGreaterThan(before));
+  // A completed reservation and a replay are still the same five credits.
+  page.rerender(dashboard(true));
+  page.rerender(dashboard(false));
+  expect(await badge(245)).toBeVisible();
+  page.rerender(dashboard(true));
+  status = "refunded";
+  balance = 250;
+  page.rerender(dashboard(false));
+  expect(await badge(250)).toBeVisible();
+  balance = -5;
+  page.rerender(dashboard(false, "results"));
+  expect(await badge(-5)).toBeVisible();
+  page.unmount();
+  render(dashboard(false));
+  expect(await badge(-5)).toBeVisible();
+  expect(rpc.mock.calls.every(([name]) => name === "examly_credit_summary")).toBe(true);
 });

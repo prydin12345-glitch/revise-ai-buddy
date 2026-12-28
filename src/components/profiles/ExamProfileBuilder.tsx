@@ -1,3 +1,4 @@
+import { useCreditActivity } from "@/hooks/useCreditSummary";
 import { CreditQuote } from "@/components/CreditQuote";
 import { curriculumId, languageLabel } from "@/lib/curriculum-options";
 import { canDeclareNoTier } from "../../../supabase/functions/_shared/profile-template";
@@ -285,6 +286,7 @@ export function ExamProfileBuilder({
   const [template, setTemplate] = useState<ProfileTemplate | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  useCreditActivity(busy);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reviewBaseline, setReviewBaseline] = useState<{ template: ProfileTemplate; name: string } | null>(null);
@@ -2138,7 +2140,7 @@ export function ExamProfileBuilder({
       <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setRestartOpen(true)}>Read syllabus again for topic detail</Button>
       <p className="text-xs leading-relaxed text-muted-foreground">Reading again lets you choose the source before starting a new build. Your saved profiles stay unchanged until you save.</p>
       <details className="pt-2"><summary className="min-h-11 cursor-pointer content-center text-xs font-medium">More profile actions</summary>
-        <CreditQuote action="profile_creation" busy={busy} />
+        <CreditQuote action="profile_creation" />
         <div className="mt-3 flex flex-wrap gap-2">
           <Button type="button" size="sm" variant="outline" disabled={busy || reviewDirty} onClick={() => void build(true)}>Regenerate draft</Button>
           <Button type="button" size="sm" variant="outline" disabled={busy || reviewDirty} onClick={() => { invalidatePreview(); setChangeKnown(true); setStep("details"); }}>Change assessment</Button>
@@ -3614,7 +3616,7 @@ export function ExamProfileBuilder({
             ) : null}
           </div>
           {!isAIReview && !presetId && (showUploadStep || step !== "review" || proposal?.origin !== "catalogue") && (
-            <CreditQuote action="profile_creation" className="shrink-0 px-5 py-2 sm:px-6" busy={busy} />
+            <CreditQuote action="profile_creation" className="shrink-0 px-5 py-2 sm:px-6" />
           )}
           {isAIReview ? <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 border-t border-border bg-card px-5 py-3 sm:px-7 sm:py-4 sm:space-x-0">
             <p role="status" className="min-w-0 text-[10px] text-muted-foreground sm:text-xs">{busy ? "Saving…" : reviewDirty ? "Unsaved changes" : initialProfile?.id ? "All changes saved" : "Ready to save"}</p>
