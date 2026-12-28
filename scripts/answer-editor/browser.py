@@ -428,6 +428,27 @@ def dock_presses(browser, width, pointer):
                 keys(editor, "Hide keyboard")
                 expect(dock).to_have_count(0)
                 expect(editor.locator(".answer-notice")).to_be_empty()
+    if pointer == "mouse":
+        # Switch before MathLive's deferred native focus from the first key.
+        final = field(page, "a:final")
+        keys(editor, "Maths keyboard")
+        expect(mf).to_be_focused()
+        final.locator(".math-toggle").scroll_into_view_if_needed()
+        first = dock.get_by_role("button", name="7", exact=True).bounding_box()
+        switch = final.locator(".math-toggle").bounding_box()
+        for box in [first, switch]:
+            page.mouse.click(box["x"] + box["width"]/2, box["y"] + box["height"]/2)
+        expect(final.locator("math-field")).to_be_focused()
+        page.keyboard.type("9")
+        equation(editor, "7")
+        equation(final, "9")
+        keys(final, "Hide keyboard")
+        keys(editor, "Maths keyboard")
+        expect(mf).to_be_focused()
+        page.keyboard.press("Control+a")
+        page.keyboard.press("Backspace")
+        equation(editor, "")
+        keys(editor, "Hide keyboard")
     # Boundary commands should never tab to another field.
     keys(editor, "Maths keyboard", "Prev slot", "Left", "Right", "Next slot", "Exit structure", "1")
     equation(editor, "1")

@@ -317,6 +317,21 @@ function Editor(
     if (math()?.value === '') textAt(1, '', false);
     onBlur?.();
   });
+  useLayoutEffect(() => {
+    if (!pad) return;
+    return () => {
+      // MathLive sets hasFocus() before its delayed native focus. If the
+      // student already switched or closed the dock, that pending focus
+      // must not reopen it or steal the next field's keystrokes.
+      if (pad.isConnected && pad.hasFocus() && document.activeElement !== pad) {
+        pad.addEventListener('focus', (event) => {
+          const next = event.relatedTarget;
+          pad.blur();
+          if (next instanceof HTMLElement && next.isConnected) next.focus({ preventScroll: true });
+        }, { once: true });
+      }
+    };
+  }, [pad]);
   const focusTab = () => {
     dock.current?.querySelector<HTMLButtonElement>('.pad-tabs [aria-pressed=true]')?.focus();
   };
