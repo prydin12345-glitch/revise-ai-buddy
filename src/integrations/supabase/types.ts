@@ -845,9 +845,6 @@ export type Database = {
           marking_error: string | null
           marking_started_at: string | null
           marking_token: string | null
-          marking_method: string | null
-          self_mark_revision: number
-          self_marks: Json
           status: string | null
           student_id: string
           submitted_at: string | null
@@ -870,9 +867,6 @@ export type Database = {
           marking_error?: string | null
           marking_started_at?: string | null
           marking_token?: string | null
-          marking_method?: string | null
-          self_mark_revision?: number
-          self_marks?: Json
           status?: string | null
           student_id: string
           submitted_at?: string | null
@@ -894,9 +888,6 @@ export type Database = {
           marking_error?: string | null
           marking_started_at?: string | null
           marking_token?: string | null
-          marking_method?: string | null
-          self_mark_revision?: number
-          self_marks?: Json
           status?: string | null
           student_id?: string
           submitted_at?: string | null
@@ -3543,7 +3534,6 @@ export type Database = {
           exam_started_at: string | null
           id: string | null
           last_accessed_at: string | null
-          marking_method: string | null
           status: string | null
           student_id: string | null
           submitted_at: string | null
@@ -3558,7 +3548,6 @@ export type Database = {
           exam_started_at?: string | null
           id?: string | null
           last_accessed_at?: string | null
-          marking_method?: string | null
           status?: string | null
           student_id?: string | null
           submitted_at?: string | null
@@ -3572,7 +3561,6 @@ export type Database = {
           exam_started_at?: string | null
           id?: string | null
           last_accessed_at?: string | null
-          marking_method?: string | null
           status?: string | null
           student_id?: string | null
           submitted_at?: string | null
@@ -3624,7 +3612,6 @@ export type Database = {
       }
     }
     Functions: {
-      examly_credit_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       acquire_profile_builder_job: {
         Args: { p_owner: string; p_request: string }
         Returns: Json
