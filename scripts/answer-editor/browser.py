@@ -28,7 +28,8 @@ def field(page, key):
 
 def keys(editor, *names):
     for name in names:
-        button = editor.get_by_role("button", name=name, exact=True)
+        scope = editor if name == "Maths keyboard" else editor.page.locator('.answer-pad[data-pad-for="' + editor.get_attribute("data-field") + '"]')
+        button = scope.get_by_role("button", name=name, exact=True)
         if editor.page.viewport_size["width"] < 1000:
             button.tap()
         else:
@@ -51,18 +52,18 @@ def sitting(browser):
     page = new_page(browser)
     a, final, b, last = [field(page, key) for key in ("a:primary", "a:final", "b:primary", "b:final")]
     a.locator("textarea").fill("I found ")
-    keys(a, "Equation", "Fraction", "1", "Next slot", "Indexed root", "3", "Next slot", "8")
+    keys(a, "Maths keyboard", "Fraction", "1", "Next slot", "Indexed root", "3", "Next slot", "8")
     nested = r"\frac{1}{\sqrt[3]{8}}"
     equation(a, nested)
     keys(a, "Delete", "9", "Undo", "Redo")
     equation(a, nested.replace("8", "9"))
-    keys(a, "Delete", "8", "Text")
+    keys(a, "Delete", "8", "Continue in text")
     a.locator("textarea").last.fill(" cm")
-    keys(final, "Equation", "2", "Power", "x", "Plus", "1")
+    keys(final, "Maths keyboard", "2", "Power", "x", "Plus", "1")
     equation(final, "2^{x+1}")
     page.keyboard.press("Control+a")
     page.keyboard.press("Control+c")
-    keys(b, "Equation")
+    keys(b, "Maths keyboard")
     expect(b.locator("math-field")).to_be_focused()
     page.keyboard.press("Control+v")
     equation(b, "2^{x+1}")
@@ -77,7 +78,7 @@ def sitting(browser):
     keys(b, "Calculus", "Definite integral", "Basic", "2", "Next slot", "1", "Next slot", "x", "Next slot", "x")
     integral = r"\int_1^2x\,\mathrm{d}x"
     equation(b, integral)
-    keys(last, "Equation", "Vectors", "Matrix", "Basic", "1", "Next slot", "2", "Next slot", "3", "Next slot", "4")
+    keys(last, "Maths keyboard", "Vectors", "Matrix", "Basic", "1", "Next slot", "2", "Next slot", "3", "Next slot", "4")
     matrix = r"\begin{pmatrix}1 & 2\\ 3 & 4\end{pmatrix}"
     equation(last, matrix)
     page.keyboard.press("Enter")
@@ -237,9 +238,9 @@ def practice_layout(browser, width):
     expect(field(page, "a:primary").get_by_label("Working", exact=True)).to_be_visible()
     final = field(page, "a:final")
     expect(final.get_by_label("Final answer", exact=True)).to_be_visible()
-    keys(final, "Equation")
+    keys(final, "Maths keyboard")
     final.locator("math-field").wait_for()
-    pad = final.get_by_role("group", name="Equation keyboard")
+    pad = page.get_by_role("group", name="Maths keyboard", exact=True)
     hide = pad.get_by_role("button", name="Hide keyboard")
     tabs = pad.get_by_role("button", name="Greek", exact=True).locator("..")
     expect(hide).to_be_in_viewport(ratio=1)
@@ -252,7 +253,7 @@ def practice_layout(browser, width):
     initial_x = hide.bounding_box()["x"]
     keys(final, "Hide keyboard")
     expect(pad).to_have_count(0)
-    keys(final, "Equation")
+    keys(final, "Maths keyboard")
     tabs.evaluate("el => el.scrollLeft = el.scrollWidth")
     if width == 393:
         assert tabs.evaluate("el => el.scrollLeft > 0")
@@ -289,9 +290,9 @@ def practice(browser, mobile):
     page = new_page(browser, "#practice", 390 if mobile else 1200)
     work, final = field(page, "a:primary"), field(page, "a:final")
     if mobile:
-        keys(final, "Equation", "Fraction")
+        keys(final, "Maths keyboard", "Fraction")
         expect(page.get_by_role("button", name="Submit answer")).to_be_disabled()
-        expect(final.get_by_role("status").filter(has_text="Unfinished")).to_contain_text("Unfinished")
+        expect(final.locator(".answer-notice")).to_be_empty()
         keys(final, "1", "Next slot", "2")
         equation(final, r"\frac12")
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
@@ -343,6 +344,7 @@ def external(browser):
     page.close()
     page = new_page(browser, "#prose")
     expect(page.locator("[data-field$=':final']")).to_have_count(0)
+    expect(page.get_by_role("button", name="Maths keyboard")).to_have_count(0)
     area=field(page, "a:primary").locator('textarea')
     area.fill('Evidence supports the interpretation.')
     page.reload()
@@ -351,9 +353,153 @@ def external(browser):
     page.close()
 
 
+
+def editing(browser):
+    page = new_page(browser)
+    a, b = field(page, "a:primary"), field(page, "b:primary")
+    area = a.locator("textarea")
+    area.fill("Working\nI got  cm")
+    area.evaluate("el => el.setSelectionRange(14,14)")
+    for _ in range(3):
+        keys(a, "Maths keyboard")
+        expect(a.locator("math-field")).to_have_count(1)
+        expect(a.locator(".answer-surface")).to_have_count(1)
+        expect(a.locator(".answer-notice")).to_be_empty()
+        keys(a, "Hide keyboard")
+        expect(a.locator("math-field")).to_have_count(0)
+        expect(area).to_have_value("Working\nI got  cm")
+        expect(area).to_have_js_property("selectionStart", 14)
+    keys(a, "Maths keyboard", "Power", "2", "Next slot", "3")
+    equation(a, "2^3")
+    keys(a, "Hide keyboard", "Maths keyboard")
+    equation(a, "2^3")
+    keys(a, "Hide keyboard")
+    page.wait_for_function(r"""()=>JSON.parse(localStorage.rows||'{}').a?.answer_text?.includes('Working\nI got \\(2^3\\) cm')""")
+    keys(b, "Maths keyboard")
+    el = b.locator("math-field")
+    # Check the actual LaTeX MathLive emits, including normalisation of
+    # operator names and exponents. Every unfilled template stays unscored.
+    issues = el.evaluate("""async el => {
+      const {layout, pressKey} = await import('/src/components/answer/mathKeys.ts');
+      const {emptyTemplate} = await import('/src/components/answer/expressionStatus.ts');
+      const issues = [];
+      for (const [label,value] of Object.values(layout).flat()) {
+        if (value.length > 1 && value.startsWith(':')) continue;
+        el.setValue('');
+        el.position = -1;
+        pressKey(el, value);
+        const text = el.value;
+        if (!text || text.includes('#') || (text.includes('placeholder') && !emptyTemplate(text)) || el.errors.length)
+          issues.push([label,text,el.errors]);
+      }
+      return issues;
+    }""")
+    assert not issues, issues
+    for tab, key, suffix in [
+        ("Basic", "Power", r"^{\placeholder{}}"), ("Basic", "Square", "^2"),
+        ("Basic", "Subscript", r"_{\placeholder{}}"), ("Functions", "Factorial", "!"),
+        ("Functions", "Degrees", r"^{\circ}"), ("Calculus", "Prime", r"^{\prime}"),
+    ]:
+        for base in ("", "x", "x+1"):
+            el.evaluate("""(el,s)=>{el.setValue(s); el.position=-1; if(s.length>1) el.select()}""", base)
+            keys(b, tab, key)
+            expected = r"\left(x+1\right)" if base == "x+1" else base or r"\placeholder{}"
+            equation(b, expected + suffix)
+            if not base:
+                page.keyboard.type("2")
+                equation(b, "2" + suffix)
+    el.evaluate("el=>el.select()")
+    page.keyboard.press("Backspace")
+    keys(b, "Vectors", "Add row", "Vector", "Letters", "Uppercase letters", "H")
+    equation(b, r"\vec{H}")
+    page.keyboard.press("Control+a")
+    page.keyboard.press("Backspace")
+    keys(b, "Vectors", "Matrix", "Add row")
+    assert el.evaluate("el=>el.value").count("placeholder") == 6
+    page.keyboard.press("Control+a")
+    page.keyboard.press("Backspace")
+    keys(b, "Basic", "x", "Plus")
+    equation(b, "x+")
+    keys(b, "Continue in text")
+    field(page, "b:final").locator("textarea").focus()
+    expect(b.locator(".answer-notice")).to_contain_text("Incomplete expression")
+    page.get_by_role("button", name="Submit exam", exact=True).last.click()
+    expect(page.get_by_text("Incomplete expression in Q1(b)", exact=False)).to_be_visible()
+    expect(page.get_by_role("button", name="Ready to submit")).to_be_enabled()
+    assert page.evaluate("!localStorage.submitted")
+    page.close()
+    print("PASS toggle without new boxes, insertion point, suffixes, vector, matrix, partial review")
+
+
+def responsive_dock(browser):
+    page = new_page(browser, "?fixture=keyboard#practice", 393)
+    a = field(page, "a:primary")
+    a.locator("textarea").fill("Dividing by two gives ")
+    keys(a, "Maths keyboard", "Fraction", "x", "Plus", "1", "Next slot", "2")
+    pad = page.locator(".answer-pad")
+    hide = pad.get_by_role("button", name="Hide keyboard")
+    for width, height in [(320,568), (568,320), (375,667), (667,375), (393,852), (852,393),
+                          (430,932), (932,430), (768,1024), (1024,768), (820,1180), (1180,820), (1366,870)]:
+        page.set_viewport_size({"width":width,"height":height})
+        page.wait_for_function("""() => {
+            const box = s => document.querySelector(s).getBoundingClientRect();
+            const f = box('math-field');
+            return f.top >= Math.max(0,box('header').bottom) && f.bottom <= box('.answer-pad').top;
+        }""")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+        expect(hide).to_be_in_viewport(ratio=1)
+        initial = pad.bounding_box()
+        if width in (320,393,768,1366):
+            for category in ["Functions","Calculus","Letters","Vectors","Symbols","Greek","Basic"]:
+                keys(a, category)
+                assert pad.bounding_box() == initial
+                assert pad.locator("button").evaluate_all("""buttons=>buttons.every(b=>{
+                    const face = b.querySelector('.pad-face');
+                    return b.offsetHeight >= 44 && b.offsetWidth >= 44 &&
+                        (!face || face.getBoundingClientRect().width <= b.offsetWidth) &&
+                        !b.querySelector('.katex-error');
+                })"""), (width, category)
+                expect(hide).to_be_in_viewport(ratio=1)
+        equation(a, r"\frac{x+1}{2}")
+    # The navigation can be scrolled above the dock even at the end of a short page.
+    page.set_viewport_size({"width":320, "height":568})
+    submit = page.get_by_role("button", name="Submit answer")
+    submit.evaluate("el=>el.scrollIntoView({block:'end'})")
+    page.wait_for_function("""()=>[...document.querySelectorAll('button')].some(b=>
+        b.innerText==='Submit answer' && b.getBoundingClientRect().bottom<=
+        document.querySelector('.answer-pad').getBoundingClientRect().top)""")
+    keys(a, "Hide keyboard")
+    expect(pad).to_have_count(0)
+    page.close()
+    print("PASS 13 desktop, phone and tablet sizes, stable height, keycaps, cursor and navigation")
+
+
+def screenshots(browser):
+    directory = os.getenv("EXAMLY_SCREENSHOTS")
+    if not directory:
+        return
+    for width, height, label in [(393,852,"phone"), (768,1024,"tablet"), (1366,870,"desktop")]:
+        page = new_page(browser, "?fixture=keyboard#practice", width)
+        page.set_viewport_size({"width":width, "height":height})
+        work = field(page, "a:primary")
+        work.locator("textarea").fill("Dividing by two gives ")
+        keys(work, "Maths keyboard", "Fraction", "x", "Plus", "1", "Next slot", "2")
+        if label == "tablet":
+            keys(work, "Calculus")
+        page.evaluate("window.scrollTo({top:0,behavior:'instant'})")
+        page.evaluate("document.fonts.ready")
+        page.wait_for_timeout(250)
+        page.screenshot(path=os.path.join(directory, label + ".png"))
+        page.close()
+
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"),args=["--no-sandbox"])
     try:
+        editing(browser)
+        responsive_dock(browser)
+        screenshots(browser)
         for width in [393, 820, 1200]:
             for method in ["self", "ai"]:
                 submission_layout(browser, width, method)

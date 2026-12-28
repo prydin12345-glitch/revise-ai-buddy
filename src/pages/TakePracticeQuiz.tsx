@@ -1,3 +1,5 @@
+import { incompleteAnswer } from "@/components/answer/expressionStatus";
+import { useCreditActivity } from "@/hooks/useCreditSummary";
 import { CreditQuote } from "@/components/CreditQuote";
 import { AnswerField } from '@/components/answer/AnswerField';
 import { hasPracticeAnswer, practiceDraft, practiceSubmission, restorePracticeDraft } from '@/lib/practice-answer';
@@ -27,7 +29,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { InsertPanel } from "@/components/insert/InsertPanel";
-import { isQuantitativeSubject, resolvePracticeSubjectName } from "@/lib/subjectKind";
+import { supportsMathsInput, isQuantitativeSubject, resolvePracticeSubjectName } from "@/lib/subjectKind";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { NuclearEquationInput } from "@/components/nuclear/NuclearEquationInput";
@@ -496,6 +498,7 @@ const TakePracticeQuiz = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
   const [isRegenerating, setIsRegenerating] = useState(false);
+  useCreditActivity(isRegenerating || isGrading);
   const [showRetrySetDialog, setShowRetrySetDialog] = useState(false);
   const [isReviewMode, setIsReviewMode] = useState(false); // Review mode state
   const [showProtractor, setShowProtractor] = useState(() => {
@@ -1693,6 +1696,13 @@ const TakePracticeQuiz = () => {
     if (!kind && question.question_type === "mcq" && (paperContext as { profile_template?: { plan?: unknown } })?.profile_template?.plan) return false;
     return !navigationAnswers[question.id]?.workingOut?.startsWith("drawing:");
   };
+  const unfinishedQuestions = showSubmitDialog ? questions.filter(q => {
+    const answer = userAnswers[q.id];
+    if (answer?.submitted) return false;
+    const draft = structuredDrafts.get(q.id)?.response;
+    return draft?.kind === 'text' ? incompleteAnswer(draft.value.text, draft.value.working)
+      : incompleteAnswer(answer?.answer, answer?.finalAnswer);
+  }) : [];
   const pendingAIAnswers = questions.filter(q => {
     const draft = navigationAnswers[q.id];
     return !draft?.submitted && hasPracticeAnswer(draft) && mayUseAI(q);
@@ -1850,7 +1860,7 @@ const TakePracticeQuiz = () => {
 
                   <QuizQuestionErrorBoundary questionId={currentQuestion.id}>
                     {currentQuestion.response_definition ? <>
-                      {currentAnswer.submitted || isReviewMode ? <><MathRenderer content={currentQuestion.question_text}/><AssessmentPhysicsFigure generationContext={paperContext} question={currentQuestion} isPracticeQuiz isSubmitted={!!currentAnswer?.submitted}/><ResponseReview question={currentQuestion} answerText={currentAnswer.answer} solutionsReleased={currentAnswer.submitted}/></> : <ResponseEditor question={currentQuestion} drafts={structuredDrafts} disabled={isGrading} setupFigure={<AssessmentPhysicsFigure generationContext={paperContext} question={currentQuestion} isPracticeQuiz />}/>}
+                      {currentAnswer.submitted || isReviewMode ? <><MathRenderer content={currentQuestion.question_text}/><AssessmentPhysicsFigure generationContext={paperContext} question={currentQuestion} isPracticeQuiz isSubmitted={!!currentAnswer?.submitted}/><ResponseReview question={currentQuestion} answerText={currentAnswer.answer} solutionsReleased={currentAnswer.submitted}/></> : <ResponseEditor maths={supportsMathsInput(quizSubjectName, currentQuestion)} question={currentQuestion} drafts={structuredDrafts} disabled={isGrading} setupFigure={<AssessmentPhysicsFigure generationContext={paperContext} question={currentQuestion} isPracticeQuiz />}/>}
                     </> : <>
                     {/* Question text */}
                     <div className="text-base lg:text-lg leading-relaxed">
@@ -2711,7 +2721,7 @@ const TakePracticeQuiz = () => {
                     };
                     const locked=currentAnswer.submitted || isGrading || isReviewMode;
                     return <AnswerSlate marks={currentQuestion.marks} mode="text" onModeChange={()=>{}} showModeToggle={false}
-                      workingSlot={<AnswerField fieldId={currentQuestion.id+':primary'} label={split?'Working':'Your answer'}
+                      workingSlot={<AnswerField maths={!!split || supportsMathsInput(quizSubjectName, currentQuestion)} fieldId={currentQuestion.id+':primary'} label={split?'Working':'Your answer'}
                         value={currentAnswer.answer} onChange={answer=>edit({answer,answerLatex:undefined})}
                         placeholder={split?'Show every step of your working here.':'Write your answer here.'}
                         rows={Math.max(3,Math.min(10,currentQuestion.marks))} disabled={locked}/>}
@@ -2766,16 +2776,16 @@ const TakePracticeQuiz = () => {
                 </div>
 
                 {!isReviewMode && !currentAnswer.submitted && (
-                  <CreditQuote action="practice_marking" count={mayUseAI(currentQuestion) ? 1 : 0} busy={isGrading} className="mt-4" />
+                  <CreditQuote action="practice_marking" count={mayUseAI(currentQuestion) ? 1 : 0} className="mt-4" />
                 )}
                 {/* Unified action bar — Proposal D: primary + nav docked at bottom-right of the card */}
                 {!isReviewMode && (
-                  <div className="mt-6 pt-4 border-t border-border flex items-center justify-between gap-3">
+                  <div className="mt-6 pt-4 border-t border-border flex flex-wrap items-center justify-between gap-1 sm:gap-3">
                     <Button
                       onClick={() => guardNavigation(() => { setCurrentIndex(prev => prev - 1); window.scrollTo({ top: 0, behavior: 'smooth' }); })}
                       disabled={currentIndex === 0}
                       variant="ghost"
-                      className="rounded-token-sm"
+                      className="rounded-token-sm px-1 sm:px-4"
                     >
                       <ChevronLeft className="w-4 h-4 mr-1" />
                       Previous
@@ -2785,7 +2795,7 @@ const TakePracticeQuiz = () => {
                         <Button
                           onClick={() => guardNavigation(() => { setCurrentIndex(prev => prev + 1); window.scrollTo({ top: 0, behavior: 'smooth' }); })}
                           variant="ghost"
-                          className="rounded-token-sm text-muted-foreground"
+                          className="rounded-token-sm px-2 sm:px-4 text-muted-foreground"
                         >
                           Skip
                         </Button>
@@ -2794,7 +2804,7 @@ const TakePracticeQuiz = () => {
                         <Button
                           onClick={() => guardNavigation(() => { setCurrentIndex(prev => prev + 1); window.scrollTo({ top: 0, behavior: 'smooth' }); })}
                           disabled={currentIndex === questions.length - 1}
-                          className="rounded-token-sm px-5 font-semibold"
+                          className="rounded-token-sm px-2 sm:px-5 font-semibold"
                           style={{ backgroundColor: subjectColor, color: '#fff' }}
                         >
                           Next
@@ -2808,7 +2818,7 @@ const TakePracticeQuiz = () => {
                             !(currentAnswer.tableGridAnswers && Object.values(currentAnswer.tableGridAnswers).some(arr => arr.length > 0)) &&
                             !(currentAnswer.tableGridInputs && Object.values(currentAnswer.tableGridInputs).some(obj => Object.values(obj).some(v => v !== '' && v !== 0)))
                           ))}
-                          className="rounded-token-sm px-5 font-semibold"
+                          className="rounded-token-sm px-2 sm:px-5 font-semibold"
                           style={{ backgroundColor: subjectColor, color: '#fff' }}
                         >
                           {isGrading ? (
@@ -2912,7 +2922,10 @@ const TakePracticeQuiz = () => {
         </div>
       )}
       <AlertDialogContent>
-          <CreditQuote action="practice_marking" count={pendingAIAnswers} busy={isGrading} />
+          {unfinishedQuestions.length > 0 && <p role="status" className="text-sm text-amber-700 dark:text-amber-300">
+            Incomplete expression in {unfinishedQuestions.map(q => 'Q' + q.question_number).join(', ')}. You can edit it or submit partial working.
+          </p>}
+          <CreditQuote action="practice_marking" count={pendingAIAnswers} />
           <AlertDialogHeader><AlertDialogTitle>Submit Practice Quiz?</AlertDialogTitle><AlertDialogDescription className="space-y-2"><p>You've answered {answeredCount} out of {questions.length} questions.</p>{unansweredCount > 0 && <p className="text-amber-600 font-medium">⚠️ {unansweredCount} question(s) are unanswered.</p>}{flaggedQuestions.size > 0 && <p className="text-blue-600">🚩 {flaggedQuestions.size} question(s) flagged for review.</p>}</AlertDialogDescription></AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Review Answers</AlertDialogCancel>

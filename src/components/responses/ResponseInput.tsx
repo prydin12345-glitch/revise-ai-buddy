@@ -11,6 +11,7 @@ export interface ResponseInputProps {
   value: ResponseEnvelope | null;
   onChange?: (value: ResponseEnvelope) => void;
   disabled?: boolean;
+  maths?: boolean;
 }
 const inputClass = 'border border-input rounded-md bg-background text-foreground px-3 py-2 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-80';
 export function choiceInstruction(min: number, max: number): string {
@@ -19,14 +20,14 @@ export function choiceInstruction(min: number, max: number): string {
 }
 
 /** Controlled inputs: stable IDs carry answers, never labels or display order. */
-export function ResponseInput({ questionId, definition, value, onChange, disabled = false }: ResponseInputProps) {
+export function ResponseInput({ questionId, definition, value, onChange, maths, disabled = false }: ResponseInputProps) {
   const htmlId = useId();
   const d = parseResponseDefinition(definition);
   const response = value ? parseResponseEnvelope(value, d, questionId) : emptyResponse(d, questionId);
   const change = (next: ResponseEnvelope) => { if (!disabled) onChange?.(parseResponseEnvelope(next, d, questionId)); };
   if (d.kind === 'text' && response.kind === 'text') return <div className="space-y-3">
-    <div>Your answer<AnswerField fieldId={questionId+':text'} label="Your answer" maxLength={d.maxLength} value={response.value.text} disabled={disabled} onChange={text=>change({...response,value:{...response.value,text}})}/></div>
-    <div>Working or explanation (optional)<AnswerField fieldId={questionId+':work'} label="Working or explanation (optional)" maxLength={50000} value={response.value.working} disabled={disabled} onChange={working=>change({...response,value:{...response.value,working}})}/></div>
+    <div>Your answer<AnswerField maths={maths} fieldId={questionId+':text'} label="Your answer" maxLength={d.maxLength} value={response.value.text} disabled={disabled} onChange={text=>change({...response,value:{...response.value,text}})}/></div>
+    <div>Working or explanation (optional)<AnswerField maths={maths} fieldId={questionId+':work'} label="Working or explanation (optional)" maxLength={50000} value={response.value.working} disabled={disabled} onChange={working=>change({...response,value:{...response.value,working}})}/></div>
   </div>;
   if (d.kind === 'choice' && response.kind === 'choice') {
     const selected = response.value.selectedIds;

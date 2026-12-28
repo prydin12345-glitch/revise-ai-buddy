@@ -1,3 +1,5 @@
+import { incompleteAnswer } from "@/components/answer/expressionStatus";
+import { useCreditActivity } from "@/hooks/useCreditSummary";
 import { useRefreshExamProgress } from "@/hooks/useRefreshExamProgress";
 import { CreditQuote } from "@/components/CreditQuote";
 import { AnswerField } from '@/components/answer/AnswerField';
@@ -24,7 +26,7 @@ import { QuestionCardShell } from "@/components/quiz/QuestionCardShell";
 import { AnswerSlate } from "@/components/quiz/AnswerSlate";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
-import { isQuantitativeSubject } from "@/lib/subjectKind";
+import { supportsMathsInput, isQuantitativeSubject } from "@/lib/subjectKind";
 import { toast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -200,6 +202,7 @@ const ExamInProgress = () => {
   const [reviewStep, setReviewStep] = useState<'review' | 'method' | null>(null);
   const [canSelfMark, setCanSelfMark] = useState(false);
   const [submittingMethod, setSubmittingMethod] = useState<SubmissionMethod>('freeze');
+  useCreditActivity(isSubmitting && submittingMethod === 'ai');
   const [drawings, setDrawings] = useState<FrozenDrawing[]>([]);
   const [showQuitDialog, setShowQuitDialog] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(
@@ -1517,6 +1520,13 @@ const ExamInProgress = () => {
       onChoose={method => void submitExam(method)} />
   );
 
+  const unfinishedQuestions = reviewStep === 'review' && !locked ? eligible.filter(q => {
+    const draft = structuredDrafts.get(q.id)?.response;
+    if (draft?.kind === 'text') return incompleteAnswer(draft.value.text, draft.value.working);
+    const text = responseState.current.current[q.id]?.text;
+    return incompleteAnswer(text?.workingOut, text?.finalAnswer);
+  }) : [];
+
   if (reviewStep === 'review' && !locked) return (
     <ExamSubmissionReview title={examName} time={remaining} questions={eligible}
       totalMarks={choiceTotalMarks ?? eligible.reduce((sum, q) => sum + q.marks, 0)}
@@ -1545,6 +1555,9 @@ const ExamInProgress = () => {
       }}
       summary={
         <div className="space-y-3">
+              {unfinishedQuestions.length > 0 && <p role="status" className="text-sm text-amber-700 dark:text-amber-300">
+                Incomplete expression in {unfinishedQuestions.map(q => 'Q' + q.question_number).join(', ')}. You can edit it or submit partial working.
+              </p>}
               <ReviewBooklet figures={insertFigures} />
               {hasChoiceLayout && <div className="space-y-2 rounded-lg border p-3 text-left">
                 <p className="font-semibold text-foreground">Questions that count{choiceTotalMarks !== null && ` · ${choiceTotalMarks} marks`}</p>
@@ -1586,7 +1599,7 @@ const ExamInProgress = () => {
   return (
     <div className="examly-assessment min-h-screen flex flex-col bg-background">
       {/* Top Bar */}
-      <div className="sticky top-0 z-50 border-b bg-card">
+      <div className="answer-page-header sticky top-0 z-50 border-b bg-card">
         <div className={browsing
           ? "flex flex-wrap items-center justify-between gap-1 px-4 py-2 sm:flex-nowrap sm:gap-4 lg:px-7 lg:py-3"
           : "flex items-center justify-between px-3 sm:px-4 lg:px-6 h-14 lg:h-16 gap-2 lg:grid lg:grid-cols-3 max-w-none"}>
@@ -2228,7 +2241,7 @@ const ExamInProgress = () => {
                       <ResponseResources resources={question.response_resources} />
                       <ResponseInput questionId={question.id} definition={question.response_definition} value={null} disabled />
                     </div>
-                  ) : <ResponseEditor question={question} drafts={structuredDrafts} disabled={questionReadOnly} setupFigure={<AssessmentPhysicsFigure generationContext={paperContext} question={question} subject={examSubject ?? undefined} isExam />}/>) : <>
+                  ) : <ResponseEditor maths={supportsMathsInput(examSubject, question)} question={question} drafts={structuredDrafts} disabled={questionReadOnly} setupFigure={<AssessmentPhysicsFigure generationContext={paperContext} question={question} subject={examSubject ?? undefined} isExam />}/>) : <>
                   {/* Render question text - handle tick/X tables, tables, fill-in-blanks, or standard */}
                   {isTickXTable(ensureString(question.question_text)) ? (
                     <>
@@ -2784,7 +2797,7 @@ const ExamInProgress = () => {
                       void handleSaveAnswer(question.id);
                     };
                     return <AnswerSlate marks={question.marks} mode="text" onModeChange={()=>{}} showModeToggle={false}
-                      workingSlot={<AnswerField fieldId={question.id+':primary'} label={useSplit?'Working':'Your answer'}
+                      workingSlot={<AnswerField maths={supportsMathsInput(examSubject, question)} fieldId={question.id+':primary'} label={useSplit?'Working':'Your answer'}
                         value={primaryValue || ''} onChange={v=>setField(primaryField,v)} onBlur={save}
                         rows={Math.min(10,Math.max(3,question.marks))} disabled={questionReadOnly}
                         placeholder={useSplit ? "Show your working…" : "Type your answer here…"}/>}

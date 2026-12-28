@@ -7,6 +7,13 @@
 export const isQuantitativeSubject = (s?: string | null): boolean =>
   /math|physic|chemist|engineer|electric|electronic|comput(er|ing)|statist|account|econom/i.test(s || "");
 
+export function supportsMathsInput(subject: string | null | undefined, question: {
+  has_math?: boolean; question_type?: string; question_latex?: string;
+}) {
+  return isQuantitativeSubject(subject) || !!question.has_math || !!question.question_latex ||
+    question.question_type === 'calculation' || question.question_type === 'numerical';
+}
+
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 function readableName(value: unknown): string | undefined {
   if (typeof value !== "string") return;

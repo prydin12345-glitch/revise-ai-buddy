@@ -21,7 +21,7 @@ const server = await createServer({
   }],
   esbuild: { jsx: 'automatic' },
   server: { host: '127.0.0.1', port: 5197, strictPort: true },
-  optimizeDeps: { entries: ['scripts/answer-editor/index.html'], include: ['mathlive'] },
+  optimizeDeps: { entries: ['scripts/answer-editor/index.html'], include: ['mathlive','react-dom'] },
 });
 await server.listen();
 server.printUrls();

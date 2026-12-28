@@ -1,189 +1,211 @@
-import { useState } from 'react';
+import { type CSSProperties, memo, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { MathfieldElement } from 'mathlive';
-import { ArrowLeft, ArrowRight, CornerRightUp, Delete, Redo2, Undo2, X } from 'lucide-react';
+import katex from 'katex';
+import {
+  ArrowLeft,
+  ArrowLeftToLine,
+  ArrowRight,
+  ArrowRightToLine,
+  CornerRightUp,
+  Delete,
+  Redo2,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { alphabet, keyFace, layout, pressKey } from './mathKeys';
 
-type Key = [string, string, string?];
-const symbols = (chars: string): Key[] => Array.from(chars, (s) => [s, s]);
-const layout: Record<string, Key[]> = {
-  Basic: [
-    ['Fraction', '\\frac{#?}{#?}', 'a⁄b'],
-    ['Power', '^{#?}', 'xⁿ'],
-    ['Square', '^{2}', 'x²'],
-    ['Square root', '\\sqrt{#?}', '√▢'],
-    ['Indexed root', '\\sqrt[#?]{#?}', 'ⁿ√▢'],
-    ['Subscript', '_{#?}', 'xₙ'],
-    ...symbols('789'),
-    ['Divide', '\\div', '÷'],
-    ['Brackets', '\\left(#?\\right)', '( )'],
-    ['Pi', '\\pi', 'π'],
-    ...symbols('456'),
-    ['Multiply', '\\times', '×'],
-    ...symbols('xy'),
-    ...symbols('123'),
-    ['Minus', '-', '−'],
-    ['Standard form', '#?\\times 10^{#?}', '×10ⁿ'],
-    ['Plus or minus', '\\pm', '±'],
-    ...symbols('0.='),
-    ['Plus', '+', '+'],
-    ['Less or equal', '\\leq', '≤'],
-    ['Greater or equal', '\\geq', '≥'],
-  ],
-  Functions: [
-    ...['sin', 'cos', 'tan', 'arcsin', 'arccos', 'arctan', 'ln', 'log'].map((
-      s,
-    ): Key => [s, '\\' + s + '\\left(#?\\right)']),
-    ['Log with base', '\\log_{#?}\\left(#?\\right)', 'logₐ'],
-    ['Exponential', 'e^{#?}', 'eˣ'],
-    ['Modulus', '\\left|#?\\right|', '|x|'],
-    ['Degrees', '^{\\circ}', '°'],
-    ['Factorial', '!', '!'],
-    ['Binomial', '\\binom{#?}{#?}', 'ⁿCᵣ'],
-    ['Overline', '\\overline{#?}', 'x̅'],
-    ...symbols('abcdefgijklmnpqrstuvwxyz'),
-  ],
-  Calculus: [
-    ['Definite integral', '\\int_{#?}^{#?}#?\\,\\mathrm{d}#?', '∫ₐᵇ'],
-    ['Integral', '\\int #?\\,\\mathrm{d}#?', '∫'],
-    ['Derivative', '\\frac{\\mathrm{d}#?}{\\mathrm{d}#?}', 'dy/dx'],
-    ['Partial derivative', '\\frac{\\partial #?}{\\partial #?}', '∂y/∂x'],
-    ['Sum', '\\sum_{#?}^{#?}#?', 'Σ'],
-    ['Limit', '\\lim_{#?\\to #?}#?', 'lim'],
-    ['Product', '\\prod_{#?}^{#?}#?', '∏'],
-    ['Infinity', '\\infty', '∞'],
-    ['Prime', '\\prime', '′'],
-    ['Tends to', '\\to', '→'],
-    ['Differential', '\\mathrm{d}', 'd'],
-    ['Partial', '\\partial', '∂'],
-  ],
-  Vectors: [
-    ['Vector', '\\vec{#?}', 'v⃗'],
-    ['Arrow', '\\overrightarrow{#?}', 'AB⃗'],
-    ['Column vector', '\\begin{pmatrix}#?\\\\#?\\end{pmatrix}', '2×1'],
-    ['Matrix', '\\begin{pmatrix}#?&#?\\\\#?&#?\\end{pmatrix}', '2×2'],
-    ['Bracket matrix', '\\begin{bmatrix}#?&#?\\\\#?&#?\\end{bmatrix}', '[ ]'],
-    ['Dot product', '\\cdot', '·'],
-    ['Add row', ':addRowAfter', '+ row'],
-    ['Add column', ':addColumnAfter', '+ col'],
-    ['Remove row', ':removeRow', '− row'],
-    ['Remove column', ':removeColumn', '− col'],
-  ],
-  Symbols: [
-    ...symbols('<>'),
-    ...Object.entries({
-      ne: '≠',
-      approx: '≈',
-      equiv: '≡',
-      propto: '∝',
-      in: '∈',
-      notin: '∉',
-      subset: '⊂',
-      subseteq: '⊆',
-      cup: '∪',
-      cap: '∩',
-      emptyset: '∅',
-      forall: '∀',
-      exists: '∃',
-      therefore: '∴',
-      Rightarrow: '⇒',
-      iff: '⇔',
-      perp: '⊥',
-      parallel: '∥',
-      angle: '∠',
-      triangle: '△',
-      sim: '∼',
-      ldots: '…',
-    }).map(([s, g]): Key => [s, '\\' + s, g]),
-    ['Set', '\\left\\{#?\\right\\}', '{ }'],
-    ...symbols(',:;!'),
-    ['Percent', '\\%', '%'],
-  ],
-  Greek:
-    'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega'
-      .split(' ').map((s, i) => [s, '\\' + s, 'αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΥΦΨΩ'[i]]),
-};
+// Keep the number keys together in the last four columns on wider screens.
+const wideOrder = [
+  'Fraction',
+  'Power',
+  'Square',
+  'Square root',
+  'Indexed root',
+  'Subscript',
+  '7',
+  '8',
+  '9',
+  'Divide',
+  'Brackets',
+  'Pi',
+  'x',
+  'y',
+  'Standard form',
+  'Plus or minus',
+  '4',
+  '5',
+  '6',
+  'Multiply',
+  'Less or equal',
+  'Greater or equal',
+  'Minus',
+  'Plus',
+  '=',
+  '.',
+  '1',
+  '2',
+  '3',
+  '0',
+];
+
 const tools = [
   ['Undo', 'undo', Undo2],
   ['Redo', 'redo', Redo2],
   ['Left', 'moveToPreviousChar', ArrowLeft],
   ['Right', 'moveToNextChar', ArrowRight],
-  ['Exit structure', 'moveAfterParent', CornerRightUp],
+  ['Prev slot', 'moveToPreviousPlaceholder', ArrowLeftToLine],
+  ['Next slot', 'moveToNextPlaceholder', ArrowRightToLine],
   ['Delete', 'deleteBackward', Delete],
 ] as const;
 
-export function MathPad({ field, close }: { field: () => MathfieldElement | undefined; close: () => void }) {
+// Only static keyboard constants are typeset here. No student input.
+const faces = new Map<string, string>();
+const Face = memo(function Face({ value }: { value: string }) {
+  let html = faces.get(value);
+  if (!html) {
+    html = katex.renderToString(keyFace(value), { trust: false, output: 'html', throwOnError: false });
+    faces.set(value, html);
+  }
+  return <span aria-hidden className='pad-face' dangerouslySetInnerHTML={{ __html: html }} />;
+});
+
+type Props = {
+  field: MathfieldElement;
+  fieldId: string;
+  label: string;
+  close: () => void;
+  typeText: () => void;
+};
+
+export function MathPad({ field, fieldId, label, close, typeText }: Props) {
   const [tab, setTab] = useState('Basic');
-  const press = (value: string) => {
-    const mf = field();
-    if (!mf) return;
-    mf.focus();
-    if (value.startsWith(':') && value.length>1) {
-      mf.executeCommand(value.slice(1) as Parameters<typeof mf.executeCommand>[0] & string);
-    } else mf.insert(value, { format: 'latex', selectionMode: 'placeholder' });
-  };
-  return (
+  const [upper, setUpper] = useState(false);
+  const dock = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    let frame = 0;
+    const reveal = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!dock.current || !field.isConnected) return;
+        const max = dock.current.getBoundingClientRect().top - 12;
+        const header = document.querySelector('.answer-page-header');
+        const top = header && getComputedStyle(header).position !== 'relative'
+          ? header.getBoundingClientRect().bottom
+          : 0;
+        const min = Math.min(top + 8, max - 50);
+        const box = field.getBoundingClientRect();
+        const active = box.height > max - min ? field.getElementInfo(field.position)?.bounds ?? box : box;
+        if (active.top < min || active.bottom > max) {
+          const offset = active.height > max - min
+            ? active.top - min
+            : (active.top + active.bottom - min - max) / 2;
+          window.scrollBy({ top: offset, behavior: 'instant' });
+        }
+      });
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(field);
+    observer.observe(dock.current!);
+    field.addEventListener('selection-change', reveal);
+    window.visualViewport?.addEventListener('resize', reveal);
+    reveal();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      field.removeEventListener('selection-change', reveal);
+      window.visualViewport?.removeEventListener('resize', reveal);
+    };
+  }, [field]);
+
+  const keys = tab === 'Letters' ? alphabet(upper) : layout[tab];
+  return createPortal(
     <div
+      ref={dock}
       className='answer-pad'
+      data-pad-for={fieldId}
       role='group'
-      aria-label='Equation keyboard'
+      aria-label='Maths keyboard'
       onPointerDown={(e) => e.preventDefault()}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') close();
+      }}
     >
-      <div className='flex items-center gap-1'>
-        <div className='flex min-w-0 flex-1 items-center gap-1 overflow-x-auto'>
-          {Object.keys(layout).map((t) => (
+      <div className='pad-inner'>
+        <div className='pad-head'>
+          <span className='pad-label'>{label}</span>
+          <div className='pad-tabs'>
+            {Object.keys(layout).map((t) => (
+              <button
+                type='button'
+                key={t}
+                aria-pressed={tab === t}
+                onClick={(event) => {
+                  setTab(t);
+                  event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <button type='button' aria-label='Continue in text' title='Continue in text' onClick={typeText}>
+            ABC
+          </button>
+          <button
+            type='button'
+            aria-label='Exit structure'
+            title='Exit structure'
+            onClick={() => pressKey(field, ':moveAfterParent')}
+          >
+            <CornerRightUp size={18} />
+          </button>
+          <button type='button' aria-label='Hide keyboard' title='Hide keyboard' onClick={close}>
+            <X size={20} />
+          </button>
+        </div>
+        <div key={tab} className='pad-keys' data-category={tab}>
+          {tab === 'Letters' && (
             <button
               type='button'
-              key={t}
-              aria-pressed={tab === t}
-              onClick={(event) => {
-                setTab(t);
-                event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-              }}
+              aria-pressed={upper}
+              aria-label='Uppercase letters'
+              onClick={() => setUpper(!upper)}
             >
-              {t}
+              Aa
+            </button>
+          )}
+          {keys.map(([name, value, text]) => (
+            <button
+              type='button'
+              key={name}
+              title={name}
+              aria-label={name}
+              style={tab === 'Basic'
+                ? { '--wide-order': wideOrder.indexOf(name) } as CSSProperties
+                : undefined}
+              onClick={() => pressKey(field, value)}
+            >
+              {text ?? <Face value={value} />}
             </button>
           ))}
         </div>
-        <button
-          type='button'
-          aria-label='Hide keyboard'
-          className='shrink-0 min-w-9'
-          onClick={(event) => {
-            // The containing equation reopens the pad on clicks inside the field.
-            event.stopPropagation();
-            close();
-          }}
-        >
-          <X size={16} />
-        </button>
+        <div className='pad-tools'>
+          {tools.map(([name, command, Icon]) => (
+            <button
+              type='button'
+              key={name}
+              aria-label={name}
+              title={name}
+              onClick={() => pressKey(field, ':' + command)}
+            >
+              <Icon size={19} aria-hidden />
+              {name.includes('slot') && <span>{name}</span>}
+            </button>
+          ))}
+        </div>
       </div>
-      <div className='grid grid-cols-6 gap-1 my-1.5'>
-        {layout[tab].map(([name, value, glyph]) => (
-          <button
-            key={name}
-            type='button'
-            title={name}
-            aria-label={name}
-            onClick={() => press(value)}
-          >
-            {glyph ?? name}
-          </button>
-        ))}
-      </div>
-      <div className='flex flex-wrap items-center gap-1'>
-        {tools.map(([name, action, Icon]) => (
-          <button
-            key={name}
-            type='button'
-            title={name}
-            aria-label={name}
-            onClick={() => press(':' + action)}
-          >
-            <Icon size={16} />
-          </button>
-        ))}
-        <button type='button' onClick={() => press(':moveToPreviousPlaceholder')}>Prev slot</button>
-        <button type='button' onClick={() => press(':moveToNextPlaceholder')}>Next slot</button>
-      </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

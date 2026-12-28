@@ -64,7 +64,7 @@ const PracticeQuizHeader: React.FC<PracticeQuizHeaderProps> = ({
 }) => {
   return (
     <>
-      <header className={`sticky top-0 z-50 border-b bg-card/95 backdrop-blur transition-transform duration-300 ${hideNavigation ? '-translate-y-full' : 'translate-y-0'}`}>
+      <header className={`answer-page-header sticky top-0 z-50 border-b bg-card/95 backdrop-blur transition-transform duration-300 ${hideNavigation ? '-translate-y-full' : 'translate-y-0'}`}>
         <div className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-3 py-1 sm:min-h-14 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:px-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:px-6">
           <div className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1">
             <Button variant="ghost" size="icon" aria-label="Toggle question navigation" onClick={() => setSidebarOpen(!sidebarOpen)} className="lg:hidden flex-shrink-0">

@@ -1,3 +1,4 @@
+import { useCreditActivity } from "@/hooks/useCreditSummary";
 import { CreditQuote } from "@/components/CreditQuote";
 import { DifficultyProgression } from "@/components/exam/DifficultyProgression";
 import { difficultyPreference, type DifficultyMode } from "../../supabase/functions/_shared/difficulty-preference";
@@ -198,6 +199,7 @@ export default function CreateExam() {
   
   // Generation states
   const [generating, setGenerating] = useState(false);
+  useCreditActivity(generating);
   const [currentMessage, setCurrentMessage] = useState("");
   const [showGenerationComplete, setShowGenerationComplete] = useState(false);
   const [generatedDraftId, setGeneratedDraftId] = useState("");

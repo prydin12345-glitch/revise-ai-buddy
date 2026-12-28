@@ -3,7 +3,7 @@ const subject = location.hash === '#prose' || fixture === 'uuid-history' ? 'Hist
 const subjectId = 'f798a261-e3d7-420a-8f74-1199eaec7737';
 const uuidSet = fixture?.startsWith('uuid-');
 const practiceSet = {
-  set_name: 'Offline test with a long title for a narrow quiz header and a full question number',
+  set_name: fixture === 'keyboard' ? 'Mathematics · Algebra practice' : 'Offline test with a long title for a narrow quiz header and a full question number',
   subject_id: uuidSet ? subjectId : subject,
   generation_context: fixture === 'uuid-context' ? { subject_name: subject } : null,
   question_count: 1,
@@ -18,7 +18,7 @@ const questions = ['a', 'b'].map((id, i) => ({
   root_question_number: '1',
   question_type: 'written',
   marks: fixture === 'uuid-short' ? 2 : 4,
-  question_text: i ? 'Describe the method.' : 'State your result.',
+  question_text: i ? 'Describe the method.' : fixture === 'keyboard' ? 'Rearrange 2y = x + 1 to make y the subject. Show your working.' : 'State your result.',
   subject: uuidSet ? undefined : subject,
 }));
 export const supabase = {

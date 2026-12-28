@@ -1,6 +1,5 @@
 import { Coins, RefreshCw } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { useCreditSummary, type CreditAction } from "@/hooks/useCreditSummary";
+import { useCreditActivity, useCreditSummary, type CreditAction } from "@/hooks/useCreditSummary";
 import { cn } from "@/lib/utils";
 
 const labels: Record<CreditAction, string> = {
@@ -21,12 +20,8 @@ type QuoteProps = {
 };
 
 export function CreditQuote({ action, count = 1, busy = false, className }: QuoteProps) {
-  const { data, isError, refetch } = useCreditSummary();
-  const wasBusy = useRef(busy);
-  useEffect(() => {
-    if (wasBusy.current && !busy) void refetch();
-    wasBusy.current = busy;
-  }, [busy, refetch]);
+  const { data, isError } = useCreditSummary();
+  useCreditActivity(busy);
 
   const marking = action === "practice_marking" || action === "exam_marking";
   const price = data?.prices[action];
