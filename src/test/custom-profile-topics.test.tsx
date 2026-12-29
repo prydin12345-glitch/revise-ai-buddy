@@ -424,14 +424,32 @@ describe("manual labels at page call-sites", () => {
     db.from.mockImplementation((table: string) => {
       const read = { table, filters: [] as Array<[string, unknown]> };
       queries.push(read);
-      const data = table === "subject_exam_profiles" ? page.profile
-        : table === "student_answers" ? [{ score: 2, exam_questions: { topic_tag: canonical, marks: 4 } }]
-        : table === "subject_subtopics" ? [{ subtopic: "Coasts" }] : [];
+      const grades = ["manual-profile", "other-profile"].map((profile_id, index) => ({
+        id: "s" + index, exam_id: "e" + index, status: "graded", submitted_at: "2025-10-01",
+        total_score: index ? 4 : 2, total_marks: 4, exams: { subject_id: "Geography", profile_id },
+      }));
+      let single = false;
+      const data = () => {
+        switch (table) {
+          case "subject_exam_profiles": return single ? page.profile : [page.profile];
+          case "exam_submission_metadata": return grades.filter(row =>
+            !read.filters.some(([key, value]) => key === "exams.profile_id" && row.exams.profile_id !== value));
+          case "exam_questions": return grades.map(row => ({
+            id: "q" + row.id, exam_id: row.exam_id, topic_tag: canonical, marks: row.total_marks,
+          }));
+          case "student_answers": return grades.map(row => ({
+            id: "a" + row.id, exam_id: row.exam_id, question_id: "q" + row.id, score: row.total_score,
+          }));
+          case "subject_subtopics": return [{ subtopic: "Coasts" }];
+          default: return single ? null : [];
+        }
+      };
       const query = {
         select: () => query, eq: (key: string, value: unknown) => { read.filters.push([key, value]); return query; },
-        single: () => query, in: () => query, not: () => query, order: () => query,
-        or: () => query, ilike: () => query,
-        then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data, error: null }).then(resolve),
+        single: () => { single = true; return query; }, maybeSingle: () => query.single(),
+        in: () => query, not: () => query, order: () => query, or: () => query, ilike: () => query,
+        gte: () => query, lte: () => query, range: () => query, abortSignal: () => query,
+        then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: data(), error: null }).then(resolve),
       };
       return query;
     });
@@ -490,8 +508,10 @@ describe("manual labels at page call-sites", () => {
     </Routes></MemoryRouter>);
     const button = (await screen.findByText(alias)).closest("button")!;
     expect(within(button).getByText("50%")).toBeVisible();
+    // An identically tagged 4/4 on another profile must not turn this 2/4 into 6/8.
+    expect(screen.getAllByText(alias)).toHaveLength(1);
     expect(queries.find(query => query.table === "student_answers")?.filters)
-      .toContainEqual(["exam_questions.profile_id", "manual-profile"]);
+      .toContainEqual(["student_id", "topic-owner"]);
     fireEvent.click(button);
     const destination = await screen.findByLabelText("Quiz destination");
     const url = new URL(destination.textContent!, "https://fixture.invalid");
