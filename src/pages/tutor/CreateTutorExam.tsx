@@ -1,3 +1,4 @@
+import { startingTimer } from "@/lib/exam-timer-defaults";
 import { CreditQuote } from "@/components/CreditQuote";
 import { useSetupDraft } from "@/hooks/use-setup-draft";
 import { SetupDraftNotice } from "@/components/shared/SetupDraftNotice";
@@ -99,7 +100,7 @@ export default function CreateTutorExam() {
   const [includeGraphs, setIncludeGraphs] = useState(true);
   
   // Timer settings
-  const [timerEnabled, setTimerEnabled] = useState(false);
+  const [timerEnabled, setTimerEnabled] = useState(startingTimer(null).enabled);
   const [timerDuration, setTimerDuration] = useState(60);
   const [durationError, setDurationError] = useState(false);
   
@@ -111,7 +112,7 @@ export default function CreateTutorExam() {
   const [extractionError, setExtractionError] = useState("");
   const [generatedDraftId, setGeneratedDraftId] = useState("");
   const [totalQuestionsGenerated, setTotalQuestionsGenerated] = useState(0);
-  const [duration, setDuration] = useState(60);
+  const [duration, setDuration] = useState(startingTimer(null).duration);
   
   // Subject mismatch detection state
   const [subjectMismatchData, setSubjectMismatchData] = useState<{
@@ -153,8 +154,17 @@ export default function CreateTutorExam() {
     }
   }, [subjectId, getSubjectColor]);
 
+  // Choosing a profile, or leaving one, starts the timer again from that choice.
+  const applyStartingTimer = (profile: { time_limit_minutes?: number | null } | null) => {
+    const timer = startingTimer(profile);
+    setTimerEnabled(timer.enabled);
+    setDuration(timer.duration);
+    setDurationError(false);
+  };
+
   // Handle subject selection with random color assignment
   const handleSubjectChange = (newSubject: string) => {
+    if (selectedProfile) applyStartingTimer(null);
     setSubjectId(newSubject);
     setSelectedProfile(null);
     setProfileMaxQuestions(null);
@@ -180,6 +190,7 @@ export default function CreateTutorExam() {
     const profile = getProfilesForSubject(subjectId).find(p => p.id === profileId);
     if (profile) {
       setSelectedProfile(profileId);
+      applyStartingTimer(profile);
       setProfileMaxQuestions(profile.question_count);
       setTotalQuestions(Math.min(totalQuestions, profile.question_count));
       setNotes(prev => {
@@ -719,10 +730,17 @@ export default function CreateTutorExam() {
                       </p>
                     </div>
                     <Switch
+                      aria-label="Enable Timer"
                       checked={timerEnabled}
                       onCheckedChange={setTimerEnabled}
                     />
                   </div>
+
+                  {!timerEnabled && selectedProfile && !getProfilesForSubject(subjectId).find(p => p.id === selectedProfile)?.time_limit_minutes && (
+                    <p className="text-sm text-muted-foreground">
+                      Your profile has no time limit. Turn this on to add one for this exam.
+                    </p>
+                  )}
 
                   {timerEnabled && (
                     <div className="pt-2">

@@ -1,3 +1,4 @@
+import { loadSavedTimer } from "@/lib/exam-timer-defaults";
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -33,6 +34,9 @@ export default function ExamSettings() {
   // Timer settings
   const [timerEnabled, setTimerEnabled] = useState(false);
   const [duration, setDuration] = useState(60);
+  // False when the saved timer could not be read. Saving must then leave it alone.
+  const [timerKnown, setTimerKnown] = useState(false);
+  const [timerFailed, setTimerFailed] = useState(false);
 
   // Difficulty calibration
   const [difficulty, setDifficulty] = useState("exam_board_standard");
@@ -89,6 +93,21 @@ export default function ExamSettings() {
     loadExistingFormat();
   }, [draftId]);
 
+  // Show the timer this exam already has, so saving here cannot wipe it.
+  useEffect(() => {
+    if (!draftId) return;
+    let active = true;
+    loadSavedTimer(draftId).then(timer => {
+      if (!active) return;
+      if (timer) { setTimerEnabled(timer.enabled); setDuration(timer.duration); }
+      setTimerKnown(true);
+    }).catch(error => {
+      console.error("Failed to load the saved timer:", error);
+      if (active) setTimerFailed(true);
+    });
+    return () => { active = false; };
+  }, [draftId]);
+
   const getTotalMarks = () => {
     if (useOriginal) return "As per original";
     return (
@@ -125,11 +144,13 @@ export default function ExamSettings() {
         if (formatError) throw formatError;
       }
 
-      const { error: timerError } = await supabase.functions.invoke("save-exam-timer", {
-        body: { draftId, enabled: timerEnabled, duration },
-      });
+      if (timerKnown) {
+        const { error: timerError } = await supabase.functions.invoke("save-exam-timer", {
+          body: { draftId, enabled: timerEnabled, duration },
+        });
 
-      if (timerError) throw timerError;
+        if (timerError) throw timerError;
+      }
 
       toast({
         title: "Settings Saved",
@@ -410,10 +431,18 @@ export default function ExamSettings() {
                     </TooltipProvider>
                   </div>
                   <Switch
+                    aria-label="Enable Timer"
+                    disabled={!timerKnown}
                     checked={timerEnabled}
                     onCheckedChange={setTimerEnabled}
                   />
                 </div>
+
+                {timerFailed && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    We couldn't load this exam's timer. It will stay as it is. Refresh the page to change it.
+                  </p>
+                )}
 
                 {timerEnabled && (
                   <div className="pt-4 border-t space-y-2">
@@ -473,7 +502,7 @@ export default function ExamSettings() {
                 <div>
                   <p className="text-sm text-muted-foreground mb-1">Timer</p>
                   <p className="font-medium">
-                    {timerEnabled ? `${duration} minutes` : "No time limit"}
+                    {!timerKnown ? (timerFailed ? "Unchanged" : "Loading...") : timerEnabled ? `${duration} minutes` : "No time limit"}
                   </p>
                 </div>
               </div>

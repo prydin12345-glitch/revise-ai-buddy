@@ -271,28 +271,28 @@ it('counts whole question groups for a History-style paper and submits its saved
     expect(button('Replace Q3 with Q4')).toBeEnabled();
     expectRoute(1, 2, 3);
     click('Answer Question 1');
-    expect(await screen.findByText('3 required')).toBeInTheDocument();
-    expect(screen.getByText('0 answered')).toBeInTheDocument();
-    expect(screen.getByText(/80 marks/)).toBeInTheDocument();
+    const strip = within(await screen.findByRole('navigation', { name: 'Exam questions' }));
+    const progress = () => strip.getAllByRole('button').map(item => item.getAttribute('aria-label')?.replace('Go to question ', ''));
+    expect(progress()).toEqual(['1, not answered', '2, 0 of 2 parts answered', '3, not answered']);
     expect(fixture.choiceWrites).toEqual([
         { selectedParentIds: ['2'], expectedRevision: 0 },
         { selectedParentIds: ['2', '3'], expectedRevision: 1 },
     ]);
 
     fireEvent.change(screen.getByPlaceholderText('Type your answer here…'), { target: { value: 'Interpretations answer' } });
-    expect(screen.getByText('1 answered')).toBeInTheDocument();
+    expect(progress()[0]).toBe('1, answered');
     click('Next question');
     await screen.findByText('Assess their long-term significance.');
     const [partA, partB] = screen.getAllByPlaceholderText('Type your answer here…');
     fireEvent.change(partA, { target: { value: 'Impact answer' } });
-    expect(screen.getByText('1 answered')).toBeInTheDocument();
+    expect(progress()[1]).toBe('2, 1 of 2 parts answered');
     fireEvent.change(partB, { target: { value: 'Significance answer' } });
-    expect(screen.getByText('2 answered')).toBeInTheDocument();
+    expect(progress()[1]).toBe('2, 2 of 2 parts answered');
     click('Next question');
     await screen.findByText('Assess the role of political opposition.');
     fireEvent.change(screen.getByPlaceholderText('Type your answer here…'), { target: { value: 'Opposition answer' } });
-    expect(screen.getByText('3 answered')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'End Exam Early' }));
+    expect(progress()).toEqual(['1, answered', '2, 2 of 2 parts answered', '3, answered']);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Submit exam' })[0]);
     const dialog = await screen.findByRole('main', {name: 'Review your answers'});
     expect(within(dialog).getByText("You've answered the required questions.")).toBeInTheDocument();
     await chooseAI();
@@ -408,7 +408,7 @@ it('previews every Geography alternative before choosing, while the clock runs, 
     await screen.findByText('Explain ecosystem change.');
     click('Previous question');
     expect(await screen.findByDisplayValue('Waves break on the shore.')).toBeInTheDocument();
-    click('End Exam Early');
+    click('Submit exam');
     const dialog = await screen.findByRole('main', {name: 'Review your answers'});
     expect(dialog).toHaveTextContent(/Q1.*Q3.*Q6/);
     expect(dialog).toHaveTextContent(/120 marks/);
@@ -595,7 +595,7 @@ it('reviews, edits and self-submits the latest work with an unchanged optional r
     expect(screen.getByRole('timer')).toHaveTextContent('2:02');
     click('Edit question 3(a)');
     fireEvent.change(await screen.findByDisplayValue('Previous coast answer'), {target:{value:'Edited response'}});
-    click('End Exam Early');
+    click('Submit exam');
     expect(await screen.findByText('Edited response')).toBeVisible();
     click('Ready to submit');
     expect(screen.getByText('0 credits')).toBeVisible();
@@ -672,4 +672,45 @@ it('counts down, switches to time spent on a click, and counts up when there is 
     await waitFor(() => expect(screen.getByRole('group', { name: 'Time spent' })).toHaveTextContent(/^0:0[2-9]$/), { timeout: 4500 });
     expect(screen.queryByRole('button', { name: /Show time/ })).toBeNull();
     expect(fixture.calls).not.toContain('submit-exam');
+});
+
+it('carries on from the time already spent when an exam with no limit is reopened, and forgets it once submitted', async () => {
+    fixture.text = 'State the function of a ribosome.';
+    const key = 'exam:exam1:user:student:time-spent';
+    const clock = () => screen.findByRole('group', { name: 'Time spent' });
+    localStorage.setItem(key, JSON.stringify({ attempt: '2026-03-10T12:00:00Z', seconds: 30 }));
+    const first = open();
+    expect(await clock()).toHaveTextContent(/^0:3[01]$/);
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!).seconds).toBeGreaterThanOrEqual(32), { timeout: 4500 });
+    first.unmount();
+    const second = open();
+    expect(await clock()).toHaveTextContent(/^0:3[2-9]$/);
+    fireEvent.change(screen.getByPlaceholderText('Type your answer here…'), { target: { value: 'Makes proteins' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Submit exam' })[0]);
+    await screen.findByRole('main', { name: 'Review your answers' });
+    await chooseAI();
+    await screen.findByText('Exam review');
+    expect(localStorage.getItem(key)).toBeNull();
+    second.unmount();
+});
+
+it.each([
+    ['an earlier sitting', 'exam:exam1:user:student:time-spent', '2025-01-01T09:00:00Z'],
+    ['another student on this device', 'exam:exam1:user:someone-else:time-spent', '2026-03-10T12:00:00Z'],
+])('does not pick up the time from %s', async (_, key, attempt) => {
+    fixture.text = 'State the function of a ribosome.';
+    localStorage.setItem(key, JSON.stringify({ attempt, seconds: 900 }));
+    open();
+    expect(await screen.findByRole('group', { name: 'Time spent' })).toHaveTextContent(/^0:0\d$/);
+});
+
+it('never uses the time spent on this device for a timed exam', async () => {
+    fixture.text = 'State the function of a ribosome.';
+    fixture.timer = { enabled: true, duration_minutes: 90, time_remaining_seconds: 3600 };
+    const key = 'exam:exam1:user:student:time-spent';
+    localStorage.setItem(key, JSON.stringify({ attempt: '2026-03-10T12:00:00Z', seconds: 30 }));
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: /^Time left (1:00:00|59:5\d)\. Show time spent$/ }));
+    expect(screen.getByRole('button', { name: /^Time spent 30:0\d\. Show time left$/ })).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(key)!).seconds).toBe(30);
 });

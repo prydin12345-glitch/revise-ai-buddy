@@ -25,8 +25,10 @@ interface CurriculumTopicBadgeProps {
   onSessionTimeLimitChange?: (minutes: number | null) => void;
   /** Profile's saved educational tier */
   profileEducationalTier?: string | null;
-  /** Profile's saved time limit */
+  /** Time limit this exam starts from: the profile's own, or none */
   profileTimeLimit?: number | null;
+  /** This exam's timer right now, shared with the Settings step. Null when off. */
+  timeLimit?: number | null;
   /** Called when educational tier is overridden for this session */
   onSessionEducationalTierChange?: (tier: string) => void;
 }
@@ -44,18 +46,21 @@ export const CurriculumTopicBadge = ({
   onSessionTimeLimitChange,
   profileEducationalTier,
   profileTimeLimit,
+  timeLimit = null,
   onSessionEducationalTierChange,
 }: CurriculumTopicBadgeProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const [deselectedTopics, setDeselectedTopics] = useState<Set<string>>(new Set());
   const [sessionQuestionOverride, setSessionQuestionOverride] = useState<number | null>(null);
-  const [sessionTimeOverride, setSessionTimeOverride] = useState<number | null>(null);
+  // What is being typed. The timer itself lives on the page.
+  const [timeText, setTimeText] = useState<string | null>(null);
   const [showSessionPopover, setShowSessionPopover] = useState(false);
   // Show the "session only" reminder once per edit episode, not on every tick.
   const sessionToastShownRef = useRef(false);
 
   const activeTopics = topics.filter((t) => !deselectedTopics.has(t));
-  const hasSessionOverrides = deselectedTopics.size > 0 || sessionQuestionOverride !== null || sessionTimeOverride !== null;
+  const timeChanged = !!onSessionTimeLimitChange && timeLimit !== (profileTimeLimit ?? null);
+  const hasSessionOverrides = deselectedTopics.size > 0 || sessionQuestionOverride !== null || timeChanged;
 
   const toggleTopic = (topic: string) => {
     setDeselectedTopics((prev) => {
@@ -85,14 +90,15 @@ export const CurriculumTopicBadge = ({
     noteSessionEdit();
   };
 
-  const handleSessionTimeChange = (value: number) => {
-    setSessionTimeOverride(value);
-    onSessionTimeLimitChange?.(value);
-    noteSessionEdit();
+  // An emptied box goes back to the profile's own limit, or to no limit.
+  const handleSessionTimeChange = (text: string) => {
+    setTimeText(text);
+    onSessionTimeLimitChange?.(text === "" ? profileTimeLimit ?? null : parseInt(text) || 0);
+    if (text !== "") noteSessionEdit();
   };
 
   const effectiveQuestionCount = sessionQuestionOverride ?? questionCount;
-  const effectiveTimeLimit = sessionTimeOverride ?? profileTimeLimit;
+  const effectiveTimeLimit = onSessionTimeLimitChange ? timeLimit : profileTimeLimit;
 
   return (
     <div
@@ -158,22 +164,16 @@ export const CurriculumTopicBadge = ({
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5">
                   <Clock className="h-3 w-3 text-muted-foreground" />
-                  <Label className="text-xs">Time limit (minutes)</Label>
+                  <Label htmlFor="session-time-limit" className="text-xs">Time limit (minutes)</Label>
                 </div>
                 <Input
+                  id="session-time-limit"
                   type="number"
-                  min={0}
+                  min={1}
                   placeholder={profileTimeLimit ? `Profile default: ${profileTimeLimit}` : "No limit"}
-                  value={sessionTimeOverride ?? ""}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (v === "") {
-                      setSessionTimeOverride(null);
-                      onSessionTimeLimitChange?.(null);
-                    } else {
-                      handleSessionTimeChange(parseInt(v) || 0);
-                    }
-                  }}
+                  value={timeText ?? timeLimit ?? ""}
+                  onChange={(e) => handleSessionTimeChange(e.target.value)}
+                  onBlur={() => setTimeText(null)}
                   className="h-8 text-sm"
                 />
               </div>
@@ -192,7 +192,7 @@ export const CurriculumTopicBadge = ({
                   className="w-full text-xs h-7"
                   onClick={() => {
                     setSessionQuestionOverride(null);
-                    setSessionTimeOverride(null);
+                    setTimeText(null);
                     setDeselectedTopics(new Set());
                     onActiveTopicsChange?.(topics);
                     onSessionQuestionCountChange?.(questionCount);

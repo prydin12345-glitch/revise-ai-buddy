@@ -41,6 +41,7 @@ import { ResourcePackPreview } from "@/components/practice/ResourcePackPreview";
 import { AIResourceGenerator } from "@/components/practice/AIResourceGenerator";
 import { CurriculumPromptModal } from "@/components/exam/CurriculumPromptModal";
 import { CurriculumTopicBadge } from "@/components/exam/CurriculumTopicBadge";
+import { startingTimer } from "@/lib/exam-timer-defaults";
 import { useExamNameValidator } from "@/hooks/useExamNameValidator";
 import { useUserPreferences } from "@/hooks/useUserPreferences";
 import { resolveProfileContext } from "@/lib/profile-context";
@@ -189,7 +190,7 @@ export default function CreateExam() {
   const [includeGraphs, setIncludeGraphs] = useState(true);
   
   // Timer settings
-  const [timerEnabled, setTimerEnabled] = useState(false);
+  const [timerEnabled, setTimerEnabled] = useState(startingTimer(null).enabled);
   const [timerDuration, setTimerDuration] = useState(60);
   const [durationError, setDurationError] = useState(false);
   
@@ -207,7 +208,7 @@ export default function CreateExam() {
   const [choicePublishFailed, setChoicePublishFailed] = useState(false);
   const [publishingChoices, setPublishingChoices] = useState(false);
   const [totalQuestionsGenerated, setTotalQuestionsGenerated] = useState(0);
-  const [duration, setDuration] = useState(60);
+  const [duration, setDuration] = useState(startingTimer(null).duration);
   
   // Subject mismatch detection state
   const [subjectMismatchData, setSubjectMismatchData] = useState<{
@@ -317,8 +318,21 @@ export default function CreateExam() {
   const sourcePattern = generationContext.profileTemplate?.context.evidence?.designSignals?.progression;
   const requiredPattern = sourcePattern?.basis === "required" ? sourcePattern.mode : undefined;
 
+  // Choosing or removing a profile starts the timer again from that choice, so
+  // one profile's limit can never carry over to another. A time typed after
+  // that is this exam's own and always wins.
+  const applyStartingTimer = (profile: { time_limit_minutes?: number | null } | null) => {
+    const timer = startingTimer(profile);
+    setTimerEnabled(timer.enabled);
+    setDuration(timer.duration);
+    setDurationError(false);
+    setSessionTimeLimitOverride(null);
+    setProfileTimeLimit(profile?.time_limit_minutes || null);
+  };
+
   // Handle subject selection with random color assignment
   const handleSubjectChange = (newSubject: string) => {
+    if (selectedProfile) applyStartingTimer(null);
     setSubjectId(newSubject);
     setSelectedProfile(null);
     setDifficultyOverride(null);
@@ -360,14 +374,10 @@ export default function CreateExam() {
       setActiveProfileTopics(profile.topics);
       
       // Apply profile's educational tier and time limit
+      applyStartingTimer(profile);
       if (profile.educational_tier) {
         setEducationalTier(profile.educational_tier);
         setProfileEducationalTier(profile.educational_tier);
-      }
-      if (profile.time_limit_minutes) {
-        setTimerEnabled(true);
-        setDuration(profile.time_limit_minutes);
-        setProfileTimeLimit(profile.time_limit_minutes);
       }
       
       // Apply ALL advanced structure settings from profile
@@ -410,7 +420,8 @@ export default function CreateExam() {
     if (urlProfileId) {
       const match = getProfilesForSubject(subjectId).find((p) => p.id === urlProfileId);
       if (!match) return; // profiles may still be loading — retry next render
-      handleSelectProfile(urlProfileId);
+      // A restored setup already has this profile, and may have its own time.
+      if (selectedProfile !== urlProfileId) handleSelectProfile(urlProfileId);
       setShowProfilePrompt(false); // the link already chose; don't prompt
     }
     deepLinkAppliedRef.current = true;
@@ -418,6 +429,7 @@ export default function CreateExam() {
   }, [deepLinkParams, subjectId, getProfilesForSubject]);
 
   const handlePracticeAll = (topics: string[]) => {
+    applyStartingTimer(null);
     setSelectedProfile('all_topics');
     setDifficultyOverride(null);
     setProfileTopics(topics);
@@ -432,8 +444,7 @@ export default function CreateExam() {
     setProfileTopics([]);
     setActiveProfileTopics([]);
     setProfileEducationalTier(null);
-    setProfileTimeLimit(null);
-    setSessionTimeLimitOverride(null);
+    applyStartingTimer(null);
     setProfileMcqCount(null);
     setProfileWrittenCount(null);
     setProfileQuestionStructure(null);
@@ -963,11 +974,13 @@ export default function CreateExam() {
                           onRemoveProfile={clearProfile}
                           onActiveTopicsChange={setActiveProfileTopics}
                           profileEducationalTier={profileEducationalTier}
-                          profileTimeLimit={profileTimeLimit}
+                          profileTimeLimit={selectedProfile === 'all_topics' ? startingTimer(null).duration : profileTimeLimit}
+                          timeLimit={timerEnabled ? duration : null}
                           onSessionQuestionCountChange={(count) => setTotalQuestions(count)}
                           onSessionTimeLimitChange={(mins) => {
                             setSessionTimeLimitOverride(mins);
-                            if (mins != null) { setTimerEnabled(true); setDuration(mins); }
+                            setTimerEnabled(mins != null);
+                            if (mins != null) { setDuration(mins); setDurationError(false); }
                           }}
                         /></div>
                       );
@@ -1423,10 +1436,17 @@ export default function CreateExam() {
                                             </div>
                                           </div>
                                           <Switch
+                                            aria-label="Enable Timer"
                                             checked={timerEnabled}
                                             onCheckedChange={setTimerEnabled}
                                           />
                                         </div>
+
+                                        {!timerEnabled && activeProfileRow && !profileTimeLimit && (
+                                          <p className="text-sm text-muted-foreground">
+                                            Your profile has no time limit. Turn this on to add one for this exam.
+                                          </p>
+                                        )}
 
                                         {timerEnabled && (
                                           <div className="pt-2">

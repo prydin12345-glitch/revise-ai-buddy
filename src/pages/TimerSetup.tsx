@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/hooks/use-toast";
 import { Clock } from "lucide-react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
+import { loadSavedTimer } from "@/lib/exam-timer-defaults";
 
 export default function TimerSetup() {
   const { draftId } = useParams();
@@ -15,6 +16,18 @@ export default function TimerSetup() {
   const [timerEnabled, setTimerEnabled] = useState(false);
   const [duration, setDuration] = useState(60);
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(!!draftId);
+
+  // Show the timer this exam already has, so saving here cannot wipe it.
+  useEffect(() => {
+    if (!draftId) return;
+    let active = true;
+    loadSavedTimer(draftId).then(timer => {
+      if (active && timer) { setTimerEnabled(timer.enabled); setDuration(timer.duration); }
+    }).catch(() => toast({ title: "Could not load the saved timer", description: "Check the time limit before you save.", variant: "destructive" }))
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [draftId]);
 
   const handleSave = async () => {
     if (timerEnabled && duration <= 0) {
@@ -76,6 +89,8 @@ export default function TimerSetup() {
                 </div>
               </div>
               <Switch
+                aria-label="Enable Timer"
+                disabled={loading}
                 checked={timerEnabled}
                 onCheckedChange={setTimerEnabled}
               />
@@ -100,7 +115,7 @@ export default function TimerSetup() {
 
             <Button
               onClick={handleSave}
-              disabled={saving}
+              disabled={saving || loading}
               className="w-full bg-[#1e40af] hover:bg-[#1e40af]/90"
             >
               {saving ? "Saving..." : "Continue to Preview"}
