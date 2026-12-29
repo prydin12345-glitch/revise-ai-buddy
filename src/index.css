@@ -130,8 +130,8 @@ All colors MUST be HSL.
     --info-border: 262 83% 85%;
     
     /* Gradients for status */
-    --gradient-success: linear-gradient(135deg, hsl(142 71% 50%) 0%, hsl(142 71% 45%) 100%);
-    --gradient-warning: linear-gradient(135deg, hsl(38 92% 55%) 0%, hsl(38 92% 50%) 100%);
+    --gradient-success: linear-gradient(hsl(var(--success)), hsl(var(--success)));
+    --gradient-warning: linear-gradient(hsl(var(--warning)), hsl(var(--warning)));
     --gradient-info: linear-gradient(135deg, hsl(262 83% 63%) 0%, hsl(262 83% 58%) 100%);
 
     /* Sidebar styles — slightly darker than main bg for distinction */
@@ -230,8 +230,8 @@ All colors MUST be HSL.
     --info-light: 231 40% 20%;
     --info-border: 231 50% 45%;
 
-    --gradient-success: linear-gradient(135deg, hsl(142 45% 50%) 0%, hsl(142 45% 45%) 100%);
-    --gradient-warning: linear-gradient(135deg, hsl(38 70% 55%) 0%, hsl(38 70% 50%) 100%);
+    --gradient-success: linear-gradient(hsl(var(--success)), hsl(var(--success)));
+    --gradient-warning: linear-gradient(hsl(var(--warning)), hsl(var(--warning)));
     --gradient-info: linear-gradient(135deg, hsl(231 70% 62%) 0%, hsl(231 70% 58%) 100%);
 
     /* Sidebar — one step lighter than app, one step darker than card */

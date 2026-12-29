@@ -1,93 +1,112 @@
 /* Screen-only foundations. Printed papers and PDF diagram palettes keep their
-   existing styles; subject colours and assessment status remain meaningful. */
+   existing styles; subject colours and assessment status remain meaningful.
+
+   Colours follow the "protanopia and deuteranopia" idea: blue means correct or
+   done, grey means partial or a caution, red means wrong or destructive. Light
+   is white; dark is deep navy with white text. There is no green or orange.
+   tailwind.config.ts gives the fixed green and amber classes the same meaning. */
 @layer utilities {
   @media screen {
     :root {
-      --background: 40 20% 97%;
-      --foreground: 220 24% 15%;
+      --background: 0 0% 100%;
+      --foreground: 213 12.7% 13.9%;
       --card: 0 0% 100%;
-      --card-foreground: 220 24% 15%;
+      --card-foreground: 213 12.7% 13.9%;
       --popover: 0 0% 100%;
-      --popover-foreground: 220 24% 15%;
-      --primary: 222 64% 37%;
+      --popover-foreground: 213 12.7% 13.9%;
+      --primary: 212 92.1% 44.5%;
       --primary-foreground: 0 0% 100%;
-      --primary-light: 222 45% 95%;
-      --secondary: 40 12% 93%;
-      --secondary-foreground: 220 24% 15%;
-      --muted: 40 12% 93%;
-      --muted-foreground: 220 10% 40%;
-      --accent: 222 30% 94%;
-      --accent-foreground: 222 64% 30%;
-      --border: 35 12% 84%;
-      --border-strong: 220 10% 65%;
-      --input: 35 8% 56%;
-      --ring: 222 64% 37%;
-      --track: 35 12% 87%;
+      --primary-solid: 212 92.1% 44.5%;
+      --primary-light: 199 100% 93.3%;
+      --secondary: 210 23.1% 94.9%;
+      --secondary-foreground: 213 12.7% 13.9%;
+      --muted: 210 25% 95.3%;
+      --muted-foreground: 211 10.6% 39%;
+      --accent: 211 72.4% 94.3%;
+      --accent-foreground: 213 94.4% 35.1%;
+      --border: 208 19.5% 84.9%;
+      --border-strong: 211 10.4% 60.6%;
+      --input: 214 10% 55.1%;
+      --ring: 212 92.1% 44.5%;
+      --track: 210 18.8% 87.5%;
       --radius: 0.5rem;
       --radius-lg: 0.5rem;
       --radius-sm: 0.375rem;
       --surface-panel: 0 0% 100%;
-      --surface-panel-2: 40 20% 97%;
-      --surface-hover: 40 12% 93%;
-      --surface-inset: 40 15% 96%;
-      --sidebar-background: 40 15% 95%;
-      --sidebar-foreground: 220 24% 15%;
-      --sidebar-primary: 222 64% 37%;
-      --sidebar-accent: 222 30% 90%;
-      --sidebar-accent-foreground: 222 64% 30%;
-      --sidebar-border: 35 12% 84%;
-      --sidebar-ring: 222 64% 37%;
+      --surface-panel-2: 210 28.6% 97.3%;
+      --surface-hover: 210 23.1% 94.9%;
+      --surface-inset: 210 28.6% 97.3%;
+      --sidebar-background: 210 28.6% 97.3%;
+      --sidebar-foreground: 213 12.7% 13.9%;
+      --sidebar-primary: 212 92.1% 44.5%;
+      --sidebar-accent: 211 64.1% 92.4%;
+      --sidebar-accent-foreground: 213 94.4% 35.1%;
+      --sidebar-border: 208 19.5% 84.9%;
+      --sidebar-ring: 212 92.1% 44.5%;
       --destructive: 0 70% 40%;
-      --success: 152 58% 28%;
-      --warning: 32 85% 30%;
+      --success: 212 92.1% 44.5%;
+      --warning: 211 10.6% 39%;
       --warning-foreground: 0 0% 100%;
-      --info: 222 64% 37%;
-      --info-light: 222 45% 95%;
-      --info-border: 222 35% 80%;
+      --info: 212 92.1% 44.5%;
+      --info-light: 199 100% 93.3%;
+      --info-border: 208 100% 66.5%;
+      --surface-elevated: 0 0% 100%;
+      --success-foreground: 0 0% 100%;
+      --success-light: 199 100% 93.3%;
+      --success-border: 208 100% 66.5%;
+      --warning-light: 210 23.1% 94.9%;
+      --warning-border: 211 10.4% 60.6%;
     }
 
     .dark {
-      --background: 220 10% 10%;
-      --foreground: 40 15% 94%;
-      --card: 220 9% 14%;
-      --card-foreground: 40 15% 94%;
-      --popover: 220 9% 17%;
-      --popover-foreground: 40 15% 94%;
-      --primary: 220 75% 76%;
-      --primary-foreground: 220 30% 14%;
-      --primary-light: 220 35% 22%;
-      --secondary: 220 8% 19%;
-      --secondary-foreground: 40 15% 94%;
-      --muted: 220 8% 19%;
-      --muted-foreground: 220 10% 73%;
-      --accent: 220 20% 22%;
-      --accent-foreground: 220 75% 83%;
-      --border: 220 7% 29%;
-      --border-strong: 220 8% 43%;
-      --input: 220 7% 50%;
-      --ring: 220 75% 76%;
-      --track: 220 8% 23%;
-      --surface-panel: 220 9% 14%;
-      --surface-panel-2: 220 10% 12%;
-      --surface-hover: 220 8% 21%;
-      --surface-inset: 220 10% 12%;
-      --sidebar-background: 220 10% 12%;
-      --sidebar-foreground: 40 15% 94%;
-      --sidebar-primary: 220 75% 76%;
-      --sidebar-primary-foreground: 220 30% 14%;
-      --sidebar-accent: 220 20% 22%;
-      --sidebar-accent-foreground: 220 75% 83%;
-      --sidebar-border: 220 7% 29%;
-      --sidebar-ring: 220 75% 76%;
+      --background: 219 40% 9.8%;
+      --foreground: 210 66.7% 96.5%;
+      --card: 218 35.2% 13.9%;
+      --card-foreground: 210 66.7% 96.5%;
+      --popover: 218 33.3% 15.9%;
+      --popover-foreground: 210 66.7% 96.5%;
+      --primary: 212 100% 67.3%;
+      --primary-foreground: 219 40% 9.8%;
+      --primary-solid: 216 83.6% 52.2%;
+      --primary-light: 213 54.9% 20%;
+      --secondary: 217 31.9% 17.8%;
+      --secondary-foreground: 210 66.7% 96.5%;
+      --muted: 218 31.8% 16.7%;
+      --muted-foreground: 213 12.6% 65.9%;
+      --accent: 217 39.6% 20.8%;
+      --accent-foreground: 207 100% 82.4%;
+      --border: 218 27.1% 23.1%;
+      --border-strong: 218 20.4% 36.5%;
+      --input: 218 15.7% 47.5%;
+      --ring: 212 100% 67.3%;
+      --track: 218 27.1% 23.1%;
+      --surface-panel: 218 35.2% 13.9%;
+      --surface-panel-2: 218 35.5% 12.2%;
+      --surface-hover: 217 31.9% 17.8%;
+      --surface-inset: 218 37.9% 11.4%;
+      --sidebar-background: 218 35.5% 12.2%;
+      --sidebar-foreground: 210 66.7% 96.5%;
+      --sidebar-primary: 212 100% 67.3%;
+      --sidebar-primary-foreground: 219 40% 9.8%;
+      --sidebar-accent: 217 39.6% 20.8%;
+      --sidebar-accent-foreground: 207 100% 82.4%;
+      --sidebar-border: 218 27.1% 23.1%;
+      --sidebar-ring: 212 100% 67.3%;
       --destructive: 0 65% 62%;
       --destructive-foreground: 220 8% 8%;
-      --success: 142 45% 55%;
-      --success-foreground: 220 8% 8%;
-      --warning: 38 70% 60%;
-      --warning-foreground: 38 100% 10%;
-      --info: 220 75% 76%;
-      --info-light: 220 35% 22%;
-      --info-border: 220 35% 40%;
+      --success: 212 100% 67.3%;
+      --success-foreground: 219 40% 9.8%;
+      --warning: 210 12.7% 72.2%;
+      --warning-foreground: 219 40% 9.8%;
+      --info: 212 100% 67.3%;
+      --info-light: 213 54.9% 20%;
+      --info-border: 214 60.7% 46.9%;
+      --surface-elevated: 218 33.3% 15.9%;
+      --success-light: 213 54.9% 20%;
+      --success-border: 214 60.7% 46.9%;
+      --warning-light: 218 28.3% 20.8%;
+      --warning-border: 218 15.7% 47.5%;
+      --info-foreground: 219 40% 9.8%;
     }
 
     :where(button, a, input, textarea, select, [tabindex]):focus-visible {
@@ -95,16 +114,19 @@
       outline-offset: 3px;
     }
 
+    /* Solid blue buttons keep white text in dark mode. The lighter --primary is
+       for links and icons, where that blue would be too dark to read. */
+    .dark :is(.bg-primary.text-primary-foreground, .bg-tutor-gradient) {
+      --primary-foreground: 0 0% 100%;
+      background-color: hsl(var(--primary-solid));
+    }
+    .dark .bg-primary.text-primary-foreground:is(button, a):not(:disabled):hover { background-color: #388bfd; }
+
     .bg-tutor-gradient { background-image: none; background-color: hsl(var(--primary)); }
     .text-gradient { background-image: none; color: hsl(var(--primary)); }
     .card-hover { transform: none; box-shadow: none; }
     .card-hover:hover { transform: none; box-shadow: none; border-color: hsl(var(--border-strong)); }
     .button-glow, .button-glow:hover { box-shadow: none; }
-
-    .landing-reveal { opacity: 1 !important; transform: none !important; }
-    .landing-page h1, .landing-page h2 { font-family: Manrope, ui-sans-serif, system-ui, sans-serif; }
-    .landing-page h1 { text-wrap: balance; }
-    .landing-page h2 { line-height: 1.2; text-wrap: balance; }
 
     .class-thumbnail { background: hsl(var(--surface-panel-2)) !important; }
     .class-subject-label { color: hsl(var(--foreground)) !important; }
@@ -125,7 +147,7 @@
     .examly-review .prose :is(p, li) { font-size: 1rem; }
 
     @media (prefers-reduced-motion: reduce) {
-      .landing-page *, .examly-workspace * { scroll-behavior: auto !important; }
+      .examly-workspace * { scroll-behavior: auto !important; }
     }
   }
 }

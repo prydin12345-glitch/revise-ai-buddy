@@ -119,9 +119,9 @@ export const ExamManagementCard = ({
 
   // Progress bar color based on status
   const getProgressColor = () => {
-    if (isComplete) return "#22c55e"; // green
+    if (isComplete) return "hsl(var(--success))";
     if (isOverdue) return "#ef4444"; // red
-    if (progressPercent > 0) return "#f59e0b"; // amber
+    if (progressPercent > 0) return "hsl(var(--warning))";
     return subjectColor;
   };
 

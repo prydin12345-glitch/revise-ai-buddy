@@ -22,13 +22,13 @@
           var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
           if (stored === 'dark' || (!stored && prefersDark)) {
             document.documentElement.classList.add('dark');
-            document.documentElement.style.backgroundColor = '#17181c';
+            document.documentElement.style.backgroundColor = '#0f1623';
           } else {
-            document.documentElement.style.backgroundColor = '#f9f8f6';
+            document.documentElement.style.backgroundColor = '#ffffff';
           }
         } catch (e) {
           document.documentElement.classList.add('dark');
-          document.documentElement.style.backgroundColor = '#17181c';
+          document.documentElement.style.backgroundColor = '#0f1623';
         }
       })();
     </script>

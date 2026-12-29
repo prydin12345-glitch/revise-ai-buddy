@@ -83,7 +83,7 @@
 .stats-month-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .stats-month-grid button { min-height: 48px; border-radius: 13px; background: hsl(var(--muted) / .55); font-size: 13px; font-weight: 500; }
 .stats-month-grid button:hover:not(:disabled):not([aria-pressed="true"]) { background: hsl(var(--primary) / .1); }
-.stats-month-grid button[aria-pressed="true"] { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+.stats-month-grid button[aria-pressed="true"] { background: hsl(var(--primary-solid)); color: #fff; }
 .stats-month-grid button:disabled { opacity: .35; cursor: default; }
 .stats-month-grid button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 .stats-date-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0 6px; }
@@ -91,7 +91,7 @@
 .stats-date-cell { position: relative; height: 40px; padding: 0; text-align: center; }
 .stats-date-day { position: relative; z-index: 1; width: 40px; max-width: 100%; height: 40px; border-radius: 50%; font-size: 13px; font-variant-numeric: tabular-nums; }
 .stats-date-day:hover:not(:disabled):not(.is-selected), .stats-date-day.is-today { background: hsl(var(--muted)); }
-.stats-date-day.is-selected { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); font-weight: 650; }
+.stats-date-day.is-selected { background: hsl(var(--primary-solid)); color: #fff; font-weight: 650; }
 .stats-date-day.is-range-middle { border-radius: 0; width: 100%; background: hsl(var(--primary) / .1); color: hsl(var(--foreground)); font-weight: 500; }
 .stats-date-cell:has(.is-range-start:not(.is-range-end))::before, .stats-date-cell:has(.is-range-end:not(.is-range-start))::before { content: ''; position: absolute; top: 0; bottom: 0; background: hsl(var(--primary) / .1); }
 .stats-date-cell:has(.is-range-start:not(.is-range-end))::before { left: 50%; right: 0; }
@@ -118,7 +118,7 @@
 .stats-score-date-strip button > i { width: 3px; height: 3px; border-radius: 50%; background: transparent; }
 .stats-score-date-strip button[aria-current="date"] > i { background: currentColor; }
 .stats-score-date-strip button:hover:not(:disabled):not([aria-pressed="true"]) { background: hsl(var(--muted)); }
-.stats-score-date-strip button[aria-pressed="true"] { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+.stats-score-date-strip button[aria-pressed="true"] { background: hsl(var(--primary-solid)); color: #fff; }
 .stats-score-date-strip button[aria-pressed="true"] > span { color: inherit; opacity: .85; }
 .stats-score-date-strip button:disabled { opacity: .3; }
 .stats-score-date-strip button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
