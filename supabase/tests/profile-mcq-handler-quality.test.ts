@@ -11,11 +11,11 @@ function profileContext(t: ReturnType<typeof templateFixture>){
   const saved=prepareProfileSave(proposal,t);
   return {context_version:2,resolved_by:'server',subject_name:t.identity.subject,exam_board:'AQA',educational_tier:'level3',assessment_tier:'not_tiered',profile_template:snapshotTemplate({...saved.settings,profile_template:saved.context})};
 }
-function snapshot(){
+function snapshot(binary=false){
   const t=templateFixture();
   t.identity={country:'GB',educationSystem:'UK',stage:'Secondary',qualification:'A-level',subject:'Physics',organisation:'AQA',course:'7408',component:'7408/2',specificationVersion:'Not verified',tier:'not_tiered'};
   t.marks=1;t.durationMinutes=10;t.topics=['Capacitors'];t.calculator='allowed';
-  t.sections=[{id:'practice',title:'Original software fixture',groups:[{id:'one',parts:[{id:'part',topic:'Capacitors',marks:1,response:'mcq_single',demand:'AO2',resource:'none'}]}]}];
+  t.sections=[{id:'practice',title:'Original software fixture',groups:[{id:'one',parts:[{id:'part',topic:'Capacitors',marks:1,response:'mcq_single',...(binary?{mcqStyle:'true_false' as const}:{}),demand:'AO2',resource:'none'}]}]}];
   return profileContext(t);
 }
 interface GuidedMarkingFixture {
@@ -23,10 +23,11 @@ interface GuidedMarkingFixture {
   figures: unknown[];
   rows: Array<{id:string;question_number:string;question_type:string;marks:number;question_text:string;correct_answer:string}>;
 }
-async function handler(name:'submit-exam'|'grade-practice-question',options:{answer?:string;correct?:string;choices?:string[];foreign?:boolean;saveFailure?:boolean;forgedContext?:boolean;physicsContext?:'new'|'legacy'|'client';guided?:GuidedMarkingFixture}={}){
+async function handler(name:'submit-exam'|'grade-practice-question',options:{newQuiz?:boolean;binaryPaper?:boolean;answer?:string;correct?:string;choices?:string[];foreign?:boolean;saveFailure?:boolean;forgedContext?:boolean;physicsContext?:'new'|'legacy'|'client';guided?:GuidedMarkingFixture}={}){
   const calls:any[]=[],writes:any[]=[],filters:any[]=[],fetches:any[]=[],requests:any[]=[];
   const context=options.guided?.context ?? (options.physicsContext ? {context_version:2,resolved_by:options.physicsContext==='client'?'client':'server',subject_name:'Physics',course_id:'physics-fixture',
-    ...(options.physicsContext==='legacy'?{}:{physics_generation_version:1})} : snapshot());
+    ...(options.physicsContext==='legacy'?{}:{physics_generation_version:1})} : snapshot(options.binaryPaper));
+  if(options.newQuiz)(context as any).practice_mcq_version=1;
   if(options.forgedContext)(context as any).resolved_by='client';
   const row={id:'part',question_number:'1',question_type:'mcq',marks:1,question_text:'Which capacitance is correct?',options:options.choices??['$40\\,\\mu\\mathrm{F}$','$80\\,\\mu\\mathrm{F}$','$160\\,\\mu\\mathrm{F}$','$320\\,\\mu\\mathrm{F}$'],correct_answer:options.correct??'80\\,μF'};
   const client={auth:{getUser:async()=>({data:{user:{id:user}},error:null})},
@@ -170,4 +171,13 @@ describe('actual versioned Physics MCQ handlers without a profile template',()=>
     const h=await handler('submit-exam',{physicsContext:'legacy',choices,correct:'B'}),r=await h.run();
     expect(r.status).toBe(200);expect(h.fetches).toHaveLength(0);expect(JSON.stringify(h.calls.find(c=>c.name==='finish_exam_responses').args)).toContain('"score":1');
   });
+});
+
+it.each([{physicsContext:'legacy' as const},{binaryPaper:true}])('marks a new four-choice quiz independently of its full-paper layout %o',async setup=>{
+ const h=await handler('grade-practice-question',{...setup,newQuiz:true,choices:['Nucleus','Chloroplast','Ribosome','Vacuole'],correct:'B',answer:'B'});
+ const response=await h.run();
+ expect(response.status).toBe(200);
+ expect(await response.json()).toMatchObject({score:1,isCorrect:true});
+ expect(h.fetches).toHaveLength(0);
+ expect(h.writes.filter(w=>w.table==='practice_question_answers')).toHaveLength(1);
 });
