@@ -41,7 +41,7 @@ import {
 } from "@/components/nuclear/nuclear-equation-detector";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Check, AlertCircle, Menu, ChevronLeft, Flag, BookOpen, ChevronDown, ChevronUp, X } from "lucide-react";
+import { Loader2, Check, AlertCircle, ChevronLeft, Flag, BookOpen, ChevronDown, ChevronUp, X } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { ResourcePack, ResourceItem } from "@/components/practice/ResourcePackUploader";
@@ -496,6 +496,16 @@ const ExamInProgress = () => {
       };
     }
   }, [isReadOnly, loading, timerEnabled, isSubmitting, timerNeedsReinit]);
+
+  // An untimed exam has no countdown, so its clock counts up. Display only:
+  // nothing is saved, and it can never end or submit the exam.
+  useEffect(() => {
+    if (isReadOnly || loading || isSubmitting || timerEnabled) return;
+    const tick = () => setTimeElapsed(Math.floor((Date.now() - startTime.current) / 1000));
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [isReadOnly, loading, timerEnabled, isSubmitting]);
 
   const loadQuestions = async (isActive: () => boolean) => {
     setLoading(true);
@@ -1622,9 +1632,8 @@ const ExamInProgress = () => {
           {sitting && (
             <button type="button" className="exam-bar-list" aria-label="Toggle question navigation" aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen(!sidebarOpen)}>
-              <Menu aria-hidden className="hidden h-5 w-5 sm:block" />
-              <span className="sm:hidden">{currentGroup.parent}</span>
-              <ChevronDown aria-hidden className="h-4 w-4 shrink-0 sm:hidden" />
+              {currentGroup.parent}
+              <ChevronDown aria-hidden className="h-4 w-4 shrink-0" />
             </button>
           )}
           <h1 className={`truncate font-bold ${sitting ? 'sr-only sm:not-sr-only sm:truncate' : ''}`}>{examName || 'Exam in Progress'}</h1>
@@ -1636,7 +1645,10 @@ const ExamInProgress = () => {
               {timeRemaining <= 60 && <span className="hidden text-xs font-bold sm:inline">Final minute</span>}
             </div>
           ) : !isReadOnly && (
-            <div className="exam-bar-timer"><span>{formatTime(timeElapsed)}</span></div>
+            <div className="exam-bar-timer">
+              <span className="hidden text-sm font-medium sm:inline">Time spent</span>
+              <span>{formatTime(timeElapsed)}</span>
+            </div>
           )}
 
           {/* Auto-save status, for screen readers */}
@@ -1663,6 +1675,7 @@ const ExamInProgress = () => {
           {!isReadOnly && !browsing && (
             <QuestionOptionsMenu
               mode="exam"
+              exitInTopBar
               hideNavigation={hideNavigation}
               onToggleNavigation={toggleNavigation}
               isFlagged={flaggedQuestions.has(currentGroup.questions[0]?.id)}
@@ -1941,6 +1954,15 @@ const ExamInProgress = () => {
                 <button type="button" role="tab" aria-selected={examView === 'insert'} onClick={() => setExamView('insert')}>
                   Insert ({insertFigures.length})
                 </button>
+              </div>
+            )}
+            {!!resourcePack?.items.length && (
+              <div className="exam-resources" role="group" aria-label="Resources">
+                {resourcePack.items.map(item => (
+                  <button key={item.id} type="button" onClick={() => setSelectedResource(item)}>
+                    <BookOpen aria-hidden className="h-4 w-4 shrink-0" />{item.source_label}
+                  </button>
+                ))}
               </div>
             )}
           </div>

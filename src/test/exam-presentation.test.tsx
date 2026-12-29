@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { awaitsFinalAnswer, contrast, describeProgress, examColours } from '@/lib/exam-presentation';
 import { ExamQuestionStrip } from '@/components/exam/ExamQuestionStrip';
 import { QuestionCardShell } from '@/components/quiz/QuestionCardShell';
+import { QuestionOptionsMenu } from '@/components/quiz/QuestionOptionsMenu';
 import { MathRenderer } from '@/components/MathRenderer';
 import { PRESET_COLORS, SUBJECT_COLOR_MAP } from '@/utils/subjectColors';
 
@@ -77,4 +78,17 @@ it('keeps the full stop on the same line as a short equation without losing any 
   expect(kept).toEqual([',', '.']);
   expect(container.textContent).toContain(' find ');
   expect(container.textContent).toContain(' Cost is $5$, then ');
+});
+
+it('drops Quit from the exam menu only when the top bar has it, and leaves practice alone', async () => {
+  const props = { hideNavigation: false, onToggleNavigation: vi.fn(), isFlagged: false, onToggleFlag: vi.fn(), onQuitAndSave: vi.fn(), onSubmitAll: vi.fn() };
+  const names = async (extra: object) => {
+    const view = render(<QuestionOptionsMenu mode="exam" {...props} {...extra} />);
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Question options' }), { key: 'Enter' });
+    const items = (await screen.findAllByRole('menuitem')).map(i => [i.textContent, i.className.includes('sm:hidden')]);
+    view.unmount();
+    return items;
+  };
+  expect(await names({ exitInTopBar: true })).toEqual([['Hide Navigation', false], ['Flag Question', false], ['Submit Exam', true]]);
+  expect(await names({ mode: 'practice' })).toEqual([['Hide Navigation', false], ['Flag Question', false], ['Quit & Save', false], ['Submit All', false]]);
 });

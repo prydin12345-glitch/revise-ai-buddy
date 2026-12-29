@@ -30,6 +30,14 @@ box appears, credits, routing and the database.
 - Flag has its own footer button and calls the existing `toggleFlag`.
 - The Questions/Insert switch shows only when the paper has an insert.
 
+## Follow-up changes
+
+- The ☰ button is gone on tablets and laptops, because the number strip already moves between questions. Phones keep "Question 5 ▾".
+- Resource pack items open from links under the question heading. They used to be reachable only through that list.
+- `QuestionOptionsMenu` takes `exitInTopBar`, set only by the exam page. It drops Quit, and shows Submit on phones only.
+- **Timer logic:** untimed exams showed `0:00` forever because only the timed countdown updated the clock. A separate effect now
+  counts up from when the page opened. It is not saved, so it restarts when a student quits and comes back.
+
 ## Keep these
 
 - The class `answer-page-header`: `MathPad` measures it.

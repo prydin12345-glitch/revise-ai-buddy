@@ -72,7 +72,8 @@
 .exam-bar .exam-bar-submit.hidden { display: none; }
 .exam-bar .exam-bar-list { gap: 6px; }
 @media (min-width: 640px) {
-  .exam-bar .exam-bar-list { margin-left: -10px; }
+  /* The numbers under the bar already move between questions. */
+  .exam-bar .exam-bar-list { display: none; }
   .exam-bar .exam-bar-submit.hidden { display: inline-flex; }
 }
 .exam-bar-timer {
@@ -173,6 +174,18 @@
   font-weight: 600;
 }
 .exam-view-switch button[aria-selected='true'] { border-color: var(--exam-accent); color: hsl(var(--foreground)); }
+
+.exam-resources { display: flex; grid-column: 1 / -1; flex-wrap: wrap; gap: 4px 20px; }
+.exam-resources button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--exam-accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+.exam-resources button:hover { text-decoration: underline; text-underline-offset: 4px; }
 
 .exam-part-wrap + .exam-part-wrap { margin-top: 40px; padding-top: 36px; border-top: 1px solid var(--exam-line); }
 .exam-paper .exam-part {

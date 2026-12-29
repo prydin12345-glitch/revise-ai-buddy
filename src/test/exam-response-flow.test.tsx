@@ -657,3 +657,12 @@ it('keeps self-marking unavailable while tutor criteria are withheld', async () 
     expect(button('Choose AI marking')).toBeEnabled();
     expect(fixture.submissions).toEqual([]);
 });
+
+it('counts up on an untimed exam and never ends it', async () => {
+    fixture.text = 'State the function of a ribosome.';
+    open();
+    await screen.findByText('Time spent');
+    expect(await screen.findByText(/^0:0[2-9]$/, {}, { timeout: 4500 })).toBeInTheDocument();
+    expect(fixture.calls).not.toContain('submit-exam');
+    expect(screen.queryByText(/Time is up/i)).toBeNull();
+});
