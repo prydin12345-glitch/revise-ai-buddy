@@ -464,6 +464,46 @@ def dock_presses(browser, width, pointer):
     expect(dock).to_be_visible()
     page.locator("article").first.click(position={"x": 6, "y": 8})
     expect(dock).to_have_count(0)
+    # The original corner click uses a mouse even on a touch viewport.
+    # Reopen an existing expression and press outside before MathLive's
+    # deferred focus arrives. Keep the pointer down across that handoff.
+    page.evaluate("window.scrollTo({top:0,behavior:'instant'})")
+    toggle = editor.locator(".math-toggle").bounding_box()
+    corner = page.locator("article").first.bounding_box()
+    x, y = corner["x"] + 6, corner["y"] + 8
+    page.evaluate("""() => {
+      window.outsidePress = null;
+      // Touch can keep existing focus until release. It must never acquire
+      // new equation focus after the user has pressed outside.
+      window.lateEquationFocus = false;
+      window.addEventListener('focusin', e => {
+        if (window.outsidePress && e.target.matches('math-field')) window.lateEquationFocus = true;
+      }, true);
+      window.addEventListener('pointerdown', e => {
+        if (e.target.closest('article') && !e.target.closest('.answer-editor')) {
+          window.outsidePress = [e.pointerType, document.querySelector('.answer-pad')?.dataset.padFor];
+        }
+      }, true);
+    }""")
+    opener = page.touchscreen.tap if pointer == "touch" else page.mouse.click
+    opener(toggle["x"] + toggle["width"]/2, toggle["y"] + toggle["height"]/2)
+    if pointer == "touch":
+        cdp.send("Input.dispatchTouchEvent", dict(type="touchStart", touchPoints=[dict(x=x, y=y)]))
+    else:
+        cdp.send("Input.dispatchMouseEvent", dict(type="mousePressed", x=x, y=y, button="left",
+                                                  clickCount=1, pointerType=pointer))
+    page.wait_for_timeout(160)
+    assert page.evaluate("outsidePress") == [pointer, "a:primary"]
+    if pointer == "touch":
+        cdp.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
+    else:
+        cdp.send("Input.dispatchMouseEvent", dict(type="mouseReleased", x=x, y=y, button="left",
+                                                  clickCount=1, pointerType=pointer))
+    expect(dock).to_have_count(0)
+    expect(mf).not_to_be_focused()
+    assert not page.evaluate("lateEquationFocus")
+    equation(editor, "1")
+    equation(other, "2")
     page.close()
     print("PASS", width, pointer, "Power / Fraction / Letters, normal and null blur, empty and existing, navigation")
 
