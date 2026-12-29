@@ -3,7 +3,7 @@ import {describe,expect,it} from 'vitest';
 import {extract,boundaryHandler,practice} from './aqa-alevel-runtime';
 import {alevelPaper2Fixture,alevelPaper2Snapshot} from './aqa-alevel-paper2-fixtures';
 import {biologyPracticeCacheVersion} from '../functions/_shared/biology-practice';
-import {buildCacheKey} from '../functions/_shared/cache-utils';
+import {practiceCacheKey} from '../functions/_shared/practice-cache';
 
 it.each(['short_practice','full_mock'] as const)('generates and finalises Paper 2 %s with one consistent saved reading',async mode=>{
   const {plan}=alevelPaper2Fixture(mode),r=await extract(false,mode,'paper_2');
@@ -60,7 +60,7 @@ describe.each(['generate-practice-questions','get-practice-questions'])('%s Pape
   it('reads only the Paper 2 cache without a model call',async()=>{
     const r=await practice(name,true,false,'paper_2'),c=alevelPaper2Snapshot('short_practice');
     expect(r.set.extraction_error??'').toBe('');expect(r.set.extraction_status).toBe('completed');expect(r.calls).toHaveLength(0);
-    const key=await buildCacheKey({subject:'Biology',examBoard:'AQA',educationalLevel:'level3',assessmentTier:'not_tiered',courseId:c.course_id,paperId:'paper_2',presetVersion:1,resourceVersion:biologyPracticeCacheVersion(c),topics:['Photosynthesis'],difficulty:'mixed',questionFormat:'mixed',questionCount:2});
+    const key=await practiceCacheKey({subject:'Biology',examBoard:'AQA',educationalLevel:'level3',assessmentTier:'not_tiered',courseId:c.course_id,paperId:'paper_2',presetVersion:1,resourceVersion:biologyPracticeCacheVersion(c),topics:['Photosynthesis'],difficulty:'mixed',questionFormat:'mixed',questionCount:2},'owner',r.set,'uk','rev');
     expect(r.reads[0].cache_key).toBe(key);
   });
 });

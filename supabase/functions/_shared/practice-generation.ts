@@ -9,7 +9,7 @@ import { proseOnly } from "./programming-content.ts";
 import { profileLanguageInstructions, useCurriculumStyle } from "./profile-language.ts";
 import { generateResponseFormats, responseProposalCaller, commitGeneratedResponses } from './response-generation.ts';
 import { responseFormatsEnabled } from './response-format-policy.ts';
-import { checkBiologyPracticeCourse, biologyPracticeInstructions, assertBiologyPractice, biologyCachedRows, usesBiologyPracticeValidation, biologyPracticeCacheVersion, normalizeBiologyPracticePayload } from './biology-practice.ts';
+import { checkBiologyPracticeCourse, biologyPracticeInstructions, assertBiologyPractice, usesBiologyPracticeValidation, biologyPracticeCacheVersion, normalizeBiologyPracticePayload } from './biology-practice.ts';
 import { PHYSICS_CACHE_VERSION, usesPhysicsGenerationContract } from './physics-generation-policy.ts';
 import { physicsGenerationInstructions, physicsResourceForStorage, physicsPrivateKeyForStorage } from './physics-generation-contract.ts';
 import { normalizeGeneratedQuestion } from './model-question-normalization.ts';
@@ -24,7 +24,8 @@ import { getRegionalPersona, getRegionAwareSubjectInstructions, getExamHardening
 import { buildGenerationContext, formatGenerationContextPrompt } from "./generation-context.ts";
 import { detectLiteraryText, buildLiteraryTextInstructions, buildExtractSafetyInstruction } from "./copyright-rules.ts";
 import { translateExamBoard, getBoardMarkSchemeStyle, MULTI_PART_GRAPH_INSTRUCTIONS, buildBiologyInstructions, buildMathsInstructions, buildCircuitInstructions as buildCircuitRuleInstructions, buildPhysicsInstructions } from "./prompt-templates.ts";
-import { buildCacheKey, buildBaseCacheKey, isCacheEntryCompatible, shuffleArray } from "./cache-utils.ts";
+import { practicePlan, practiceMedia } from './practice-plan.ts';
+import { practiceCacheKey, takeUnusedQuiz } from './practice-cache.ts';
 import { establishGenerationContext, assessmentTierPrompt } from "./profile-context.ts";
 import type { snapshotTemplate } from "./profile-template-context.ts";
 import { foldSourceText } from "./source-text-match.ts";
@@ -122,10 +123,12 @@ export async function generateQuestionsInBackground(
     console.log('Starting background generation for set:', setId);
 
     // ── CANONICAL SUBJECT DETECTION — computed once, used everywhere ──
-    const subjectProfile = detectSubject(setData.subject_id || '');
+    if (setData.extraction_status === 'completed') return;
+    const plan = practicePlan(setData);
+    const effectiveQuestionCount = plan.count;
 
     // ── OPTIMISATION 1: CHECK CACHE BEFORE AI CALL ──
-    const isCustomNicheForCache = !subjectProfile.isKnownAcademic;
+
 
     // ── PROFILE CONTEXT — authoritative snapshot, created and owned server-side ──
     // A snapshot the SERVER wrote is reused on retries; a client-written one is
@@ -156,6 +159,7 @@ export async function generateQuestionsInBackground(
         return { ...row, table_data: undefined, responseGrid: row.table_data ?? key?.table_data };
       });
       const issues: PracticeIssue[] = [];
+      if (rows.length !== plan.count) return [{index:-1,detail:'Incorrect practice question count.'}];
       const result = validateQuestionCandidates(candidates, {
         sharedResources: inserts, biologyResources: subjectProfile.isBiology,
         ...(physicsGeneration ? {physicsGeneration: true, scope: scopePhysics} : {}),
@@ -166,6 +170,11 @@ export async function generateQuestionsInBackground(
       }
       for (const [index,row] of candidates.entries()) {
         try {
+          const slot = plan.slots[index];
+          if (row.question_number !== slot.number) throw Error('Use the requested question number.');
+          if (slot.difficulty && row.difficulty_level !== slot.difficulty) throw Error('Set difficulty_level to ' + slot.difficulty);
+          if ((row.question_type === 'mcq') !== (slot.format === 'mcq'))
+            throw Error('Use the requested format: ' + slot.format);
           if (row.question_type === 'table_grid') {
             const table = row.responseGrid;
             if (!Array.isArray(table?.headers) || !table.headers.length || !Array.isArray(table.rows) || !table.rows.length)
@@ -198,11 +207,49 @@ export async function generateQuestionsInBackground(
       setData.exam_board = profileIdentity.organisation;
       setData.educational_tier = profileIdentity.qualification;
     }
+    const subjectProfile = detectSubject(setData.subject_id || '');
     checkBiologyPracticeCourse(generationContext);
     const coursePracticeInstructions = biologyPracticeInstructions(generationContext);
     const resolvedAssessmentTier = (generationContext?.assessment_tier as string | null) ?? null;
     const resolvedCourseId = (generationContext?.course_id as string | null) ?? null;
 
+    const notesValidation = validateNotes(setData.notes);
+    logNotesModeration('generate-practice-questions', notesValidation.auditLog);
+
+    // Block if notes contain disallowed content
+    if (!notesValidation.valid) {
+      console.error('Notes validation failed:', notesValidation.auditLog.blockedPhrases);
+      await supabaseClient
+        .from('practice_question_sets')
+        .update({
+          extraction_status: 'failed',
+          extraction_error: 'Notes contain disallowed content. Please revise your notes.',
+        })
+        .eq('id', setId);
+
+      // In background function, throw error instead of returning Response
+      throw new Error('Notes validation failed: Notes contain disallowed content');
+    }
+
+    // Format notes for safe inclusion in prompt
+    const notesSection = formatNotesForPrompt(notesValidation.sanitized);
+
+    let curriculumRegion = profileIdentity?.country ?? '';
+    if (!profileIdentity) try {
+      const { data: prefs } = await supabaseClient
+        .from('user_preferences')
+        .select('curriculum_region')
+        .eq('user_id', userId)
+        .maybeSingle();
+      curriculumRegion = prefs?.curriculum_region || '';
+    } catch (e) {
+      console.log('Could not fetch curriculum_region:', e);
+    }
+    console.log('Practice questions curriculum region:', curriculumRegion);
+
+    // Build combined generation context (region + level)
+    const counts = {question_count:plan.count, written_count:plan.written, mcq_count:plan.mcq};
+    Object.assign(setData, counts);
     const cacheParams = {
       subject: setData.subject_id ?? '',
       examBoard: setData.exam_board ?? '',
@@ -220,134 +267,38 @@ export async function generateQuestionsInBackground(
       questionCount: setData.question_count ?? 20,
     };
 
-    // Determine variation slot for this student
-    const MAX_VARIATION_SLOTS = 5;
-    let variationSlot = 0;
-    const baseCacheKey = (!interactiveResponses && !privateEvidence && !isCustomNicheForCache && cacheParams.examBoard && cacheParams.educationalLevel)
-      ? await buildBaseCacheKey(cacheParams)
-      : null;
-
-    const forceRefresh = (setData as any).__force_refresh === true;
-
-    if (baseCacheKey && !forceRefresh) {
-      // Get or create student's slot tracking record (use service role — RLS bypass)
-      const { data: slotRecord } = await supabaseClient
-        .from('student_cache_slots')
-        .select('last_slot_used')
-        .eq('user_id', userId)
-        .eq('base_cache_key', baseCacheKey)
-        .single();
-
-      if (!slotRecord) {
-        // First time — slot 0
-        await supabaseClient
-          .from('student_cache_slots')
-          .insert({
-            user_id: userId,
-            base_cache_key: baseCacheKey,
-            last_slot_used: 0,
-          });
-        variationSlot = 0;
-      } else {
-        // Advance to next slot
-        variationSlot = (slotRecord.last_slot_used + 1) % MAX_VARIATION_SLOTS;
-        await supabaseClient
-          .from('student_cache_slots')
-          .update({
-            last_slot_used: variationSlot,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('user_id', userId)
-          .eq('base_cache_key', baseCacheKey);
-      }
-      console.log(`Variation slot ${variationSlot} for user ${userId}, base key ${baseCacheKey}`);
+    const standalone = !setData.example_questions_file_url && !setData.specification_file_url &&
+      !setData.resource_pack_id && (!setData.resource_mode || setData.resource_mode === 'none');
+    let cacheKey: string | null = null;
+    if (standalone && !interactiveResponses && !privateEvidence && subjectProfile.isKnownAcademic) {
+      try {
+        const revision = setData.profile_id ? await supabaseClient.from('subject_exam_profiles').select('updated_at')
+          .eq('id',setData.profile_id).eq('user_id',userId).maybeSingle() : null;
+        if (!revision || (!revision.error && revision.data?.updated_at)) {
+          cacheKey = await practiceCacheKey(cacheParams,userId,{...setData,generation_context:generationContext},
+            curriculumRegion,revision?.data?.updated_at);
+        }
+      } catch { console.warn('Practice cache identity unavailable'); }
     }
-
-    const cacheKey = privateEvidence ? null : await buildCacheKey({
-      ...cacheParams,
-      isCustomNiche: isCustomNicheForCache,
-      variationSlot,
-    });
-
-    if (!interactiveResponses && !privateEvidence && cacheKey && !forceRefresh) {
-      const { data: cached } = await supabaseClient
-        .from('question_generation_cache')
-        .select('questions, hit_count, subject, exam_board, educational_level')
-        .eq('cache_key', cacheKey)
-        .gt('expires_at', new Date().toISOString())
-        .single();
-
-      if (cached && isCacheEntryCompatible(cached as any, cacheParams) && Array.isArray(cached.questions) && !validatePractice(cached.questions).length &&
-          (!physicsGeneration || physicsPracticeResult(cached.questions as any[]).ok)) {
-        assertBiologyPractice(cached.questions as any[], generationContext, setData.subtopics ?? []);
-        console.log(`Cache HIT slot ${variationSlot} for key ${cacheKey} — skipping AI call`);
-        await supabaseClient.from('question_generation_cache')
-          .update({ hit_count: (cached.hit_count || 0) + 1 })
-          .eq('cache_key', cacheKey);
-
-        const shuffled = shuffleArray(cached.questions as any[]);
-        // Also shuffle MCQ options within each question
-        const shuffledWithOptions = shuffled.map((q: any) => {
-          if (q.question_type === 'mcq' && Array.isArray(q.options)) {
-            return { ...q, options: shuffleArray(q.options) };
-          }
-          return q;
-        });
-        // Assign new IDs and set_id
-        const questionsToInsert = usesBiologyPracticeValidation(generationContext)
-          ? biologyCachedRows(cached.questions as any[], setId, (setData as any).profile_id ?? null)
-          : shuffledWithOptions.map((q: any, i: number) => ({
-          ...q,
-          set_id: setId,
-          profile_id: (setData as any).profile_id ?? null,
-        }));
-
-        assertPhysicsPractice(questionsToInsert);
-        await supabaseClient.from('practice_questions').delete().eq('set_id', setId);
-        const {error: cachedInsertError} = await supabaseClient.from('practice_questions').insert(questionsToInsert);
-        if (cachedInsertError) throw cachedInsertError;
-        await supabaseClient.from('practice_question_sets').update({
-          extraction_status: 'completed',
-          total_questions_generated: questionsToInsert.length,
-        }).eq('id', setId);
-
-        // Log cache hit
-        await logAIUsage(supabaseClient, {
-          userId: userId,
-          feature: 'practice_generation',
-          model: 'cache',
-          inputTokens: 0,
-          outputTokens: 0,
-          cacheHit: true,
-          subject: setData.subject_id,
-        });
-
-        console.log(`Served ${questionsToInsert.length} cached questions (slot ${variationSlot}) for set ${setId}`);
+    if (cacheKey && setData.__force_refresh !== true) {
+      const rows = await takeUnusedQuiz(supabaseClient,cacheKey,userId,setId,setData.profile_id ?? null)
+        .catch(() => undefined);
+      if (rows && !validatePractice(rows).length) {
+        const insert = await supabaseClient.from('practice_questions').insert(rows);
+        if (insert.error) throw insert.error;
+        const update = await supabaseClient.from('practice_question_sets').update({
+          ...counts, extraction_status:'completed', extraction_error:null, total_questions_generated:rows.length,
+        }).eq('id',setId);
+        if (update.error) throw update.error;
+        await logAIUsage(supabaseClient,{userId,feature:'practice_generation',model:'cache',
+          inputTokens:0,outputTokens:0,cacheHit:true,subject:setData.subject_id});
         return;
       }
-      console.log(`Cache MISS slot ${variationSlot} for key ${cacheKey} — proceeding with AI generation`);
-    } else if (forceRefresh) {
-      console.log('Force refresh requested — skipping cache check');
     }
-
-    await credits.reserve();
-    // Interactive attempts are committed atomically; never clear an existing attempt on retry.
-    if(interactiveResponses) {
-      const {data:existing,error}=await supabaseClient.from('practice_questions').select('id').eq('set_id',setId).limit(1);
-      if(error)throw new Error('Existing interactive attempt could not be checked');
-      if(existing?.length) { if(setData.extraction_status==='completed')return; throw new Error('This quiz already has questions. Create a fresh set instead of replacing responses.'); }
-    } else {
-      await supabaseClient.from('practice_questions').delete().eq('set_id',setId);
-    }
-
-    await supabaseClient
-      .from('practice_question_sets')
-      .update({
-        extraction_status: 'extracting',
-        extraction_error: null,
-        total_questions_generated: 0,
-      })
-      .eq('id', setId);
+    const starting = await supabaseClient.from('practice_question_sets').update({
+      ...counts, extraction_status:'extracting', extraction_error:null, total_questions_generated:0,
+    }).eq('id',setId);
+    if (starting.error) throw starting.error;
 
     // ── INSERT FIGURES FOR PRACTICE (Option A: figure first) ────────────────
     // Same engine as exams: shared prompt + validation gates. Figures are
@@ -364,7 +315,7 @@ export async function generateQuestionsInBackground(
         ...((setData as any).subtopic ? [String((setData as any).subtopic)] : []),
       ].filter(Boolean);
       console.log(`[insert] practice subject="${practiceSubject}" capable=${PRACTICE_INSERT_CAPABLE.test(practiceSubject)} topics=${practiceTopics.length}`);
-      if (PRACTICE_INSERT_CAPABLE.test(practiceSubject)) {
+      if (!standalone && !setData.resource_pack_id && PRACTICE_INSERT_CAPABLE.test(practiceSubject)) {
         try {
           const figPrompt = buildInsertFiguresPrompt(
             `${practiceSubject} practice questions at ${(setData as any).educational_tier || 'GCSE/A-Level'} level`,
@@ -372,6 +323,7 @@ export async function generateQuestionsInBackground(
             String((setData as any).exam_board || '')
           );
           const figureLanguage = profileLanguageInstructions(profileIdentity);
+          await credits.reserve();
           const figResp = await requestAI.forPurpose('insert')('https://ai.gateway.lovable.dev/v1/chat/completions', {
             method: 'POST',
             headers: { 'Authorization': `Bearer ${PRACTICE_AI_KEY}`, 'Content-Type': 'application/json' },
@@ -547,6 +499,7 @@ Return a JSON array of resources in this exact format:
 
 Extract all resources found. If the document appears to be a question paper rather than an insert, still extract any embedded sources, scenarios, or data that appear within questions.`;
 
+            await credits.reserve();
             const aiResponse = await requestAI.forPurpose('resources')('https://ai.gateway.lovable.dev/v1/chat/completions', {
               method: 'POST',
               headers: {
@@ -722,41 +675,6 @@ EXAMPLE QUESTION FORMATS:
     }
 
     // Validate and sanitize notes
-    const notesValidation = validateNotes(setData.notes);
-    logNotesModeration('generate-practice-questions', notesValidation.auditLog);
-
-    // Block if notes contain disallowed content
-    if (!notesValidation.valid) {
-      console.error('Notes validation failed:', notesValidation.auditLog.blockedPhrases);
-      await supabaseClient
-        .from('practice_question_sets')
-        .update({
-          extraction_status: 'failed',
-          extraction_error: 'Notes contain disallowed content. Please revise your notes.',
-        })
-        .eq('id', setId);
-      
-      // In background function, throw error instead of returning Response
-      throw new Error('Notes validation failed: Notes contain disallowed content');
-    }
-
-    // Format notes for safe inclusion in prompt
-    const notesSection = formatNotesForPrompt(notesValidation.sanitized);
-
-    let curriculumRegion = profileIdentity?.country ?? '';
-    if (!profileIdentity) try {
-      const { data: prefs } = await supabaseClient
-        .from('user_preferences')
-        .select('curriculum_region')
-        .eq('user_id', userId)
-        .maybeSingle();
-      curriculumRegion = prefs?.curriculum_region || '';
-    } catch (e) {
-      console.log('Could not fetch curriculum_region:', e);
-    }
-    console.log('Practice questions curriculum region:', curriculumRegion);
-
-    // Build combined generation context (region + level)
     const generationCtx = useSavedStyle ? null : buildGenerationContext(curriculumRegion, setData.educational_tier);
     const tierPrompt = assessmentTierPrompt({
       assessmentTier: resolvedAssessmentTier as any,
@@ -810,45 +728,6 @@ EXAMPLE QUESTION FORMATS:
       console.log('Diagram suppression active — theoretical topics detected in:', setData.subtopics);
     }
 
-    // ── TIMEOUT CAP — reduce question count for complex subjects ──
-    const educationalLevel = (setData.educational_tier || '').toLowerCase();
-    const isComplexSubject = isSpecialised && (
-      educationalLevel.includes('undergrad') ||
-      educationalLevel.includes('postgrad') ||
-      educationalLevel.includes('professional') ||
-      educationalLevel.includes('university') ||
-      (setData.subtopics || []).length > 5
-    );
-    // Range-aware question count: client may pass min/max so AI picks a flexible count.
-    const rawCountMin = Number((setData as any).__count_min);
-    const rawCountMax = Number((setData as any).__count_max);
-    const hasCountRange =
-      Number.isFinite(rawCountMin) && Number.isFinite(rawCountMax) &&
-      rawCountMin > 0 && rawCountMax >= rawCountMin;
-    const countMin = hasCountRange ? Math.max(1, Math.floor(rawCountMin)) : setData.question_count;
-    const countMax = hasCountRange ? Math.max(countMin, Math.floor(rawCountMax)) : setData.question_count;
-    const targetQuestionCount = hasCountRange
-      ? Math.floor(Math.random() * (countMax - countMin + 1)) + countMin
-      : setData.question_count;
-    const effectiveQuestionCount = isComplexSubject
-      ? Math.min(targetQuestionCount, 8)
-      : targetQuestionCount;
-    if (effectiveQuestionCount < setData.question_count) {
-      console.log(`Complex subject detected — capping generation at ${effectiveQuestionCount} questions (requested: ${setData.question_count}) to prevent timeout`);
-    }
-    if (hasCountRange) {
-      console.log(`Question count range ${countMin}-${countMax}, target ${targetQuestionCount}`);
-      // Persist the chosen target so downstream UI shows the actual count.
-      try {
-        await supabaseClient
-          .from('practice_question_sets')
-          .update({ question_count: effectiveQuestionCount })
-          .eq('id', setId);
-      } catch (e) {
-        console.warn('Failed to persist target question count:', e);
-      }
-    }
-
     // Build regional persona and region-aware subject instructions
     const regionalPersona = useSavedStyle ? '' : getRegionalPersona(curriculumRegion);
     const regionSubjectInstructions = useSavedStyle ? '' : getRegionAwareSubjectInstructions(
@@ -869,36 +748,10 @@ EXAMPLE QUESTION FORMATS:
     const subtopicsLower = (setData.subtopics || []).map((s: string) => s.toLowerCase());
     const notesLower = (setData.notes || '').toLowerCase();
     
-    // Detect if subtopics/notes suggest graphs are needed
-    const graphKeywords = [
-      'graph', 'curve', 'plot', 'sketch', 'coordinate', 'transform', 'function', 
-      'f(x)', 'y=', 'linear', 'quadratic', 'cubic', 'parabola', 'asymptote',
-      'gradient', 'intercept', 'tangent', 'differentiation', 'integration',
-      'polynomial', 'exponential', 'logarithm', 'trigonometric', 'sine', 'cosine',
-      // Subject-aware graph keywords (Physics, Economics, etc.)
-      'velocity', 'acceleration', 'force', 'displacement', 'momentum', 'energy',
-      'supply', 'demand', 'cost', 'revenue', 'profit', 'equilibrium',
-      'subsidy', 'tax', 'tariff', 'price floor', 'price ceiling', 'quota', 'welfare',
-      'concentration', 'rate', 'temperature', 'pressure', 'volume'
-    ];
-    
-    const tableKeywords = [
-      'table', 'data', 'frequency', 'cumulative', 'statistics', 'probability',
-      'tally', 'survey', 'grouped', 'class interval', 'histogram', 'chemistry',
-      'periodic', 'element', 'compound', 'reaction', 'biology', 'physics'
-    ];
-    
-    // Check if any subtopic or notes contain these keywords
-    const needsGraphs = graphKeywords.some(kw => 
-      subtopicsLower.some((s: string) => s.includes(kw)) || notesLower.includes(kw)
-    );
-    
-    const needsTables = tableKeywords.some(kw => 
-      subtopicsLower.some((s: string) => s.includes(kw)) || notesLower.includes(kw)
-    );
-    
-    console.log('Auto-detected visual needs:', { needsGraphs, needsTables, subtopics: setData.subtopics });
-    
+    const media = practiceMedia(setData.subtopics ?? [],notesLower);
+    const needsGraphs = media.include_graphs;
+    const needsTables = media.include_tables;
+
     // Build visual question instructions based on AUTO-DETECTION (not manual toggles)
     // CRITICAL EXCLUSION — physics diagram sketches must NEVER use graph_plotting.
     // They are answered on a freehand drawing canvas, not a coordinate grid.
@@ -1393,8 +1246,8 @@ These topics must be interpreted ONLY within the context of "${subjectName}".
 
     // Determine MCQ/written split from format settings
     const questionFormat = setData.question_format || 'written_only';
-    const desiredMcqCount = questionFormat === 'mcq_only' ? setData.question_count : (setData.mcq_count || 0);
-    const desiredWrittenCount = questionFormat === 'written_only' ? setData.question_count : (setData.written_count || setData.question_count);
+    const desiredMcqCount = plan.mcq;
+    const desiredWrittenCount = plan.written;
 
     let mcqFormatInstruction = '';
     if (questionFormat === 'mcq_only') {
@@ -1449,9 +1302,7 @@ Do not include any options arrays.
 `;
     }
 
-    const countInstruction = hasCountRange
-      ? `Generate between ${countMin} and ${countMax} practice questions — aim for approximately ${effectiveQuestionCount}. Choose the exact number that best fits topic coverage; do not pad with repetitive questions, and do not cut short before key concepts are covered.`
-      : `Generate ${effectiveQuestionCount} practice questions.`;
+    const countInstruction = `Generate exactly ${plan.count} practice questions.`;
 
     let prompt = `${practiceFigBlock}${subjectLockInstruction}
 ${regionalPersona}
@@ -2278,6 +2129,7 @@ ${notesSection}`;
     const strictRetryPrompt = 'Return valid data. Use $...$ for inline math and $$...$$ for block math.';
 
     const callAi = async ({attempt,numbers,correction}: PracticeRequest) => {
+      const targets = plan.slots.filter(slot=>numbers.includes(slot.number));
       const sys = (attempt === 0 ? baseSystemPrompt : `${baseSystemPrompt} ${strictRetryPrompt}`) + "\n" + coursePracticeInstructions + "\n" + questionPresentation + correction;
 
       // Reliability fallback chain (tuned for heavy diagram-config prompts like physics):
@@ -2296,11 +2148,12 @@ ${notesSection}`;
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
       const effectivePrompt = prompt + '\nOriginal quiz brief above. For this call return ONLY these question_number strings, one standalone item per number: '
-        + JSON.stringify(numbers) + '. Exclude every other item. Use lowercase easy, medium or hard and worked_solution for working.';
+        + JSON.stringify(numbers) + '. The following per-item targets are mandatory for this response: ' + JSON.stringify(targets) + '. Exclude every other item. Use lowercase easy, medium or hard and worked_solution for working.';
 
       let response: Response;
       try {
         console.log(`Calling Lovable AI (tool mode) with model: ${model}`);
+        await credits.reserve();
         response = await requestAI.forPurpose('generation', attempt + 1)('https://ai.gateway.lovable.dev/v1/chat/completions', {
           method: 'POST',
           signal: controller.signal,
@@ -4030,27 +3883,14 @@ Generate questions that are meaningfully different from all of the above.`;
     await credits.finish(true);
     console.log('Questions generated successfully');
 
-    // ── OPTIMISATION 1: SAVE TO CACHE after successful generation ──
-    if (!interactiveResponses && !privateEvidence && cacheKey && questionsToInsert.length > 0) {
+    if (cacheKey) {
       try {
         await supabaseClient.from('question_generation_cache').upsert({
-          cache_key: cacheKey,
-          subject: setData.subject_id,
-          exam_board: setData.exam_board,
-          educational_level: cacheParams.educationalLevel,
-          topics: setData.subtopics,
-          difficulty: setData.difficulty_level,
-          question_format: setData.question_format,
-          question_count: setData.question_count,
-          questions: questionsToInsert,
-          expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-        });
-        console.log(`Cached ${questionsToInsert.length} questions with key ${cacheKey}`);
-      } catch (cacheErr) {
-        console.warn('Failed to cache questions:', cacheErr);
-      }
+          cache_key:cacheKey, subject:setData.subject_id, questions:{source:setId},
+          expires_at:new Date(Date.now()+30*24*60*60*1000).toISOString(),
+        }, {onConflict:'cache_key'});
+      } catch { console.warn('Failed to store practice cache reference'); }
     }
-
   } catch (error: any) {
     await credits.finish(false);
     console.error('Error generating practice questions:', error);

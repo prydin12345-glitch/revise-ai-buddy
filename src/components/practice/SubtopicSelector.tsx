@@ -317,8 +317,8 @@ interface SubtopicSelectorProps {
   onSubtopicsChange: (subtopics: string[]) => void;
   educationalTier?: string;
   examBoard?: string;
-  useAIInterpretation: boolean;
-  onAIInterpretationChange: (value: boolean) => void;
+  useAIInterpretation?: boolean;
+  onAIInterpretationChange?: (value: boolean) => void;
   /** Topics extracted from uploaded document via Deep Topic Scan */
   autoExtractedTopics?: string[];
   /** Detected board from uploaded document text */
@@ -504,7 +504,7 @@ export function SubtopicSelector({
             </TooltipProvider>
           )}
 
-          {/* AI interpretation toggle */}
+          {onAIInterpretationChange && (
           <div className="flex items-center gap-2">
             <Switch
               id="ai-interpretation"
@@ -514,7 +514,7 @@ export function SubtopicSelector({
             <Label htmlFor="ai-interpretation" className="text-sm text-muted-foreground">
               AI interpretation
             </Label>
-          </div>
+          </div>)}
         </div>
       </div>
 

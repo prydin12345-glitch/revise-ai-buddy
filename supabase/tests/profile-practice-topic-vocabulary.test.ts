@@ -253,3 +253,22 @@ it("refunds a single reservation after three rejected replies and records each p
   expect(result.writes.filter(w=>w.table==="ai_usage_tracking")).toHaveLength(3);
   expect(result.rows).toBeUndefined();
 });
+
+it("keeps all settings while repairing one ambiguous MCQ on the third call",async()=>{
+  const r=await generate({...mathsQuiz,settings:{...mathsQuiz.settings,question_format:"mixed",mcq_count:1,
+    written_count:9,difficulty_mode:"increasing",notes:"Include exact answers."},reply:n=>{
+    const first={...mathsRows()[0],question_type:"mcq",marks:1,difficulty_level:"easy",
+      question_text:"Which is the value of $2^3$?",options:["2","4","8",n===1?"8":"16"],correct_answer:n===2?"A and C":"C"};
+    return n===1?[first,...mathsRows().slice(1,3),{...mathsRows()[3],difficulty_level:"hard"}]:[first];
+  }});
+  expect(r.set.extraction_status,r.set.extraction_error).toBe("completed");
+  expect(r.set).toMatchObject({written_count:3,mcq_count:1,question_count:4});
+  expect(r.rows.map((q:any)=>q.difficulty_level)).toEqual(["easy","medium","medium","hard"]);
+  expect(r.calls).toHaveLength(3);
+  for(const call of r.calls) {
+    expect(vocabulary(call)).toEqual(maths);
+    expect(JSON.stringify(call.messages)).toContain("Include exact answers");
+    expect(call.tools[0].function.parameters.properties.questions.items.properties).toHaveProperty("worked_solution");
+  }
+  expect(r.calls[2].tools[0].function.description).toContain("exactly 1");
+});
