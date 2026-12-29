@@ -7,20 +7,20 @@
 /* Laptop layout only. Card presentation is shared in home-dashboard-components.css. */
 @media screen and (min-width: 1280px) and (pointer: fine) {
   :is(.examly-home-route, .examly-library-route) {
-    --background: 215 25% 96%;
+    --background: 210 28.6% 97.3%;
     --card: 0 0% 100%;
     --sidebar-background: 0 0% 100%;
-    --border: 216 19% 87%;
-    --sidebar-border: 216 19% 87%;
-    --surface-panel-2: 215 25% 97%;
+    --border: 208 19.5% 84.9%;
+    --sidebar-border: 208 19.5% 84.9%;
+    --surface-panel-2: 210 28.6% 97.3%;
   }
   .dark :is(.examly-home-route, .examly-library-route) {
-    --background: 220 17% 11%;
-    --card: 220 15% 15%;
-    --sidebar-background: 220 15% 15%;
-    --border: 220 12% 27%;
-    --sidebar-border: 220 12% 27%;
-    --surface-panel-2: 220 16% 13%;
+    --background: 219 40% 9.8%;
+    --card: 218 35.2% 13.9%;
+    --sidebar-background: 218 35.5% 12.2%;
+    --border: 218 27.1% 23.1%;
+    --sidebar-border: 218 27.1% 23.1%;
+    --surface-panel-2: 218 35.5% 12.2%;
   }
   :is(.examly-home-route, .examly-library-route) .examly-workspace-main {
     max-width: 1600px;

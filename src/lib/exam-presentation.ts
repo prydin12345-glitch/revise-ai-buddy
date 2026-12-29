@@ -14,7 +14,7 @@ import { isQuantitativeSubject } from '@/lib/subjectKind';
 
 const FALLBACK = '#3B82F6';
 const WHITE: Rgb = [255, 255, 255];
-const DARK_PAGE: Rgb = [23, 25, 28];
+const DARK_PAGE: Rgb = [15, 22, 35];
 type Rgb = [number, number, number];
 
 function readHex(colour: string | null | undefined): Rgb {
@@ -73,7 +73,7 @@ export function examColourStyle(subjectColour: string | null | undefined): CSSPr
 
 // ─── Progress ──────────────────────────────────────────────────────────────
 
-/** done = green, working = orange, empty = grey. */
+/** done = blue, working = half filled, empty = grey. */
 export type PartState = 'done' | 'working' | 'empty';
 
 /** Economics papers currently show a "Final answer" box on essays as well as

@@ -1,5 +1,18 @@
 import type { Config } from "tailwindcss";
 
+/* Colour-blind friendly palette. Components already say `green` or `emerald`
+   for correct and `amber`, `orange` or `yellow` for partial, so the names stay
+   and only what they draw changes: blue for correct, grey for partial. Science
+   diagrams, graphs and subject colours use their own hex values, not these. */
+const correct = {
+  50: "#ddf4ff", 100: "#ddf4ff", 200: "#b6e3ff", 300: "#80ccff", 400: "#58a6ff", 500: "#1f7ae0",
+  600: "#0969da", 700: "#0550ae", 800: "#033d8b", 900: "#0a3069", 950: "#052552",
+};
+const partial = {
+  50: "#f6f8fa", 100: "#eff2f5", 200: "#d1d9e0", 300: "#b7c0ca", 400: "#9da7b3", 500: "#6e7781",
+  600: "#59636e", 700: "#454c54", 800: "#393f46", 900: "#2f3742", 950: "#1f2733",
+};
+
 export default {
   darkMode: ["class"],
   content: ["./pages/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./app/**/*.{ts,tsx}", "./src/**/*.{ts,tsx}"],
@@ -73,6 +86,11 @@ export default {
           muted: "hsl(var(--danger-muted))",
           border: "hsl(var(--danger-border))",
         },
+        green: correct,
+        emerald: correct,
+        amber: partial,
+        orange: partial,
+        yellow: partial,
         coral: {
           500: "#FF7F6A",
         },

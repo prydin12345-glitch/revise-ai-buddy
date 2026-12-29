@@ -1,15 +1,15 @@
 .subject-stats-breakdown,
 .subject-stats-expanded {
-  --stats-topic-strong: #14b89b;
-  --stats-topic-developing: #8061ef;
-  --stats-topic-weak: #f78158;
+  --stats-topic-strong: #0969da;
+  --stats-topic-developing: #8250df;
+  --stats-topic-weak: #6e7781;
 }
 
 .dark .subject-stats-breakdown,
 .dark .subject-stats-expanded {
-  --stats-topic-strong: #35d5b4;
-  --stats-topic-developing: #a38aff;
-  --stats-topic-weak: #ff9b70;
+  --stats-topic-strong: #58a6ff;
+  --stats-topic-developing: #bc8cff;
+  --stats-topic-weak: #9da7b3;
 }
 
 .stats-topic-sector {
