@@ -4,7 +4,7 @@ import {extract,boundaryHandler,practice} from './ocr21c-pipeline-runtime';
 import {ocr21cFixture,ocr21cSnapshot} from './ocr21c-fixtures';
 import {fixtureScheme} from './aqa-paper2-fixtures';
 import {biologyPracticeCacheVersion} from '../functions/_shared/biology-practice';
-import {buildCacheKey} from '../functions/_shared/cache-utils';
+import {practiceCacheKey} from '../functions/_shared/practice-cache';
 
 describe.each(['breadth','depth'] as const)('real J257 %s extraction',paper=>{
   describe.each(['foundation','higher'] as const)('%s',tier=>{
@@ -95,8 +95,8 @@ describe.each(['generate-practice-questions','get-practice-questions'])('%s J257
       const r=await practice(paper,name,'foundation',true);
       expect(r.set.extraction_status).toBe('completed');expect(r.calls).toHaveLength(0);
       const c=ocr21cSnapshot(paper);
-      const key=await buildCacheKey({subject:'Biology',examBoard:'OCR',educationalLevel:'GCSE',assessmentTier:'foundation',courseId:c.course_id,
-        paperId:paper,presetVersion:1,resourceVersion:biologyPracticeCacheVersion(c),topics:['B4 Using food and controlling growth'],difficulty:'mixed',questionFormat:'mixed',questionCount:2});
+      const key=await practiceCacheKey({subject:'Biology',examBoard:'OCR',educationalLevel:'GCSE',assessmentTier:'foundation',courseId:c.course_id,
+        paperId:paper,presetVersion:1,resourceVersion:biologyPracticeCacheVersion(c),topics:['B4 Using food and controlling growth'],difficulty:'mixed',questionFormat:'mixed',questionCount:2},'owner',r.set,'england','rev');
       expect(r.reads[0].cache_key).toBe(key);
       const rows=r.writes.find(w=>w.table==='practice_questions'&&w.op==='insert').value;
       expect(rows[0].correct_answer).toBe('A');expect(rows[0].options[0]).toBe('Mitochondrion');expect(rows[0]).not.toHaveProperty('id');

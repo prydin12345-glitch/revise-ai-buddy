@@ -124,7 +124,7 @@ async function chooseProfile(subject = "Biology") {
 async function generate() {
   fireEvent.click(screen.getByRole("button", { name: "Generate" }));
   await waitFor(() => expect(state.invoke).toHaveBeenCalledWith("generate-practice-questions", {
-    body: { setId: "fixture-set", forceRefresh: true, questionCountMin: 1, questionCountMax: 4 },
+    body: { setId: "fixture-set", forceRefresh: false },
   }));
   return state.insert.mock.calls[0][0];
 }

@@ -4,7 +4,7 @@ import {extract,boundaryHandler,practice} from './edexcel-pipeline-runtime';
 import {edexcelFixture,edexcelSnapshot} from './edexcel-biology-fixtures';
 import {fixtureScheme} from './aqa-paper2-fixtures';
 import {biologyPracticeCacheVersion} from '../functions/_shared/biology-practice';
-import {buildCacheKey} from '../functions/_shared/cache-utils';
+import {practiceCacheKey} from '../functions/_shared/practice-cache';
 
 describe.each(['paper_1','paper_2'] as const)('real Edexcel %s extraction',paper=>{
   describe.each(['foundation','higher'] as const)('%s',tier=>{
@@ -107,8 +107,8 @@ describe.each(['generate-practice-questions','get-practice-questions'])('%s Edex
       const result=await practice(paper,name,'foundation',true);
       expect(result.set.extraction_status).toBe('completed');expect(result.calls).toHaveLength(0);
       const context=edexcelSnapshot(paper);
-      const key=await buildCacheKey({subject:'Biology',examBoard:'Edexcel',educationalLevel:'GCSE',assessmentTier:'foundation',courseId:context.course_id,
-        paperId:paper,presetVersion:1,resourceVersion:biologyPracticeCacheVersion(context),topics:['Key concepts in biology'],difficulty:'mixed',questionFormat:'mixed',questionCount:2});
+      const key=await practiceCacheKey({subject:'Biology',examBoard:'Edexcel',educationalLevel:'GCSE',assessmentTier:'foundation',courseId:context.course_id,
+        paperId:paper,presetVersion:1,resourceVersion:biologyPracticeCacheVersion(context),topics:['Key concepts in biology'],difficulty:'mixed',questionFormat:'mixed',questionCount:2},'owner',result.set,'england','rev');
       expect(result.reads[0].cache_key).toBe(key);
       const rows=result.writes.find(w=>w.table==='practice_questions'&&w.op==='insert').value;
       expect(rows[0].correct_answer).toBe('A');expect(rows[0].options[0]).toBe('Mitochondrion');expect(rows[0]).not.toHaveProperty('id');

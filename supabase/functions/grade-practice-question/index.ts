@@ -140,13 +140,15 @@ serve(async (req) => {
     }
 
 
-    // Versioned Physics and protected course questions use their saved choices
-    // and private key without a model call.
-    if((isNewPhysics||isProfileTemplate||isOcrAlevelBiology||isPearsonBiologyB)&&question.question_type==='mcq'){
-      biologyMarkingInstructions(gradeSet.generation_context);
+    // New quizzes validate one A–D answer before saving. Retain legacy
+    // course-specific routes for sets predating that server contract.
+    const fourChoices = gradeSet.generation_context?.resolved_by === 'server' &&
+      gradeSet.generation_context?.practice_mcq_version === 1;
+    if((fourChoices||isNewPhysics||isProfileTemplate||isOcrAlevelBiology||isPearsonBiologyB)&&question.question_type==='mcq'){
+      if (isNewPhysics||isProfileTemplate||isOcrAlevelBiology||isPearsonBiologyB) biologyMarkingInstructions(gradeSet.generation_context);
       if(Number(question.marks)!==1)throw new Error('Single-select MCQ mark allocation is invalid.');
       const part = plan?.parts.find(p => p.questionNumber === question.question_number);
-      const binary = part?.responseType === 'mcq_single' && part.mcqStyle === 'true_false';
+      const binary = !fourChoices && part?.responseType === 'mcq_single' && part.mcqStyle === 'true_false';
       const result=markSingleChoice(question,answerText,language,binary);
       const {error:saveError}=await supabase.from('practice_question_answers').upsert({
         user_id:user.id,set_id:setId,question_id:questionId,answer_text:answerText||'',working_out:workingOut,

@@ -11,6 +11,7 @@ import { loadLibraryQuestionMetadata } from '@/lib/library-question-metadata';
 
 const fake = vi.hoisted(() => ({ owner: 'alice', writes: [] as Array<{ table: string; action: string; filters: Record<string, unknown>; payload?: unknown }>, fail: false, noRow: false, release: null as null | (() => void), delay: false, metadata: [] as Array<{id:string;exam_id?:string;set_id?:string;marks:number|null}>, selections: [] as string[], offsets: [] as number[], repeatPage: false }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
+  functions: {invoke:vi.fn().mockResolvedValue({data:{pending:0}})},
   auth: { getUser: async () => ({data:{user:{id:fake.owner}},error:null}) },
   from: (table: string) => {
     const call = {table,action:'read',filters:{} as Record<string,unknown>,payload:undefined as unknown};let start=0,end=499;
@@ -158,4 +159,23 @@ describe('analytics cache coherency', () => {
     }
     unsubscribe(); app.clear(); reads.clear();
   });
+});
+
+it('clears local work for this owner and quiz only after confirmed deletion',async()=>{
+  const own="practice:paper:user:alice:draft:q";
+  const other="practice:paper:user:bob:draft:q";
+  const another="practice:other:user:alice:draft:q";
+  for(const key of [own,other,another,"practice_protractor_paper"]) sessionStorage.setItem(key,"draft");
+  const {result}=renderHook(()=>useLibraryItemActions("quiz"),{wrapper:Wrapper});
+  act(()=>result.current.requestDelete(item));
+  fake.fail=true;
+  await act(async()=>{await result.current.confirmDelete();});
+  expect(sessionStorage.getItem(own)).toBe("draft");
+  fake.fail=false;
+  await act(async()=>{await result.current.confirmDelete();});
+  expect(sessionStorage.getItem(own)).toBeNull();
+  expect(sessionStorage.getItem("practice_protractor_paper")).toBeNull();
+  expect(sessionStorage.getItem(other)).toBe("draft");
+  expect(sessionStorage.getItem(another)).toBe("draft");
+  sessionStorage.clear();
 });

@@ -90,6 +90,7 @@ async function recordJson(response: Response, fields: CallData, finish: (outcome
  * server-defined label and attempt number where the caller knows them. */
 export function providerFetch(
   db: any, userId: string | null, feature: string, operationId?: unknown, transport: typeof fetch = fetch,
+  receipt?: (data: CallData & { duration_ms: number; requested_model?: string }) => Promise<void>,
 ) {
   const runId = globalThis.crypto?.randomUUID?.();
   let index = 0;
@@ -103,16 +104,19 @@ export function providerFetch(
     async function finish(outcome: Outcome) {
       if (saved) return;
       saved = true;
+      const duration_ms = Math.max(0, Date.now() - start);
       try {
         const { error } = await db.from('provider_call_usage').insert({
           user_id: userId, feature, run_id: runId, call_index: callIndex,
           operation_id: typeof operationId === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(operationId)
             ? operationId : null,
           requested_model: requested, purpose, attempt, outcome, http_status: status,
-          duration_ms: Math.max(0, Date.now() - start), ...fields,
+          duration_ms, ...fields,
         });
         if (error) console.error('Provider usage unavailable', feature, error.code);
       } catch { console.error('Provider usage unavailable', feature); }
+      try { await receipt?.({ ...fields, duration_ms, requested_model: requested }); }
+      catch { console.error('Usage summary unavailable', feature); }
     }
     let response: Response;
     try {

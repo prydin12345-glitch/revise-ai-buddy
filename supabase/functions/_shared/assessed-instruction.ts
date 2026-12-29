@@ -5,15 +5,15 @@
 const commands = [
   // French infinitives and second-person plural imperatives.
   { conjunction: /^(?:et|puis)\s+/u, verbs: [
-    /^(?:calcul|démontr|montr|justifi|détermin|expliqu|étudi|donn|identifi|compar|trac|représent|précis|indiqu|énonc|rédig|évalu|analys|propos|établiss|complét|estim|vérifi|cherch|trouv|exprim|interprét|argument|discut|développ|factoris|examin|class|recopi|conjectur|dress|simplifi|coch|sélectionn|entour)(?:er|ez)$/u,
+    /^(?:calcul|démontr|montr|justifi|détermin|expliqu|étudi|donn|identifi|compar|trac|représent|précis|indiqu|énonc|rédig|évalu|analys|propos|établiss|complét|estim|vérifi|cherch|trouv|exprim|interprét|argument|discut|développ|factoris|examin|class|recopi|conjectur|dress|dériv|intégr|rationalis|simplifi|coch|sélectionn|entour)(?:er|ez)$/u,
     /^(?:établir|prouver|prouvez|construire|construisez|résoudre|résolvez|choisir|choisissez|définir|définissez|décrire|décrivez|écrire|écrivez|déduire|déduisez|lire|lisez|répondre|répondez)$/u,
   ] },
   // Spanish infinitives, familiar and formal imperatives.
   { conjunction: /^y\s+/u, verbs: [
-    /^(?:calcul|determin|explic|justific|demostr|analiz|identific|interpret|compar|represent|estudi|razon|hall|indic|seleccion|expres|argument|desarroll|evalu|dibuj|traz|plante|complet|examin|estim|copi|conjetur|elabor|señal)(?:ar|a|e)$/u,
+    /^(?:calcul|determin|explic|justific|demostr|analiz|identific|interpret|compar|represent|estudi|razon|hall|indic|seleccion|expres|argument|desarroll|evalu|dibuj|traz|plante|complet|examin|estim|deriv|integr|racionaliz|copi|conjetur|elabor|señal)(?:ar|a|e)$/u,
     /^(?:demuestre|demuestra|explique|justifique|indique|identifique|clasifique|analice|resolver|resuelva|resuelve|describir|describa|describe|deducir|deduzca|deduce|elegir|elija|elige|escribir|escriba|escribe|definir|defina|define|evalúe|evalúa|pruebe|prueba|responder|responda|responde|simplificar|simplifica|simplifique|marcar|marca|marque)$/u,
   ] },
-  { conjunction: /^(?:and|then)\s+/u, verbs: [/^(?:simplify|conjecture|copy|complete)$/u] },
+  { conjunction: /^(?:and|then)\s+/u, verbs: [/^(?:simplify|conjecture|copy|complete|express|expand|differentiate|integrate|substitute|verify|rearrange|rationalise|rationalize|derive|rewrite|trace|translate|illustrate|outline|construct|calculate|explain|analyse|analyze|discuss)$/u] },
 ];
 const interrogative = /^(?:(?:quel(?:le)?s?|combien|comment|pourquoi|où|quand|qui|dans quelle mesure|lequel|laquelle|qu['’]est-ce|est-ce)|¿?(?:qué|cuál(?:es)?|cuánt[ao]s?|cómo|por qué|dónde|cuándo|quién(?:es)?|en qué medida))\s+/u;
 const missingObject = /(?:^|\s)(?:que|qu['’]|la|le|l['’]|les|un|une|des|du|de|d['’]|à|au|et|puis|en|pour|si|el|los|las|una|del|y|por|para|est|es|son|sont|se|the|and|of|is|are)$/u;
@@ -34,7 +34,7 @@ export function hasTranslatedInstruction(clause: string): boolean {
   if (question) return completeObject(text.slice(question[0].length));
 
   const command = text.match(/^(\p{L}+)\s+(.+)$/u);
-  if (!command || /^copy of\b/u.test(text)) return false;
+  if (!command || /^(?:copy of|express (?:delivery|trains?|services?))\b/u.test(text)) return false;
   return commands.some(({ verbs, conjunction }) => {
     if (!verbs.some(pattern => pattern.test(command[1]))) return false;
     let object = command[2];

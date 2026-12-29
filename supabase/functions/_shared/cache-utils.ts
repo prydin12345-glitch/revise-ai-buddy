@@ -16,6 +16,7 @@ export const CACHE_NAMESPACE = "v2";
 export const CACHE_SCHEMA_VERSION = 2;
 
 export interface CacheIdentityInput {
+  practice?: Record<string, unknown>;
   subject: string;
   examBoard: string;
   educationalLevel: string;
@@ -43,6 +44,7 @@ const canonicalDocument = (
   JSON.stringify({
     ns: CACHE_NAMESPACE,
     schema: CACHE_SCHEMA_VERSION,
+    practice: params.practice,
     subject: text(params.subject),
     examBoard: text(params.examBoard),
     educationalLevel: text(params.educationalLevel),

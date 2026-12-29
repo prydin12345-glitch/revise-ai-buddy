@@ -6,7 +6,7 @@ import {z} from 'zod';
 import {describe,expect,it} from 'vitest';
 import {paper2Snapshot,fixtureScheme} from './aqa-paper2-fixtures';
 import {biologyPracticeCacheVersion} from '../functions/_shared/biology-practice';
-import {buildCacheKey} from '../functions/_shared/cache-utils';
+import {practiceCacheKey} from '../functions/_shared/practice-cache';
 
 async function practice(name:string,tier:'foundation'|'higher',cached=false,invalid=false) {
   const snapshot={...paper2Snapshot(tier,'short_practice'),profile_id:'profile'};
@@ -30,7 +30,13 @@ async function practice(name:string,tier:'foundation'|'higher',cached=false,inva
       if(op!=='select'){writes.push({table,op,value});if(table==='practice_question_sets'&&op==='update')Object.assign(set,value);}
       if(table==='user_preferences')data={curriculum_region:'england'};
       if(table==='student_cache_slots')data=null;
-      if(table==='question_generation_cache'){reads.push(filters);data=cached?{questions:cachedRows,hit_count:0,subject:'Biology',exam_board:'AQA',educational_level:'GCSE'}:null;}
+      if(table==='subject_exam_profiles')data={updated_at:'rev'};
+      if(table==='question_generation_cache' && op==='select'){
+        reads.push(filters);data=cached?{id:'entry',questions:{source:'unused'}}:null;
+      }
+      if(table==='question_generation_cache' && op==='delete')data={id:filters.id};
+      if(table==='practice_question_sets' && filters.id==='unused' && op==='select')
+        data={id:'unused',user_id:'owner',profile_id:'profile',extraction_status:'completed',practice_questions:cachedRows,practice_set_progress:[],practice_question_answers:[]};
       return Promise.resolve({data,error:null}).then(resolve,reject);
     };return q;
   }};
@@ -62,8 +68,8 @@ describe.each(['generate-practice-questions','get-practice-questions'])('%s real
   it('uses the Paper 2 cache namespace and preserves question/option order without an AI call',async()=>{
     const result=await practice(name,'foundation',true);
     expect(result.set.extraction_status).toBe('completed'); expect(result.calls).toHaveLength(0);
-    const key=await buildCacheKey({subject:'Biology',examBoard:'AQA',educationalLevel:'GCSE',assessmentTier:'foundation',courseId:'aqa_gcse_biology',
-      paperId:'paper_2',presetVersion:1,resourceVersion:biologyPracticeCacheVersion(paper2Snapshot()),topics:['Homeostasis and response'],difficulty:'mixed',questionFormat:'mixed',questionCount:2});
+    const key=await practiceCacheKey({subject:'Biology',examBoard:'AQA',educationalLevel:'GCSE',assessmentTier:'foundation',courseId:'aqa_gcse_biology',
+      paperId:'paper_2',presetVersion:1,resourceVersion:biologyPracticeCacheVersion(paper2Snapshot()),topics:['Homeostasis and response'],difficulty:'mixed',questionFormat:'mixed',questionCount:2},'owner',result.set,'england','rev');
     expect(result.reads[0].cache_key).toBe(key);
     const rows=result.writes.find(w=>w.table==='practice_questions'&&w.op==='insert').value;
     expect(rows[0].correct_answer).toBe('A');expect(rows[0].options[0]).toBe('Insulin');expect(rows[0]).not.toHaveProperty('id');

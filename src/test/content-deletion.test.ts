@@ -27,7 +27,9 @@ beforeAll(async () => {
     CREATE TABLE exam_submissions(id uuid PRIMARY KEY,exam_id uuid REFERENCES exams ON DELETE CASCADE,student_id uuid,submitted_at timestamptz,status text);
     CREATE TABLE favourite_exams(exam_id uuid REFERENCES exams ON DELETE CASCADE,user_id uuid);
     CREATE TABLE practice_questions(id uuid PRIMARY KEY,set_id uuid REFERENCES practice_question_sets ON DELETE CASCADE);
-    CREATE TABLE practice_question_answers(id uuid PRIMARY KEY,set_id uuid REFERENCES practice_question_sets ON DELETE CASCADE);
+    CREATE TABLE practice_question_answers(id uuid PRIMARY KEY,set_id uuid REFERENCES practice_question_sets ON DELETE CASCADE, user_id uuid DEFAULT auth.uid());
+    CREATE TABLE question_generation_cache(questions jsonb);
+    CREATE TABLE favourite_practice_sets(set_id uuid REFERENCES practice_question_sets ON DELETE CASCADE);
     CREATE TABLE practice_set_progress(id uuid PRIMARY KEY,set_id uuid REFERENCES practice_question_sets ON DELETE CASCADE,user_id uuid,completed_at timestamptz,time_spent_seconds integer);
     CREATE TABLE revision_tasks(id uuid PRIMARY KEY,user_id uuid,subject text,exam_id uuid REFERENCES exams ON DELETE SET NULL,linked_practice_set_id uuid REFERENCES practice_question_sets ON DELETE SET NULL,is_completed boolean,date timestamptz,duration integer,updated_at timestamptz);
     CREATE TABLE session_feedback(task_id uuid REFERENCES revision_tasks ON DELETE CASCADE);
@@ -50,10 +52,11 @@ beforeAll(async () => {
   await db.exec(readFileSync('drizzle/migrations/0008_confirmed_subject_profile_deletion.sql', 'utf8'));
   await db.exec(readFileSync('drizzle/migrations/0009_deleted_subject_assigned_response_cleanup.sql', 'utf8'));
   await db.exec(readFileSync('supabase/migrations/20261225153000_profile_deletion_closes_build_receipts.sql', 'utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261229130000_practice_quiz_cleanup.sql', 'utf8'));
 });
 afterAll(async () => { await db.close(); });
 async function seed() {
-  await db.exec(`TRUNCATE user_subjects,subject_exam_profiles,exams,practice_question_sets,revision_tasks,revision_goals,weekly_subject_stats,daily_goals,user_streaks,subject_master_topics,user_custom_topics,subject_subtopics,notifications,ai_tutor_sessions,profile_builder_requests,profile_builder_jobs,pending_content_file_deletions CASCADE;
+  await db.exec(`TRUNCATE question_generation_cache,resource_packs,user_subjects,subject_exam_profiles,exams,practice_question_sets,revision_tasks,revision_goals,weekly_subject_stats,daily_goals,user_streaks,subject_master_topics,user_custom_topics,subject_subtopics,notifications,ai_tutor_sessions,profile_builder_requests,profile_builder_jobs,pending_content_file_deletions CASCADE;
     SELECT set_config('test.owner','${owner}',false);
     INSERT INTO user_subjects VALUES ('${subject}','${owner}','Physics',NULL,NULL), ('10000000-0000-0000-0000-000000000002','${other}','Physics',NULL,NULL);
     INSERT INTO subject_exam_profiles VALUES ('${profile}','${owner}','Physics','Paper 2'), ('20000000-0000-0000-0000-000000000002','${other}','Physics','Paper 2');
@@ -128,4 +131,30 @@ it('leaves unfinished and unrelated build records untouched and keeps the comple
   expect((await db.query(`SELECT state,result FROM profile_builder_requests WHERE request_id<>'${profile}' ORDER BY request_id`)).rows)
     .toEqual([{state:'running',result:null},{state:'complete',result:{saved:true}}]);
   await expect(db.exec(`UPDATE profile_builder_requests SET result=NULL WHERE user_id='${other}'`)).rejects.toThrow(/profile_builder_requests_check/);
+});
+
+it.each([true,false])('deletes a single quiz and queues only disposable attachments (shared pack %s)',async shared=>{
+  await seed();
+  const pack='60000000-0000-0000-0000-000000000005';
+  await db.exec(`
+    INSERT INTO resource_packs(id,user_id,source_file_url) VALUES ('${pack}','${owner}','${owner}/pack.pdf');
+    UPDATE practice_question_sets SET example_questions_file_url='${owner}/example.pdf',resource_pack_id='${pack}' WHERE id='${quiz}';
+    INSERT INTO favourite_practice_sets VALUES ('${quiz}');
+    INSERT INTO question_generation_cache VALUES ('{"source":"${quiz}"}'), ('{"source":"other"}');
+    ${shared ? `UPDATE exams SET resource_pack_id='${pack}' WHERE id='${exam}';` : ''}
+    DELETE FROM practice_question_sets WHERE id='${quiz}' AND user_id='${owner}';
+  `);
+  for(const name of ['practice_question_sets','practice_questions','practice_question_answers','practice_set_progress','favourite_practice_sets'])
+    expect(await count(name)).toBe(0);
+  expect(await count('resource_packs')).toBe(shared?1:0);
+  expect(await count('pending_content_file_deletions')).toBe(shared?1:2);
+  expect(await count('question_generation_cache')).toBe(1);
+  expect(await count('exam_submissions')).toBe(1);
+});
+
+it('does not delete a quiz containing another student’s work',async()=>{
+  await seed();
+  await db.exec(`UPDATE practice_question_answers SET user_id='${other}';`);
+  await expect(db.exec(`DELETE FROM practice_question_sets WHERE id='${quiz}';`)).rejects.toThrow("another student");
+  expect(await count('practice_question_answers')).toBe(1);
 });

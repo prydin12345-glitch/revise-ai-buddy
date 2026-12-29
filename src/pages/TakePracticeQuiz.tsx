@@ -6,6 +6,7 @@ import { CreditQuote } from "@/components/CreditQuote";
 import { AnswerField } from '@/components/answer/AnswerField';
 import { hasPracticeAnswer, practiceDraft, practiceSubmission, restorePracticeDraft } from '@/lib/practice-answer';
 import { restoreField, splitAnswer } from '../../supabase/functions/_shared/math-response';
+import { coerceMcqOptions, mcqComparable } from '../../supabase/functions/_shared/model-question-normalization';
 import { DownloadAnswer } from '@/components/answer/SavedAnswer';
 import { AnswerSlate } from '@/components/quiz/AnswerSlate';
 import { sumMarks } from "@/lib/mark-total";
@@ -1677,6 +1678,8 @@ const TakePracticeQuiz = () => {
   const safeIndex = Math.min(Math.max(currentIndex, 0), questions.length - 1);
   const currentQuestion = questions[safeIndex];
   const currentAnswer = userAnswers[currentQuestion.id] || { answer: "", answerLatex: "", submitted: false };
+  const choices = currentQuestion.question_type === 'mcq' && !currentQuestion.response_definition
+    ? coerceMcqOptions({options:currentQuestion.options}) : null;
   const reviewAdvised = hasMarkingWarning(currentAnswer.feedback) || currentQuestion.response_result?.units.some(unit => hasMarkingWarning(unit.feedback));
   
   /**
@@ -1704,7 +1707,9 @@ const TakePracticeQuiz = () => {
   const mayUseAI = (question: Question) => {
     const kind = question.response_definition?.kind;
     if (kind === "choice" || kind === "grid") return false;
-    if (!kind && question.question_type === "mcq" && (paperContext as { profile_template?: { plan?: unknown } })?.profile_template?.plan) return false;
+    const context = paperContext as { profile_template?: { plan?: unknown }, resolved_by?: string, practice_mcq_version?: number } | null;
+    if (!kind && question.question_type === "mcq" && (context?.profile_template?.plan ||
+      (context?.resolved_by === "server" && context.practice_mcq_version === 1))) return false;
     return !navigationAnswers[question.id]?.workingOut?.startsWith("drawing:");
   };
   const unfinishedQuestions = showSubmitDialog ? questions.filter(q => {
@@ -2027,6 +2032,28 @@ const TakePracticeQuiz = () => {
 
                   {/* Answer input section - conditionally render based on question type */}
                   {(() => {
+                    if (choices && choices.length >= 2 && choices.length <= 4) {
+                      const saved = currentAnswer.answer.trim();
+                      const selected = /^[A-D]$/i.test(saved) ? saved.toUpperCase().charCodeAt(0)-65
+                        : choices.findIndex(option => mcqComparable(option) === mcqComparable(saved));
+                      return <fieldset className="space-y-2" disabled={currentAnswer.submitted || isGrading || isReviewMode}>
+                        <legend className="text-sm font-medium text-muted-foreground">Choose one answer</legend>
+                        {choices.map((option,index) => {
+                          const letter = String.fromCharCode(65+index);
+                          return <label key={letter} className="flex items-center gap-3 rounded-lg border p-3 has-[:checked]:border-primary">
+                            <input type="radio" name={currentQuestion.id} value={letter} checked={selected===index}
+                              onChange={()=>{
+                                const patch={answer:letter,answerLatex:undefined,splitFields:false,finalAnswer:""};
+                                setUserAnswers(prev=>({...prev,[currentQuestion.id]:{...prev[currentQuestion.id],...patch}}));
+                                debouncedSave(currentQuestion.id,patch);
+                              }}/>
+                            <span className="font-medium">{letter}</span>
+                            <MathRenderer content={option} inline />
+                          </label>;
+                        })}
+                        {saved && (selected<0 || selected>=choices.length) && <p>Your saved answer <MathRenderer content={saved} inline /></p>}
+                      </fieldset>;
+                    }
                     // Check if this is a table_grid question (explicit type or detected from content)
                     const isTableGrid = currentQuestion.question_type === 'table_grid' || isTickXTable(currentQuestion.question_text);
                     
