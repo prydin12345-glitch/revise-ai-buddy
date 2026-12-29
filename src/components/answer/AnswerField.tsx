@@ -106,7 +106,7 @@ const isText = (el?: Control): el is HTMLTextAreaElement => el instanceof HTMLTe
 // lives in a portal, so use actual destinations in either DOM subtree.
 // Only listen for the lifetime of this editor's dock.
 function useDockBoundary(
-  open: boolean,
+  field: MathfieldElement | undefined,
   root: React.RefObject<HTMLDivElement>,
   dock: React.RefObject<HTMLDivElement>,
   dismiss: () => void,
@@ -114,7 +114,7 @@ function useDockBoundary(
   const latest = useRef(dismiss);
   useLayoutEffect(() => { latest.current = dismiss; });
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!field) return;
     let dockPointer: number | null = null;
     let outsidePointer: number | null = null;
     let timer: number | undefined;
@@ -122,10 +122,25 @@ function useDockBoundary(
       const path = event.composedPath();
       return (root.current && path.includes(root.current)) || (dock.current && path.includes(dock.current));
     };
+    // MathLive sets hasFocus() before it delivers native focus. An outside
+    // press can land in that gap. Discard the queued focus before React sees
+    // focusin, even if dismissal is still waiting for the click to finish.
+    const discardFocus = (event: FocusEvent) => {
+      const next = event.relatedTarget;
+      field.blur();
+      if (next instanceof HTMLElement && next.isConnected) next.focus({ preventScroll: true });
+    };
+    const guardPendingFocus = () => {
+      if (field.isConnected && field.hasFocus() && document.activeElement !== field) {
+        field.addEventListener('focus', discardFocus, { once: true });
+      }
+    };
     const start = (event: PointerEvent) => {
       window.clearTimeout(timer);
       dockPointer = dock.current && event.composedPath().includes(dock.current) ? event.pointerId : null;
       outsidePointer = inside(event) ? null : event.pointerId;
+      if (outsidePointer !== null) guardPendingFocus();
+      else field.removeEventListener('focus', discardFocus);
     };
     const finish = (event: PointerEvent) => {
       if (dockPointer === event.pointerId) dockPointer = null;
@@ -140,6 +155,7 @@ function useDockBoundary(
     const cancel = () => {
       window.clearTimeout(timer);
       outsidePointer = dockPointer = null;
+      field.removeEventListener('focus', discardFocus);
     };
     const entered = (event: FocusEvent) => {
       if (dockPointer !== null || inside(event)) return;
@@ -153,12 +169,14 @@ function useDockBoundary(
     window.addEventListener('focusin', entered, true);
     return () => {
       cancel();
+      // Escape, the close button and field switches can also leave a pending focus.
+      guardPendingFocus();
       window.removeEventListener('pointerdown', start, true);
       window.removeEventListener('pointerup', finish, true);
       window.removeEventListener('pointercancel', cancel, true);
       window.removeEventListener('focusin', entered, true);
     };
-  }, [open, root, dock]);
+  }, [field, root, dock]);
 }
 
 function Editor(
@@ -312,26 +330,11 @@ function Editor(
     if (content) commit(list);
     else update(list);
   };
-  useDockBoundary(!!pad, root, dock, () => {
+  useDockBoundary(pad, root, dock, () => {
     setPad(undefined);
     if (math()?.value === '') textAt(1, '', false);
     onBlur?.();
   });
-  useLayoutEffect(() => {
-    if (!pad) return;
-    return () => {
-      // MathLive sets hasFocus() before its delayed native focus. If the
-      // student already switched or closed the dock, that pending focus
-      // must not reopen it or steal the next field's keystrokes.
-      if (pad.isConnected && pad.hasFocus() && document.activeElement !== pad) {
-        pad.addEventListener('focus', (event) => {
-          const next = event.relatedTarget;
-          pad.blur();
-          if (next instanceof HTMLElement && next.isConnected) next.focus({ preventScroll: true });
-        }, { once: true });
-      }
-    };
-  }, [pad]);
   const focusTab = () => {
     dock.current?.querySelector<HTMLButtonElement>('.pad-tabs [aria-pressed=true]')?.focus();
   };
