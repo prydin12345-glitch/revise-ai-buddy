@@ -342,6 +342,7 @@ const CreatePracticeQuestions = () => {
     }
 
     // Check for duplicate name (real-time already shows warning, but double-check)
+    if (generatingRef.current || nameValidator.loading) return;
     if (nameValidator.isDuplicate) {
       toast.error("Name already exists. Please choose a different name.");
       return;
@@ -675,6 +676,7 @@ const CreatePracticeQuestions = () => {
                 setSearchParams({});
                 setSelectedSubtopics((prev) => prev.filter((s) => s !== prefillSubtopic));
                 setSetName("");
+                nameValidator.reset();
                 if (prefillSubject) setSubjectId("");
               }}
               className="text-muted-foreground hover:text-foreground text-xs"
@@ -695,7 +697,7 @@ const CreatePracticeQuestions = () => {
           <div className="flex flex-col items-end gap-1.5">
             <Button 
               onClick={handleGenerate} 
-              disabled={generating || nameValidator.isDuplicate} 
+              disabled={generating || nameValidator.loading || nameValidator.isDuplicate}
               size="lg"
               style={{ backgroundColor: subjectColor }}
               className="hover:opacity-90"

@@ -1,3 +1,4 @@
+import { cleanupDeletedFiles } from "@/lib/cleanup-deleted-files";
 import { clearSubjectGradeGoal } from "@/lib/subject-grade-goals";
 import { clearSubjectBuilderAttachments } from "./useBuilderAttachments";
 import { clearPendingBuilderJob } from "@/lib/profile-builder-client";
@@ -43,13 +44,7 @@ export function useContentDeletion() {
         client.invalidateQueries({ predicate: query => !summary(query.queryKey) }),
         appClient !== client ? appClient.invalidateQueries() : Promise.resolve()]);
       toast.success(kind === "subject" ? "Subject and related work deleted" : "Profile and related work deleted");
-      const cleanup = await supabase.functions.invoke("cleanup-deleted-content", { body: {} }).catch(() => ({ error: true, data: null }));
-      if (cleanup.error || cleanup.data?.pending) toast.warning("Your work is deleted, but some uploaded files still need cleanup.", {
-        action: { label: "Retry cleanup", onClick: () => { void supabase.functions.invoke("cleanup-deleted-content", { body: {} }).then(result => {
-          if (result.error || result.data?.pending) toast.error("File cleanup is still pending. Try again later.");
-          else toast.success("Uploaded files cleaned up");
-        }); } }, duration: 10000,
-      });
+      await cleanupDeletedFiles();
     },
   }, appClient);
   return async (kind: "subject" | "profile", id: string, name: string) => {
