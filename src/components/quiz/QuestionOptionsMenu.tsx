@@ -15,6 +15,9 @@ interface QuestionOptionsMenuProps {
   onSubmitAll: () => void;
   disabled?: boolean;
   isReadOnly?: boolean;
+  /** The exam top bar already has Save and quit, and Submit on wider screens.
+   * Leaves Submit here on phones, where the bar has no room for it. */
+  exitInTopBar?: boolean;
   // Protractor toggle
   showProtractor?: boolean;
   onToggleProtractor?: () => void;
@@ -38,6 +41,7 @@ export const QuestionOptionsMenu = ({
   onSubmitAll,
   disabled = false,
   isReadOnly = false,
+  exitInTopBar = false,
   showProtractor = false,
   onToggleProtractor,
   onRetryQuestion,
@@ -127,27 +131,29 @@ export const QuestionOptionsMenu = ({
           </>
         )}
 
-        <DropdownMenuSeparator />
+        {!exitInTopBar && <>
+          <DropdownMenuSeparator />
 
-        {/* Quit - different labels for each mode */}
-        {mode === "practice" ? (
-          <DropdownMenuItem onClick={onQuitAndSave} className="cursor-pointer">
-            <Save className="w-4 h-4 mr-2" />
-            Quit & Save
-          </DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem onClick={onQuitAndSave} className="cursor-pointer">
-            <ChevronLeft className="w-4 h-4 mr-2" />
-            Quit Exam
-          </DropdownMenuItem>
-        )}
+          {/* Quit - different labels for each mode */}
+          {mode === "practice" ? (
+            <DropdownMenuItem onClick={onQuitAndSave} className="cursor-pointer">
+              <Save className="w-4 h-4 mr-2" />
+              Quit & Save
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onClick={onQuitAndSave} className="cursor-pointer">
+              <ChevronLeft className="w-4 h-4 mr-2" />
+              Quit Exam
+            </DropdownMenuItem>
+          )}
+        </>}
 
-        <DropdownMenuSeparator />
+        <DropdownMenuSeparator className={exitInTopBar ? "sm:hidden" : undefined} />
 
         {/* Submit - different labels for each mode */}
         <DropdownMenuItem 
           onClick={onSubmitAll}
-          className="cursor-pointer text-destructive focus:text-destructive"
+          className={`cursor-pointer text-destructive focus:text-destructive ${exitInTopBar ? "sm:hidden" : ""}`}
         >
           <Send className="w-4 h-4 mr-2" />
           {mode === "practice" ? "Submit All" : "Submit Exam"}

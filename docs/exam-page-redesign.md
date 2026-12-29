@@ -30,6 +30,15 @@ box appears, credits, routing and the database.
 - Flag has its own footer button and calls the existing `toggleFlag`.
 - The Questions/Insert switch shows only when the paper has an insert.
 
+## Follow-up changes
+
+- The ☰ button is gone on tablets and laptops, because the number strip already moves between questions. Phones keep "Question 5 ▾".
+- Resource pack items open from links under the question heading. They used to be reachable only through that list.
+- `QuestionOptionsMenu` takes `exitInTopBar`, set only by the exam page. It drops Quit, and shows Submit on phones only.
+- **Clock (`ExamClock.tsx`):** opens on time left. One click switches to time spent and back. With no time limit it only counts up,
+  where it used to stick at `0:00`. That count is not saved, so it restarts when a student quits and comes back.
+  The limit comes from the exam profile or the "Enable Timer" switch in Create Exam, which starts off.
+
 ## Keep these
 
 - The class `answer-page-header`: `MathPad` measures it.

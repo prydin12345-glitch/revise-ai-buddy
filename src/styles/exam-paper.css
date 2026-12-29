@@ -50,7 +50,7 @@
   background: var(--exam-bar);
   color: #fff;
 }
-.exam-bar h1 { min-width: 0; font-size: 16px; }
+.exam-bar h1 { min-width: 0; margin-right: auto; font-size: 16px; }
 .exam-bar button {
   display: inline-flex;
   flex: none;
@@ -72,22 +72,27 @@
 .exam-bar .exam-bar-submit.hidden { display: none; }
 .exam-bar .exam-bar-list { gap: 6px; }
 @media (min-width: 640px) {
-  .exam-bar .exam-bar-list { margin-left: -10px; }
+  /* The numbers under the bar already move between questions. */
+  .exam-bar .exam-bar-list { display: none; }
   .exam-bar .exam-bar-submit.hidden { display: inline-flex; }
 }
-.exam-bar-timer {
+.exam-bar .exam-bar-timer {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
   flex: none;
-  margin: 0 8px 0 auto;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  margin-right: 4px;
+  padding: 0 12px;
+  border-radius: 6px;
   font-size: 20px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.exam-bar-timer[data-urgent] { padding: 6px 12px; border-radius: 6px; background: #fff; }
-.exam-bar-timer[data-urgent='soon'] { color: #8f4a00; }
-.exam-bar-timer[data-urgent='final'] { color: #b3141c; }
+.exam-bar-timer svg { flex: none; width: 18px; height: 18px; }
+.exam-bar .exam-bar-timer[data-urgent] { background: #fff; }
+.exam-bar .exam-bar-timer[data-urgent='soon'] { color: #8f4a00; }
+.exam-bar .exam-bar-timer[data-urgent='final'] { color: #b3141c; }
 
 /* ── Question strip ──────────────────────────────────────────────────── */
 .exam-strip {
@@ -173,6 +178,18 @@
   font-weight: 600;
 }
 .exam-view-switch button[aria-selected='true'] { border-color: var(--exam-accent); color: hsl(var(--foreground)); }
+
+.exam-resources { display: flex; grid-column: 1 / -1; flex-wrap: wrap; gap: 4px 20px; }
+.exam-resources button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--exam-accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+.exam-resources button:hover { text-decoration: underline; text-underline-offset: 4px; }
 
 .exam-part-wrap + .exam-part-wrap { margin-top: 40px; padding-top: 36px; border-top: 1px solid var(--exam-line); }
 .exam-paper .exam-part {
@@ -303,9 +320,9 @@
 @media (max-width: 639px) {
   .exam-bar { gap: 4px; min-height: 54px; padding: 5px 4px 5px 12px; }
   .exam-bar .exam-bar-quit { order: -1; padding: 0 12px; font-weight: 700; }
-  .exam-bar .exam-bar-list { padding: 0 8px; font-size: 16px; font-weight: 700; }
-  .exam-bar-timer { margin: 0 2px 0 auto; font-size: 16px; }
-  .exam-bar-timer[data-urgent] { padding: 4px 8px; }
+  .exam-bar .exam-bar-list { margin-right: auto; padding: 0 8px; font-size: 16px; font-weight: 700; }
+  .exam-bar .exam-bar-timer { gap: 6px; margin-right: 0; padding: 0 8px; font-size: 16px; }
+  .exam-bar-timer svg { width: 16px; height: 16px; }
   .exam-strip { padding-inline: 8px; }
   .exam-column { padding-inline: 20px; }
   .exam-heading { padding-top: 20px; padding-bottom: 14px; }
@@ -326,6 +343,10 @@
   .exam-footer .exam-footer-main { flex: 1; font-size: 16px; }
   /* More room for the question while the maths keyboard is open. */
   body:has(.answer-pad) .exam-strip { display: none; }
+}
+@media (max-width: 359px) {
+  .exam-bar .exam-bar-timer { padding: 0 6px; }
+  .exam-bar-timer svg { display: none; }
 }
 /* Short screens with the keyboard open: MathPad lets the top bar scroll away. */
 @media (max-height: 510px) {

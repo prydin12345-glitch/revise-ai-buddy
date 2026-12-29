@@ -657,3 +657,19 @@ it('keeps self-marking unavailable while tutor criteria are withheld', async () 
     expect(button('Choose AI marking')).toBeEnabled();
     expect(fixture.submissions).toEqual([]);
 });
+
+it('counts down, switches to time spent on a click, and counts up when there is no limit', async () => {
+    fixture.text = 'State the function of a ribosome.';
+    fixture.timer = { enabled: true, duration_minutes: 90, time_remaining_seconds: 5400 };
+    const timed = open();
+    const left = await screen.findByRole('button', { name: /^Time left 1:29:5\d\. Show time spent$/ }, { timeout: 4500 });
+    fireEvent.click(left);
+    fireEvent.click(await screen.findByRole('button', { name: /^Time spent 0:0\d\. Show time left$/ }));
+    expect(screen.getByRole('button', { name: /^Time left 1:29:5\d\. Show time spent$/ })).toBeInTheDocument();
+    timed.unmount();
+    fixture.timer = null;
+    open();
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Time spent' })).toHaveTextContent(/^0:0[2-9]$/), { timeout: 4500 });
+    expect(screen.queryByRole('button', { name: /Show time/ })).toBeNull();
+    expect(fixture.calls).not.toContain('submit-exam');
+});
