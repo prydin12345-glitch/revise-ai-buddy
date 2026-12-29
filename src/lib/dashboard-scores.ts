@@ -5,6 +5,7 @@ export type ScoreView = 'day' | 'month' | 'year';
 export interface ScorePeriod { view: ScoreView; anchor: string }
 export type ScoreSource = 'exam' | 'quiz';
 export interface ScoreAttempt {
+  markingMethod?: ExamItem['markingMethod'];
   id: string; source: ScoreSource; subject: string; title: string; date: string;
   profileId: string | null; profileName: string; score: number; earnedMarks: number; totalMarks: number;
 }
@@ -58,6 +59,17 @@ const validDate = (value: string | null | undefined): value is string => !!value
 const validMark = (score: unknown, marks: unknown): score is number => typeof marks === 'number' && Number.isFinite(marks) && marks > 0 && typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= marks;
 
 /** Read only grade metadata. Missing/failed marks never become zero-score attempts. */
+export function latestQuizAnswers(answers: QuizAnswerRow[]) {
+  const quizAnswers = new Map<string, QuizAnswerRow>();
+  for (const answer of answers) {
+    const key = `${answer.set_id}:${answer.question_id}`;
+    const existing = quizAnswers.get(key);
+    const time = (row: QuizAnswerRow) => validDate(row.updated_at) ? Date.parse(row.updated_at) : validDate(row.submitted_at) ? Date.parse(row.submitted_at) : Infinity;
+    if (!existing || time(answer) > time(existing) || (time(answer) === time(existing) && answer.id > existing.id)) quizAnswers.set(key, answer);
+  }
+  return quizAnswers;
+}
+
 export function buildScoreData(exams: (ExamItem & { profileId?: string | null })[], progress: QuizProgressRow[], questions: QuizQuestionRow[], answers: QuizAnswerRow[], profiles: ScoreProfileRow[], subjects: string[] = [], now = new Date()): ScoreData {
   const attempts: ScoreAttempt[] = [];
   const pending: PendingScore[] = [];
@@ -68,7 +80,7 @@ export function buildScoreData(exams: (ExamItem & { profileId?: string | null })
     if (!validDate(exam.dateTaken) || parseISO(exam.dateTaken) > now || seen.has(`exam:${exam.id}`)) continue;
     seen.add(`exam:${exam.id}`);
     if (!exam.isReleased || !validMark(exam.earnedMarks, exam.totalMarks)) { pending.push({ id: exam.id, source: 'exam', subject: exam.subject, date: exam.dateTaken }); continue; }
-    attempts.push({ id: exam.id, source: 'exam', subject: exam.subject, title: exam.title, date: exam.dateTaken, profileId: exam.profileId ?? null, profileName: profileName(exam.profileId ?? null, exam.subject), score: exam.earnedMarks / exam.totalMarks * 100, earnedMarks: exam.earnedMarks, totalMarks: exam.totalMarks });
+    attempts.push({ id: exam.id, source: 'exam', markingMethod: exam.markingMethod, subject: exam.subject, title: exam.title, date: exam.dateTaken, profileId: exam.profileId ?? null, profileName: profileName(exam.profileId ?? null, exam.subject), score: exam.earnedMarks / exam.totalMarks * 100, earnedMarks: exam.earnedMarks, totalMarks: exam.totalMarks });
   }
   const quizQuestions = new Map<string, QuizQuestionRow[]>();
   for (const question of questions) {
@@ -77,13 +89,7 @@ export function buildScoreData(exams: (ExamItem & { profileId?: string | null })
     if (!group.some(existing => existing.id === question.id)) group.push(question);
     quizQuestions.set(question.set_id, group);
   }
-  const quizAnswers = new Map<string, QuizAnswerRow>();
-  for (const answer of answers) {
-    const key = `${answer.set_id}:${answer.question_id}`;
-    const existing = quizAnswers.get(key);
-    const time = (row: QuizAnswerRow) => validDate(row.updated_at) ? Date.parse(row.updated_at) : validDate(row.submitted_at) ? Date.parse(row.submitted_at) : Infinity;
-    if (!existing || time(answer) >= time(existing)) quizAnswers.set(key, answer);
-  }
+  const quizAnswers = latestQuizAnswers(answers);
   for (const row of [...progress].sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''))) {
     const set = row.practice_question_sets;
     if (!set || set.id !== row.set_id || !validDate(row.completed_at) || parseISO(row.completed_at) > now || seen.has(`quiz:${row.set_id}`)) continue;

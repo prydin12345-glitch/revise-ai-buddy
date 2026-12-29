@@ -23,22 +23,24 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: {
     const query = {
       select: (selection: string) => { read.selection = selection; return query; },
       eq: (key: string, value: unknown) => { read.filters.push([key, value]); return query; },
-      single: () => query,
+      single: () => query, gte: () => query, lte: () => query, range: () => query,
+      maybeSingle: () => query, abortSignal: () => query,
       in: () => query,
       not: () => query,
       order: () => query,
       then: (resolve: (value: unknown) => unknown) => {
         let data: unknown;
         switch (table) {
-          case "subject_exam_profiles": data = fixture.profile; break;
+          case "subject_exam_profiles": data = read.selection.includes("identity:") ? [fixture.profile] : fixture.profile; break;
+          case "exam_submission_metadata": data=[{id:"s",exam_id:"e",status:"graded",submitted_at:"2026-10-01",total_score:1,total_marks:4,exams:{subject_id:"Biology",profile_id:"synthetic-profile"}}]; break;
+          case "exam_questions": data=[{id:"q",exam_id:"e",marks:4,topic_tag:canonical}]; break;
+          case "practice_set_progress": data=[{set_id:"p",practice_question_sets:{id:"p",subject_id:"Biology",profile_id:"synthetic-profile"}}]; break;
+          case "practice_questions": data=[{id:"qq",set_id:"p",marks:6,subtopic:canonical}]; break;
+          case "subject_master_topics": case "revision_goals": case "revision_tasks": case "user_streaks": case "user_subjects": case "topic_aliases":
           case "exam_submissions":
           case "practice_question_sets": data = []; break;
-          case "student_answers": data = [{ score: 1, exam_questions: {
-            topic_tag: "2.1.3 Enzyme Action (BIO101)", marks: 4, profile_id: "synthetic-profile",
-          } }]; break;
-          case "practice_question_answers": data = [{ score: 2, practice_questions: {
-            subtopic: "2.1.3 Enzyme Action (BIO101)", marks: 6, profile_id: "synthetic-profile",
-          } }]; break;
+          case "student_answers": data=[{question_id:"q",exam_id:"e",score:1}]; break;
+          case "practice_question_answers": data=[{question_id:"qq",set_id:"p",submitted_at:"2026-10-02",score:2}]; break;
           default: throw Error(`Unexpected fixture read: ${table}`);
         }
         return Promise.resolve({ data, error: null }).then(resolve);
@@ -79,7 +81,7 @@ function open() {
 beforeEach(() => {
   fixture.queries = [];
   fixture.profile = {
-    id: "synthetic-profile", profile_name: "Synthetic profile", topics: [...profileTopics],
+    id: "synthetic-profile", subject_name:"Biology", profile_name: "Synthetic profile", topics: [...profileTopics],
     question_count: 2, educational_tier: "level3", exam_board: "OCR", time_limit_minutes: 30,
     profile_template: { template: { topics: [...profileTopics], topicEdits: [{ topic: canonical, label: alias, notes: privateNote }] } },
   };
@@ -104,12 +106,12 @@ describe("saved profile topic display", () => {
     expect(within(untouched).getByText("Not started")).toBeVisible();
 
     expect(fixture.queries.find(query => query.table === "student_answers")).toMatchObject({
-      selection: "score, is_correct, exam_questions!inner(topic_tag, marks, profile_id)",
-      filters: [["student_id", "synthetic-owner"], ["exam_questions.profile_id", "synthetic-profile"]],
+      selection: "id, exam_id, question_id, score, submitted_at",
+      filters: [["student_id", "synthetic-owner"]],
     });
     expect(fixture.queries.find(query => query.table === "practice_question_answers")).toMatchObject({
-      selection: "score, is_correct, practice_questions!inner(subtopic, marks, profile_id)",
-      filters: [["user_id", "synthetic-owner"], ["practice_questions.profile_id", "synthetic-profile"]],
+      selection: "id, set_id, question_id, score, submitted_at, updated_at",
+      filters: [["user_id", "synthetic-owner"]],
     });
     expect(JSON.stringify(fixture.queries)).not.toContain(alias);
     expect(JSON.stringify(fixture.profile)).toBe(original);

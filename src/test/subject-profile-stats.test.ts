@@ -18,7 +18,7 @@ describe('subject/profile statistics', () => {
     const data = fixture();
     const all = selectSubjectProfileStats(data, { subjectId: 'biology' }, now);
     expect(all.averageExamScore).toBe(50); expect(all.examCount).toBe(2);
-    expect(all.topics[0].unifiedScore).toBe(50); expect(all.studyHours).toBe(1.5); expect(all.unassignedStudyHours).toBe(.75);
+    expect(all.topics.map(t=>t.unifiedScore)).toEqual([0,100]); expect(all.studyHours).toBe(1.5); expect(all.unassignedStudyHours).toBe(.75);
     const full = selectSubjectProfileStats(data, { subjectId: 'biology', profileId: 'full' }, now);
     expect(full.averageExamScore).toBe(0); expect(full.topics[0].unifiedScore).toBe(0); expect(full.studyHours).toBe(.5);
     expect(full.wrongQuestions).toHaveLength(1); expect(full.topicsByProfile).toHaveLength(1);
@@ -35,10 +35,10 @@ describe('subject/profile statistics', () => {
     expect(result.topics.some(row => row.topic === 'Unmarked')).toBe(false);
     expect(selectSubjectProfileStats(data, { subjectId: 'absent' }, now).averageExamScore).toBeNull();
   });
-  it('retains the existing per-question exam mean, marks-weighted practice and60/40 blend', () => {
+  it('weights exam and practice by all available marks', () => {
     const rows = [topic({ score: 2, marks: 4 }), topic({ score: 2, marks: 2, questionId: 'q2' }), topic({ source: 'quiz', score: 1, marks: 2, questionId: 'q3' }), topic({ source: 'quiz', score: 0, marks: 8, questionId: 'q4' }), topic({ score: null, questionId: 'pending' })];
     const out = summariseStatsTopics(rows, now)[0];
-    expect(out).toMatchObject({ examScore: 75, practiceScore: 10, unifiedScore: 49, mastery: 'weak', examQuestionCount: 2, practiceQuestionCount: 2, pendingQuestionCount: 1 });
+    expect(out).toMatchObject({ examScore: 66.67, practiceScore: 10, unifiedScore: 31.25, mastery: 'weak', examQuestionCount: 2, practiceQuestionCount: 2, pendingQuestionCount: 1 });
     expect(summariseStatsTopics([topic({ score: null })], now)).toEqual([]);
     expect(summariseStatsTopics([topic({ score: 0 })], now)[0].unifiedScore).toBe(0);
   });
@@ -63,7 +63,7 @@ describe('subject/profile statistics', () => {
     data.topicAnswers.push(topic({ questionId: 'bad', score: 5, marks: 4, topic: 'Invalid' }), topic({ questionId: 'futureq', score: 4, date: '2027-01-01T12:00:00Z', topic: 'Future' }));
     data.study.push({ source: 'exam', subject: 'Biology', profileId: 'full', date: '2027-01-01T12:00:00Z', hours: 100 });
     const result = selectSubjectProfileStats(data, { subjectId: 'biology' }, now);
-    expect(result.examCount).toBe(2); expect(result.studyHours).toBe(1.5); expect(result.topics).toHaveLength(1);
+    expect(result.examCount).toBe(2); expect(result.studyHours).toBe(1.5); expect(result.topics.map(t=>t.topic)).toEqual(["Cells","Cells"]);
     expect(result.studyDays[0].hoursByProfile).toEqual({ full: 0, short: 0 });
   });
 });

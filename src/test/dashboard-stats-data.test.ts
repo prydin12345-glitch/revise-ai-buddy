@@ -84,7 +84,7 @@ describe('one stacked chart and its four source totals', () => {
 describe('score and streak integrity', () => {
   const submission: SubmissionRow = { id: 's', exam_id: 'e', submitted_at: '2026-10-14T10:00:00', status: 'graded', total_score: 0, total_marks: 100, exams: { title: 'Biology', subject_id: 'Biology', grade_released: true } };
   it('preserves genuine graded zeros but excludes marking failures, unmarked and withheld scores', () => {
-    const rows = examItems([submission, { ...submission, status: 'marking_failed', total_score: 0 }, { ...submission, status: 'marking', total_score: null }, { ...submission, exams: { ...submission.exams!, grade_released: false } }, { ...submission, total_marks: 0 }, { ...submission, total_score: NaN }]);
+    const rows = examItems([submission, { ...submission, status: 'marking_failed', total_score: 0 }, { ...submission, status: 'marking', total_score: null }, { ...submission, total_score: null, total_marks: null, exams: { ...submission.exams!, grade_released: false } }, { ...submission, total_marks: 0 }, { ...submission, total_score: NaN }]);
     expect(rows[0].isReleased).toBe(true);
     expect(rows.slice(1).every(row => !row.isReleased)).toBe(true);
     expect(rows.filter(row => row.isReleased)).toHaveLength(1);

@@ -1,7 +1,7 @@
 import { endOfYear, startOfYear } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
 import { parseDay } from './dashboard-stats';
-import { examItems, readStatsPages, SUBMITTED_STATUSES, type SubmissionRow } from './dashboard-stats-data';
+import { latestExamSubmissions, examItems, readStatsPages, SUBMITTED_STATUSES, type SubmissionRow } from './dashboard-stats-data';
 import { buildScoreData, type QuizAnswerRow, type QuizProgressRow, type QuizQuestionRow, type ScoreProfileRow } from './dashboard-scores';
 
 /** Fetch one year for fast day/month switching; no solutions or answer text are selected. */
@@ -12,7 +12,7 @@ export async function loadDashboardScores(userId: string, year: string, signal: 
   const end = new Date(Math.min(endOfYear(date).getTime(), now.getTime())).toISOString();
   const [submissions, progress, profiles, subjects] = await Promise.all([
     readStatsPages<SubmissionRow>((from, to) => supabase.from('exam_submission_metadata')
-      .select('id, exam_id, total_score, total_marks, submitted_at, status, exams!inner(title, subject_id, grade_released, profile_id)')
+      .select('id, exam_id, total_score, total_marks, submitted_at, status, marking_method, exams!inner(title, subject_id, grade_released, profile_id)')
       .eq('student_id', userId).in('status', SUBMITTED_STATUSES).gte('submitted_at', start).lte('submitted_at', end)
       .order('submitted_at', { ascending: false }).order('id').range(from, to).abortSignal(signal), signal),
     readStatsPages<QuizProgressRow>((from, to) => supabase.from('practice_set_progress')
@@ -21,9 +21,10 @@ export async function loadDashboardScores(userId: string, year: string, signal: 
       .gte('completed_at', start).lte('completed_at', end).order('id').range(from, to).abortSignal(signal), signal),
     readStatsPages<ScoreProfileRow>((from, to) => supabase.from('subject_exam_profiles')
       .select('id, profile_name, subject_name').eq('user_id', userId).order('id').range(from, to).abortSignal(signal), signal),
-    readStatsPages<{ subject_name: string }>((from, to) => supabase.from('user_subjects')
-      .select('subject_name').eq('user_id', userId).order('id').range(from, to).abortSignal(signal), signal),
+    readStatsPages<{ id: string; subject_name: string }>((from, to) => supabase.from('user_subjects')
+      .select('id, subject_name').eq('user_id', userId).order('id').range(from, to).abortSignal(signal), signal),
   ]);
+  await resolveStatsSubjects(submissions, progress, subjects, profiles, signal);
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
   const setIds = [...new Set(progress.filter(row => row.set_id && row.practice_question_sets?.id === row.set_id).map(row => row.set_id))];
   const questions: QuizQuestionRow[] = [];
@@ -42,6 +43,27 @@ export async function loadDashboardScores(userId: string, year: string, signal: 
     questions.push(...parts); answers.push(...marks);
     if (questions.length > 20_000 || answers.length > 20_000) throw new Error('There’s too much quiz history in this year to load at once.');
   }
-  const exams = examItems(submissions);
+  const exams = examItems(latestExamSubmissions(submissions));
   return { exams, scores: buildScoreData(exams, progress, questions, answers, profiles, subjects.map(subject => subject.subject_name), now) };
+}
+
+// Older papers and sets store a subject name, others a saved or catalogue ID.
+// Resolve IDs in one bounded read, never by parsing a title or account defaults.
+export async function resolveStatsSubjects(submissions: SubmissionRow[], progress: QuizProgressRow[],
+  subjects: {id: string; subject_name: string}[], profiles: ScoreProfileRow[], signal: AbortSignal) {
+  const names = new Map(subjects.map(subject => [subject.id, subject.subject_name]));
+  const profileNames = new Map(profiles.map(profile => [profile.id, profile.subject_name]));
+  const parents = [...submissions.map(s => s.exams), ...progress.map(p => p.practice_question_sets)];
+  const isId = (value: string) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+  const missing = [...new Set(parents.map(p => p?.subject_id).filter((id): id is string => !!id && isId(id) && !names.has(id)))];
+  for (let i = 0; i < missing.length; i += 100) {
+    const { data, error } = await supabase.from('subjects').select('id, name').in('id', missing.slice(i, i + 100)).abortSignal(signal);
+    if (error) throw new Error('Couldn’t resolve subject names. Please try again.');
+    for (const row of data || []) names.set(row.id, row.name);
+  }
+  for (const parent of parents) {
+    if (!parent) continue;
+    const id = parent.subject_id;
+    parent.subject_id = names.get(id) || (isId(id) && profileNames.get(parent.profile_id || '')) || id;
+  }
 }

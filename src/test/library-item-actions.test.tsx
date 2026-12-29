@@ -1,12 +1,12 @@
 import { workspaceQueryClient } from "@/lib/workspace-query-client";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { WorkspaceContext, WorkspaceStore } from '@/hooks/use-workspace-session';
 import { useLibraryItemActions } from '@/hooks/use-library-item-actions';
 import { LibraryDeleteDialog } from '@/components/shared/LibraryDeleteDialog';
-import { LIBRARY_REVISION, refreshLibraryItemCaches, refreshLibraryReads, sumLibraryMarks } from '@/lib/library-item-cache';
+import { LIBRARY_REVISION, refreshDeletedContentCaches, refreshLibraryItemCaches, refreshLibraryReads, sumLibraryMarks } from '@/lib/library-item-cache';
 import { loadLibraryQuestionMetadata } from '@/lib/library-question-metadata';
 
 const fake = vi.hoisted(() => ({ owner: 'alice', writes: [] as Array<{ table: string; action: string; filters: Record<string, unknown>; payload?: unknown }>, fail: false, noRow: false, release: null as null | (() => void), delay: false, metadata: [] as Array<{id:string;exam_id?:string;set_id?:string;marks:number|null}>, selections: [] as string[], offsets: [] as number[], repeatPage: false }));
@@ -117,4 +117,45 @@ it('discards stale marking statuses without deleting an exam, favourite or anoth
   expect(app.getQueryData(['student-dashboard','bob',2])).toBe('graded');
   expect(store.get('exams:exams', [])).toEqual([{id:'paper'}]);
   expect(store.get('exams:favouriteExamIds', [])).toEqual(['paper']);
+});
+
+describe('analytics cache coherency', () => {
+  it.each(['exam', 'quiz', 'bulk'] as const)('drops inactive snapshots and late reads after %s mutations', async kind => {
+    const store = new WorkspaceStore('alice');
+    const reads = workspaceQueryClient(store);
+    const app = new QueryClient();
+    const key = ['workspace-subject-profile-stats:v1', 'alice'];
+    const topics = ['workspace-unified-topics', 'alice'];
+    reads.setQueryData(topics, 'old topics');
+    app.setQueryData(['student-dashboard','alice'], 'old result');
+    let finish!: (value: string) => void;
+    const pending = reads.fetchQuery({queryKey:key, queryFn:() => new Promise<string>(resolve => { finish = resolve; })}).catch(()=>null);
+    if (kind === 'bulk') await refreshDeletedContentCaches(store, app);
+    else await refreshLibraryReads(store, app, kind);
+    finish('stale grade');
+    await pending;
+    expect(reads.getQueryData(key)).toBeUndefined();
+    expect(reads.getQueryData(topics)).toBeUndefined();
+    expect(app.getQueryData(['student-dashboard','alice'])).toBeUndefined();
+    app.clear(); reads.clear();
+  });
+
+  it('refetches mounted Stats after a self grade, AI upgrade and practice completion without a reload', async () => {
+    const store = new WorkspaceStore('alice');
+    const app = new QueryClient();
+    const reads = workspaceQueryClient(store);
+    let grade = 'pending';
+    const observer = new QueryObserver(reads, {
+      queryKey: ['workspace-subject-profile-stats:v1','alice'],
+      queryFn: async () => grade,
+    });
+    const unsubscribe = observer.subscribe(()=>{});
+    await waitFor(()=>expect(observer.getCurrentResult().data).toBe('pending'));
+    for (const result of ['self','ai','quiz']) {
+      grade = result;
+      await refreshLibraryReads(store,app,result==='quiz'?'quiz':'exam');
+      await waitFor(()=>expect(observer.getCurrentResult().data).toBe(result));
+    }
+    unsubscribe(); app.clear(); reads.clear();
+  });
 });

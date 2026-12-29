@@ -1,3 +1,4 @@
+import { useRefreshExamProgress } from "@/hooks/useRefreshExamProgress";
 import { transformationParts, graphExpressions } from '@/lib/graph-answers';
 import { incompleteAnswer } from "@/components/answer/expressionStatus";
 import { useCreditActivity } from "@/hooks/useCreditSummary";
@@ -225,6 +226,7 @@ const TakePracticeQuiz = () => {
   const { setId } = useParams();
   const structuredDrafts = useResponseDrafts('practice',setId);
   const navigate = useNavigate();
+  const refreshQuiz = useRefreshExamProgress("quiz");
   const [questions, setQuestions] = useState<Question[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [userAnswers, setUserAnswers] = useState<Record<string, UserAnswer>>({});
@@ -327,7 +329,7 @@ const TakePracticeQuiz = () => {
       const questionsAttempted = allAnswers?.length || 0;
       const questionsCorrect = allAnswers?.filter(a => a.is_correct).length || 0;
 
-      await supabase.from('practice_set_progress').upsert({
+      const { error: completionError } = await supabase.from('practice_set_progress').upsert({
         user_id: user.id,
         set_id: setId,
         questions_attempted: questionsAttempted,
@@ -339,6 +341,11 @@ const TakePracticeQuiz = () => {
         session_data: {}
       }, { onConflict: 'user_id,set_id' });
 
+      if (completionError) {
+        toast.error("Quiz completion couldn’t be saved. Please try again.");
+        return;
+      }
+      await refreshQuiz();
       const today = new Date().toISOString().split('T')[0];
       const studyMinutes = Math.round(timeElapsed / 60);
 
@@ -386,7 +393,7 @@ const TakePracticeQuiz = () => {
     }
     setIsReviewMode(true);
     setShowResults(true);
-  }, [setId, timeElapsed]);
+  }, [setId, timeElapsed, refreshQuiz]);
 
   async function handleSubmitAll() {
     if(isGrading || isReviewMode)return;
@@ -1009,7 +1016,7 @@ const TakePracticeQuiz = () => {
     try{
       if(saveTimeoutRef.current)clearTimeout(saveTimeoutRef.current);
       await writes.current;
-      await gradeDraft(q,userAnswers[q.id]);
+      if (await gradeDraft(q,userAnswers[q.id])) await refreshQuiz();
     }finally{setIsGrading(false)}
   };
   async function gradeDraft(currentQuestion:Question,currentAnswer:UserAnswer) {
@@ -1264,6 +1271,7 @@ const TakePracticeQuiz = () => {
         .delete()
         .eq('user_id', user.id)
         .eq('question_id', currentQuestion.id);
+      await refreshQuiz();
 
       // Clear local state for this question (including ALL graph data)
       // Use functional update to ensure we're working with latest state
@@ -1373,6 +1381,7 @@ const TakePracticeQuiz = () => {
         .eq('user_id', user.id)
         .eq('question_id', currentQuestion.id);
 
+      await refreshQuiz();
       // Fetch the updated question through the secure endpoint
       const { data: refreshResponse } = await supabase.functions.invoke('question-response', {
         body: { action:'questions',source:'practice',parentId:setId, questionId: currentQuestion.id }
@@ -1446,6 +1455,7 @@ const TakePracticeQuiz = () => {
           onConflict: 'user_id,set_id'
         });
 
+      await refreshQuiz();
       // Clear all local answer state
       const resetAnswers: Record<string, UserAnswer> = {};
       questions.forEach(q => {

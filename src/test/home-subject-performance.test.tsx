@@ -5,14 +5,21 @@ import { profileTopicRows } from "@/lib/subject-profile-topics";
 
 const backend = vi.hoisted(() => ({ from: vi.fn(), normalize: vi.fn(), fail: "", owners: [] as string[] }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: backend.from } }));
-vi.mock("@/lib/normalise-topic", () => ({ normaliseTopicTags: backend.normalize }));
+
 
 beforeEach(() => {
   backend.fail = ""; backend.owners = [];
-  backend.normalize.mockReset().mockImplementation(async (tags: string[]) => Object.fromEntries(tags.map(tag => [tag, tag])));
+  backend.normalize.mockReset().mockImplementation(async () => []);
   const date = "2026-10-01T12:00:00Z";
   const tables: Record<string, unknown[]> = {
-    exam_submissions: [{ exam_id: "bio-exam" }, { exam_id: "chem-exam" }],
+    exam_submission_metadata: ["bio", "chem"].map(name => ({
+      id: name, exam_id: name + "-exam", status: "graded", submitted_at: date,
+      total_marks: name === "bio" ? 8 : 4, total_score: name === "bio" ? 2 : 0,
+      exams: { subject_id: name === "bio" ? "subject-bio" : "Chemistry", title:name, profile_id:name, grade_released:false }
+    })),
+    user_subjects:[{id:"subject-bio", subject_name:"Biology"}],
+    practice_set_progress: ["bio", "chem"].map(name=>({ set_id: name+"-set",
+      practice_question_sets:{id:name+"-set", subject_id:name==="bio"?"Biology":"Chemistry",profile_id:name}})),
     student_answers: [
       { question_id: "bio", exam_id: "bio-exam", score: 2, submitted_at: date },
       { question_id: "chem", exam_id: "chem-exam", score: 0, submitted_at: date },
@@ -27,9 +34,9 @@ beforeEach(() => {
     ],
     exams: [{ id: "bio-exam", subject_id: "subject-bio" }, { id: "chem-exam", subject_id: "Chemistry" }, { id: "ungraded-exam", subject_id: "Biology" }],
     practice_question_answers: [
-      { question_id: "bio-practice", score: 4, submitted_at: date, is_correct: true },
-      { question_id: "chem-practice", score: 0, submitted_at: date, is_correct: false },
-      { question_id: "pending-practice", score: null, submitted_at: null },
+      { set_id:"bio-set", question_id: "bio-practice", score: 4, submitted_at: date, is_correct: true },
+      { set_id:"chem-set", question_id: "chem-practice", score: 0, submitted_at: date, is_correct: false },
+      { set_id:"bio-set", question_id: "pending-practice", score: null, submitted_at: null },
     ],
     practice_questions: [
       { id: "bio-practice", set_id: "bio-set", marks: 4, subtopic: "Energy" },
@@ -42,8 +49,9 @@ beforeEach(() => {
     const query = {
       select: () => query,
       eq: (field: string, value: string) => { if (field === "student_id" || field === "user_id") backend.owners.push(value); return query; },
-      in: () => query,
-      then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: tables[table] || [], error: backend.fail === table ? { message: "Read failed" } : null }).then(resolve),
+      in: () => query, order: () => query, range: () => query, gte: () => query, lte: () => query,
+      abortSignal: () => query, maybeSingle: () => query,
+      then: async (resolve: (value: unknown) => unknown) => resolve({ data: table === "topic_aliases" ? await backend.normalize() : tables[table] || [], error: backend.fail === table ? { message: "Read failed" } : null }),
     };
     return query;
   });
@@ -55,15 +63,18 @@ describe("Home subject-scoped topic performance", () => {
     const { result } = renderHook(() => useUnifiedTopicPerformance("alice", [" SUBJECT-BIO ", "Biology"]));
     await waitFor(() => expect(result.current.loading).toBe(false));
     const energy = result.current.topics.find(row => row.topic === "Energy")!;
-    expect(energy).toMatchObject({ examScore: 50, practiceScore: 100, unifiedScore: 70, examQuestionCount: 1, practiceQuestionCount: 1 });
-    expect(backend.owners).toEqual(["alice", "alice", "alice"]);
+    expect(energy).toMatchObject({ examScore: 50, practiceScore: 100, unifiedScore: 75, examQuestionCount: 1, practiceQuestionCount: 1 });
+    expect(new Set(backend.owners)).toEqual(new Set(["alice"]));
     expect(result.current.topics.find(row => row.topic === "Cells")).toMatchObject({ unifiedScore: 0, mastery: "weak" });
     expect(result.current.topics.find(row => row.topic === "Ecology")).toBeUndefined();
   });
-  it("preserves the existing unscoped 60/40 weighting and keeps unmarked work out of grades", async () => {
+  it("keeps separate subjects separate even in the all-subject view and ignores unmarked work", async () => {
     const { result } = renderHook(() => useUnifiedTopicPerformance("alice"));
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.topics.find(row => row.topic === "Energy")).toMatchObject({ examScore: 25, practiceScore: 50, unifiedScore: 35, examQuestionCount: 2, practiceQuestionCount: 2 });
+    expect(result.current.topics.filter(row => row.topic === "Energy")).toMatchObject([
+      {subjectId:"Chemistry",unifiedScore:0, examQuestionCount:1,practiceQuestionCount:1},
+      {subjectId:"Biology",unifiedScore:75, examQuestionCount:1,practiceQuestionCount:1},
+    ]);
     expect(result.current.topics.find(row => row.topic === "Ecology")).toBeUndefined();
   });
   it("isolates an explicitly selected subject and avoids refetching for equivalent alias arrays", async () => {
@@ -87,14 +98,14 @@ describe("Home subject-scoped topic performance", () => {
     expect(result.current.topics.length).toBeGreaterThan(0);
   });
   it("ignores a late result from the previous subject or account", async () => {
-    let finish!: (map: Record<string, string>) => void;
+    let finish!: (map: unknown[]) => void;
     backend.normalize.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const { result, rerender } = renderHook(({ owner, subject }) => useUnifiedTopicPerformance(owner, subject), { initialProps: { owner: "alice", subject: "subject-bio" } });
     await waitFor(() => expect(finish).toBeDefined());
     rerender({ owner: "bob", subject: "Chemistry" });
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.topics[0]).toMatchObject({ subjectId: "Chemistry", unifiedScore: 0 });
-    await act(async () => { finish({ Energy: "Energy", Cells: "Cells", Ecology: "Ecology" }); });
+    await act(async () => { finish([]); });
     expect(result.current.topics).toHaveLength(1);
     expect(result.current.topics[0].subjectId).toBe("Chemistry");
   });

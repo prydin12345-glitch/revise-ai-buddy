@@ -64,11 +64,11 @@ export default function ProfileDetail() {
 
       const [examsRes, quizzesRes] = await Promise.all([
         supabase
-          .from("exam_submissions")
+          .from("exam_submission_metadata")
           .select("id, total_score, total_marks, submitted_at, exams!inner(id, title, profile_id)")
           .eq("student_id", user.id)
           .eq("exams.profile_id", profileId)
-          .in("status", ["graded", "submitted"])
+          .eq("status", "graded")
           .not("total_score", "is", null)
           .order("submitted_at", { ascending: false }),
         supabase

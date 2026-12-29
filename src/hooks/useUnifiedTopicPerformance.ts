@@ -5,6 +5,13 @@ import { unifiedTopicQuery } from "@/lib/unified-topic-query";
 export type UnifiedMastery = "strong" | "developing" | "weak" | "untested";
 
 export interface UnifiedTopicScore {
+  topicKey?: string;
+  topicId?: string;
+  curriculumKey?: string;
+  profileId?: string | null;
+  scopeLabel?: string;
+  earnedMarks?: number;
+  availableMarks?: number;
   topic: string;
   subjectId: string | null;
   unifiedScore: number;
@@ -32,10 +39,10 @@ export const useUnifiedTopicPerformance = (
   studentId: string | null | undefined,
   subject?: string | readonly string[]
 ) => {
-  const { client } = useWorkspaceQueryScope();
+  const { client, store } = useWorkspaceQueryScope();
   const scopeKey = JSON.stringify([...new Set((typeof subject === "string" ? [subject] : subject || [])
     .map(value => value.trim().toLowerCase()).filter(Boolean))].sort());
-  const query = useQuery({ ...unifiedTopicQuery(studentId || "", scopeKey), enabled: !!studentId, refetchOnMount: "always" }, client);
+  const query = useQuery({ ...unifiedTopicQuery(studentId || "", scopeKey, store), enabled: !!studentId, refetchOnMount: "always" }, client);
   const topics = query.data || [];
   return {
     topics,

@@ -9,7 +9,7 @@ import {
   type DateInterval, type DrilldownType, type ExamItem, type StreakData, type StudyPeriod, type StudySession,
 } from '@/lib/dashboard-stats';
 import {
-  examItems, readStatsPages, streakActivity, studySessionsFromRows, SUBMITTED_STATUSES,
+  latestExamSubmissions, examItems, readStatsPages, streakActivity, studySessionsFromRows, SUBMITTED_STATUSES,
   type PracticeRow, type SubmissionRow, type TaskRow,
 } from '@/lib/dashboard-stats-data';
 
@@ -27,10 +27,10 @@ const EMPTY: StatsData = { completedExams: [], scoreBreakdown: [], excludedCount
 async function fetchExams(userId: string, signal: AbortSignal): Promise<StatsData> {
   const rows = await readStatsPages<SubmissionRow>((from, to) => supabase
     .from('exam_submission_metadata')
-    .select('id, exam_id, total_score, total_marks, submitted_at, status, exams!inner(title, subject_id, grade_released)')
+    .select('id, exam_id, total_score, total_marks, submitted_at, status, marking_method, exams!inner(title, subject_id, grade_released)')
     .eq('student_id', userId).in('status', SUBMITTED_STATUSES)
     .order('submitted_at', { ascending: false }).order('id').range(from, to).abortSignal(signal), signal);
-  const exams = examItems(rows);
+  const exams = examItems(latestExamSubmissions(rows));
   return { ...EMPTY, completedExams: exams, scoreBreakdown: exams.filter(exam => exam.isReleased), excludedCount: exams.filter(exam => !exam.isReleased).length };
 }
 

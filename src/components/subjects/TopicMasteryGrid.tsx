@@ -24,7 +24,7 @@ const ORDER: Band[] = ["review", "developing", "mastered", "untested"];
 
 const bandOf = (score: number, attempts: number): Band => {
   if (attempts === 0) return "untested";
-  const s = Math.max(0, Math.round(score));
+  const s = Math.max(0, score);
   if (s >= 70) return "mastered";
   if (s >= 50) return "developing";
   return "review";
@@ -32,7 +32,7 @@ const bandOf = (score: number, attempts: number): Band => {
 
 export const TopicMasteryGrid = ({ subjectName, topics }: TopicMasteryGridProps) => {
   const navigate = useNavigate();
-  const { getPerformance, loading } = useTopicPerformance(subjectName);
+  const { getPerformances, loading } = useTopicPerformance(subjectName);
   // Phones only: Mastered and Not yet tested start collapsed, since they're the
   // least actionable. From md up the CSS below keeps every band open, so this
   // state has no visible effect there.
@@ -60,9 +60,13 @@ export const TopicMasteryGrid = ({ subjectName, topics }: TopicMasteryGridProps)
     );
   }
 
-  const scored = topics.map((topic) => {
-    const perf = getPerformance(topic);
-    return { topic, score: perf.percentage, attempts: perf.questionsAttempted };
+  const scored = topics.flatMap(topic => {
+    const rows = getPerformances(topic);
+    return (rows.length ? rows : [null]).map(row => ({
+      topic, key: row?.topicKey ?? topic, profileId: row?.profileId,
+      label: rows.length > 1 && row?.scopeLabel ? [topic, row.scopeLabel].join(" · ") : topic,
+      score: row?.unifiedScore ?? 0, attempts: row ? row.examQuestionCount + row.practiceQuestionCount : 0,
+    }));
   });
 
   const sorted = scored.sort((a, b) => {
@@ -116,18 +120,18 @@ export const TopicMasteryGrid = ({ subjectName, topics }: TopicMasteryGridProps)
                 collapsible && !isOpen ? "hidden md:block" : ""
               }`}
             >
-              {rows.map(({ topic, score, attempts }) => {
+              {rows.map(({ topic, score, attempts, key, profileId, label }) => {
                 const untested = band === "untested";
-                const displayScore = Math.max(0, Math.round(score));
+                const displayScore = Math.max(0, score);
 
                 return (
-                  <li key={topic}>
+                  <li key={key}>
                     <button
                       onClick={() =>
                         navigate(
                           `/create-practice-questions?source=weak_topics&subject=${encodeURIComponent(
                             subjectName
-                          )}&subtopic=${encodeURIComponent(topic)}`
+                          )}&subtopic=${encodeURIComponent(topic)}${profileId ? "&profileId=" + encodeURIComponent(profileId) : ""}`
                         )
                       }
                       className="group w-full flex items-center gap-3 py-3 md:py-2.5 px-1 text-left hover:bg-foreground/[0.02] rounded-md transition-colors"
@@ -138,7 +142,7 @@ export const TopicMasteryGrid = ({ subjectName, topics }: TopicMasteryGridProps)
                           untested ? "text-muted-foreground" : "text-foreground"
                         }`}
                       >
-                        {topic}
+                        {label}
                       </span>
 
                       {/* An untested topic gets a visible dashed track, not a

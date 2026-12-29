@@ -20,7 +20,7 @@ beforeEach(() => {
   hooks.profilesLoading = false; hooks.topicsLoading = false; hooks.profilesError = null; hooks.topicsError = null;
   hooks.retryProfiles.mockClear(); hooks.retryTopics.mockClear(); hooks.performance.mockClear();
   hooks.profiles = [{ id: "bio-profile", subject_name: "Biology", profile_name: "OCR Biology A · Unified biology", topics: ["Cells", "Ecology", "Energy"], exam_board: "OCR", educational_tier: "A Level" }];
-  hooks.topics = [{ topic: "Cells", unifiedScore: 0, examScore: 0, practiceScore: null, mastery: "weak", examQuestionCount: 1, practiceQuestionCount: 0, lastAttempted: "2026-10-01" }, { topic: "Energy", unifiedScore: 80, examScore: 80, practiceScore: null, mastery: "strong", examQuestionCount: 2, practiceQuestionCount: 0, lastAttempted: "2026-10-03" }];
+  hooks.topics = [{ topic: "Cells", profileId:"bio-profile", earnedMarks:0, availableMarks:2, unifiedScore: 0, examScore: 0, practiceScore: null, mastery: "weak", examQuestionCount: 1, practiceQuestionCount: 0, lastAttempted: "2026-10-01" }, { topic: "Energy", profileId:"bio-profile", earnedMarks:8, availableMarks:10, unifiedScore: 80, examScore: 80, practiceScore: null, mastery: "strong", examQuestionCount: 2, practiceQuestionCount: 0, lastAttempted: "2026-10-03" }];
 });
 afterEach(cleanup);
 const openSubject = () => fireEvent.click(screen.getByRole("button", { name: "Biology 60%" }));
@@ -39,9 +39,9 @@ describe("Home statistics drill-down", () => {
     expect(hooks.performance).toHaveBeenLastCalledWith("alice", ["bio-id", "Biology", "saved-bio-id"]);
     expect(screen.getByRole("heading", { name: "Biology Statistics" })).toBeVisible();
     // A genuine zero contributes to the profile average; an untested topic does not.
-    expect(screen.getByRole("button", { name: /OCR Biology A · Unified biology/ })).toHaveTextContent("40%");
+    expect(screen.getByRole("button", { name: /OCR Biology A · Unified biology/ })).toHaveTextContent("66.67%");
     openProfile();
-    expect(screen.getByText("Biology · 3 topics · subject-wide performance")).toBeVisible();
+    expect(screen.getByText("Biology · 3 topics · profile performance")).toBeVisible();
     expect(screen.getByText("0%")).toBeVisible(); expect(screen.getByText("Untested")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Back to exam profiles" }));
     fireEvent.click(screen.getByRole("button", { name: "Back to subjects" }));

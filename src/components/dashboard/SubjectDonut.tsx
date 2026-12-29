@@ -1,3 +1,4 @@
+import { combinedTopicPercent } from "@/lib/subject-profile-stats";
 // src/components/dashboard/SubjectDonut.tsx
 // Three-level drill-down: Subjects → Exam Profiles → Topics.
 // State-driven, framer-motion transitions, dark-mode safe via semantic tokens.
@@ -139,7 +140,7 @@ function SubjectStatistics({
     [profilesForSubject, selectedProfileId]
   );
 
-  const profileTopicScores = useMemo(() => selectedProfile ? profileTopicRows(selectedProfile.topics, allTopics) : [], [selectedProfile, allTopics]);
+  const profileTopicScores = useMemo(() => selectedProfile ? profileTopicRows(selectedProfile.topics, allTopics, selectedProfile.id) : [], [selectedProfile, allTopics]);
 
   const visibleTopics = useMemo(() => {
     let list = profileTopicScores;
@@ -211,7 +212,7 @@ function SubjectStatistics({
       ? "Pick an exam profile to see topic-level performance"
       : `${selectedSubject?.name ?? ""} · ${profileTopicScores.length} topic${
           profileTopicScores.length === 1 ? "" : "s"
-        } · subject-wide performance`;
+        } · profile performance`;
 
   const sectionVariants = {
     initial: (dir: number) => ({ x: dir * 24, opacity: 0 }),
@@ -379,13 +380,8 @@ function SubjectStatistics({
               </div>
             ) : (
               profilesForSubject.map((p) => {
-                const matched = profileTopicRows(p.topics, allTopics).filter(row => row.mastery !== "untested");
-                const avg =
-                  matched.length > 0
-                    ? Math.round(
-                        matched.reduce((a, b) => a + b.unifiedScore, 0) / matched.length
-                      )
-                    : null;
+                const matched = profileTopicRows(p.topics, allTopics, p.id).filter(row => row.mastery !== "untested");
+                const avg = combinedTopicPercent(matched);
                 const weak = matched.filter((t) => t.mastery === "weak").length;
                 return (
                   <button
@@ -479,7 +475,7 @@ function SubjectStatistics({
                   const attempts = t.examQuestionCount + t.practiceQuestionCount;
                   return (
                     <div
-                      key={t.topic}
+                      key={t.topicKey ?? t.topic}
                       className="rounded-[10px] border border-border bg-background p-2.5"
                     >
                       <div className="flex items-center justify-between gap-2">

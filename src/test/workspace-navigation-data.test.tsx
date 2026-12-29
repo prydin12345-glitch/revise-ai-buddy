@@ -120,13 +120,14 @@ function libraryAndClassResponseFor(call: ReadCall): Response {
 }
 
 function subjectAverageResponseFor(call: ReadCall): Response {
+  const scored = [10, 1, 5, 0, 1, 0, null].map((score, i) => ({
+    question_id: `q${i}`, score, submitted_at: `2026-10-0${7-i}T10:00:00Z`,
+  }));
   const data = call.table === "practice_question_sets" ? [{ id: "set-1" }]
-    : call.table === "practice_questions" ? [{ id: "large", marks: 10 }, { id: "small", marks: 1 }, { id: "zero", marks: null }]
-    : call.table === "practice_question_answers" ? [
-      { question_id: "large", score: 10 }, { question_id: "small", score: 1 }, { question_id: "large", score: "5" },
-      { question_id: "large", score: null }, { question_id: "small", score: 1 }, { question_id: "large", score: 0 },
-      { question_id: "zero", score: 0 },
-    ]
+    : call.table === "practice_questions" ? scored.map((row, i) => ({
+      id: row.question_id, marks: i === 1 || i === 4 ? 1 : 10,
+    }))
+    : call.table === "practice_question_answers" ? [...scored, scored[0]]
     : responseFor(call).data;
   return { data, error: null };
 }
@@ -274,8 +275,8 @@ describe("account-scoped workspace reads", () => {
     fixture.execute = subjectAverageResponseFor;
     const store = storeFor();
     const result = await workspaceQueryClient(store).fetchQuery(subjectAverageQuery(store, "Biology"));
-    // 17 marks earned out of 42, rather than averaging question percentages.
-    expect(result).toEqual({ percentage: 40, average: 40, questionsAttempted: 7, trend: "up" });
+    // 17 marks earned out of 42 across six unique submitted grades. The duplicate and pending row are excluded.
+    expect(result).toEqual({ percentage: 40, average: 40, questionsAttempted: 6, trend: "up" });
     expect(fixture.calls.map(call => call.table)).toEqual(["practice_question_sets", "practice_questions", "practice_question_answers"]);
     expect(hasFilter(fixture.calls[0], "subject_id", "Biology")).toBe(true);
     expect(hasFilter(fixture.calls[0], "user_id", "alice")).toBe(true);

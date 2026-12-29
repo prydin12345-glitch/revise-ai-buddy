@@ -142,8 +142,8 @@ function TopicCategory({ category, topics, height, onBack }: {
       <span className="stats-topic-category" aria-live="polite" aria-atomic="true"><i aria-hidden="true"/>{category.label}<strong>{category.count}</strong></span>
     </div>
     <div className="stats-topic-drill-list" role="region" aria-label={`${category.label} topics`} tabIndex={0} style={{ maxHeight: height ? height - 52 : 172 }}>
-      {topics.length ? <ul>{topics.map(topic => <li key={`${topic.subjectId}:${topic.topic}`}>
-        <div><span>{topic.topic}</span><strong>{Math.round(topic.unifiedScore)}<small>%</small></strong></div>
+      {topics.length ? <ul>{topics.map(topic => <li key={topic.topicKey ?? `${topic.subjectId}:${topic.topic}`}>
+        <div><span>{topic.topic}{topic.scopeLabel && ` · ${topic.scopeLabel}`}</span><strong>{topic.unifiedScore}<small>%</small></strong></div>
         <span className="stats-topic-score-track" aria-hidden="true"><span style={{ width: `${topic.unifiedScore}%` }}/></span>
       </li>)}</ul> : <p className="stats-topic-category-empty">No topics in this group yet</p>}
     </div>
@@ -216,10 +216,17 @@ export function TopicBreakdownChart({ topics }: { topics: UnifiedTopicScore[] })
 export function sharedRadarTopics(groups: StatsProfileTopics[]): string[] {
   if (!groups.length) return [];
   const normal = (name: string) => name.trim().toLowerCase();
-  const maps = groups.map(group => new Map(group.topics.filter(topic => isMarked(topic) && validPct(topic.unifiedScore))
-    .map(topic => [normal(topic.topic), topic.topic]))).filter(topics => topics.size > 0);
+  const maps = groups.map(group => {
+    const names = new Map<string, string | null>();
+    for (const topic of group.topics.filter(topic => isMarked(topic) && validPct(topic.unifiedScore))) {
+      const key = normal(topic.topic);
+      // Multiple curricula in the same series cannot be represented by one point.
+      names.set(key, names.has(key) ? null : topic.topic);
+    }
+    return names;
+  }).filter(topics => topics.size > 0);
   if (!maps.length) return [];
-  return [...maps[0]].filter(([key]) => maps.every(map => map.has(key))).map(([, name]) => name)
+  return [...maps[0]].filter(([key]) => maps.every(map => !!map.get(key))).map(([, name]) => name)
     .sort((a, b) => a.localeCompare(b)).slice(0, 5);
 }
 

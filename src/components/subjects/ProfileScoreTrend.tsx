@@ -19,11 +19,11 @@ export const ProfileScoreTrend = ({ profileId }: ProfileScoreTrendProps) => {
         if (!user) return;
 
         const { data } = await supabase
-          .from("exam_submissions")
+          .from("exam_submission_metadata")
           .select("total_score, total_marks, submitted_at, exams!inner(profile_id)")
           .eq("student_id", user.id)
           .eq("exams.profile_id", profileId)
-          .in("status", ["graded", "submitted"])
+          .eq("status", "graded")
           .not("total_score", "is", null)
           .gt("total_marks", 0)
           .order("submitted_at", { ascending: true });

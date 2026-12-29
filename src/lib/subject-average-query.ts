@@ -1,3 +1,4 @@
+import { validStatsMark } from "./subject-profile-stats";
 import { supabase } from "@/integrations/supabase/client";
 import type { WorkspaceStore } from "@/hooks/use-workspace-session";
 import { boundedQuery, workspaceUser } from "./workspace-query-client";
@@ -49,20 +50,25 @@ export const subjectAverageQuery = (store: WorkspaceStore, subjectName: string) 
 
     let total = 0;
     let scored = 0;
-    const perAnswerPct: number[] = [];
+    const graded: {score: number; marks: number}[] = [];
+    const seen = new Set<string>();
     for (const answer of answers) {
       const marks = qMarks.get(answer.question_id) || 0;
-      const score = Number(answer.score) || 0;
+      if (seen.has(answer.question_id)) continue;
+      seen.add(answer.question_id);
+      if (!answer.submitted_at || !validStatsMark(answer.score, marks)) continue;
+      const score = answer.score;
       total += marks;
       scored += score;
-      if (marks > 0) perAnswerPct.push((score / marks) * 100);
+      graded.push({score, marks});
     }
     const pct = total > 0 ? Math.round((scored / total) * 100) : null;
 
     // Trend: last 3 vs previous 3, retaining the existing three-point threshold.
-    const recent = perAnswerPct.slice(0, 3);
-    const previous = perAnswerPct.slice(3, 6);
-    const avg = (arr: number[]) => arr.length ? arr.reduce((sum, value) => sum + value, 0) / arr.length : null;
+    const recent = graded.slice(0, 3);
+    const previous = graded.slice(3, 6);
+    const avg = (arr: typeof graded) => arr.length ? 100 * arr.reduce((sum, row) => sum + row.score, 0) /
+      arr.reduce((sum, row) => sum + row.marks, 0) : null;
     const recentAvg = avg(recent);
     const previousAvg = avg(previous);
     let trend: SubjectTrend = null;
@@ -71,6 +77,6 @@ export const subjectAverageQuery = (store: WorkspaceStore, subjectName: string) 
       else if (recentAvg < previousAvg - 3) trend = "down";
       else trend = "neutral";
     }
-    return { percentage: pct, average: pct, questionsAttempted: answers.length, trend };
+    return { percentage: pct, average: pct, questionsAttempted: graded.length, trend };
   },
 });

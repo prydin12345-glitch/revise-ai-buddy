@@ -1,3 +1,4 @@
+import { visibleGrade } from "@/lib/dashboard-stats-data";
 import { getExamNavigationUrl, getExamState, getMarkingStep } from "@/lib/exam-navigation";
 import { useWorkspaceSession } from "@/hooks/use-workspace-session";
 import { RefreshableList } from "@/components/shared/RefreshableList";
@@ -121,7 +122,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
 
   const averageScore = useMemo(() => {
     const graded = allExams.filter(
-      (e) => e.submission?.status === "graded" && e.submission.total_marks > 0
+      (e) => visibleGrade(e.submission)
     );
     if (!graded.length) return null;
     const sum = graded.reduce(
@@ -234,7 +235,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
       const state = getExamState(s);
       if (state === "completed") {
         status = "done";
-        if (s && s.total_marks > 0 && s.total_score != null) score = Math.round((s.total_score / s.total_marks) * 100);
+        if (s && visibleGrade(s)) score = Math.round((s.total_score / s.total_marks) * 100);
       } else if (state === "in-progress") {
         status = "in-progress";
       }

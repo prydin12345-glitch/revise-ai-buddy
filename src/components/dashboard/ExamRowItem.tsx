@@ -1,3 +1,4 @@
+import { visibleGrade } from "@/lib/dashboard-stats-data";
 import {edexcelBiologyBPaperLabel} from '@/lib/biology-paper-display';
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -148,7 +149,7 @@ export const ExamRowItem = ({ exam, subjectColor = "#3B82F6", showLastAccessed =
           )}
           
           {/* Score badge if completed and has score */}
-          {isCompleted && exam.submission && exam.submission.total_marks > 0 && (
+          {isCompleted && exam.submission && visibleGrade(exam.submission) && (
             <>
               <span className="text-xs text-muted-foreground">·</span>
               <span className="text-xs font-medium text-success">

@@ -130,8 +130,8 @@ export const StudentProfileTooltip = ({ studentId, children }: StudentProfileToo
               ) : (
                 <div className="flex flex-wrap gap-1">
                   {weakTopics.slice(0, 3).map((topic) => (
-                    <span key={topic.topic} className="text-xs px-1.5 py-0.5 bg-destructive/10 text-destructive rounded">
-                      {topic.topic} ({topic.unifiedScore}%)
+                    <span key={topic.topicKey ?? topic.topic} className="text-xs px-1.5 py-0.5 bg-destructive/10 text-destructive rounded">
+                      {topic.topic} {topic.scopeLabel && `· ${topic.scopeLabel}`} ({topic.unifiedScore}%)
                     </span>
                   ))}
                   {weakTopics.length > 3 && (

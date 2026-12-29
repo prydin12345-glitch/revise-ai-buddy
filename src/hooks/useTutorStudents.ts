@@ -1,3 +1,4 @@
+import { loadTutorTopicRows, tutorTopicSummary } from "@/lib/tutor-topic-query";
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -331,74 +332,8 @@ export const useTutorStudents = () => {
           }
         });
 
-        // Fetch topic analysis from student answers and exam questions
-        if (examIds.length > 0 && studentIds.length > 0) {
-          const { data: questions } = await supabase
-            .from("exam_questions")
-            .select("id, exam_id, topic_tag, question_number, marks")
-            .in("exam_id", examIds);
-
-          const { data: answers } = await supabase
-            .from("student_answers")
-            .select("question_id, student_id, score, is_correct")
-            .in("student_id", studentIds);
-
-          if (questions && answers) {
-            const topicStats: Record<string, { 
-              totalScore: number; 
-              maxScore: number; 
-              incorrectCount: number; 
-              totalAttempts: number;
-              questionNumbers: Set<string>;
-            }> = {};
-
-            answers.forEach(answer => {
-              const question = questions.find(q => q.id === answer.question_id);
-              if (question && question.topic_tag) {
-                const topic = question.topic_tag;
-                if (!topicStats[topic]) {
-                  topicStats[topic] = { 
-                    totalScore: 0, 
-                    maxScore: 0, 
-                    incorrectCount: 0, 
-                    totalAttempts: 0,
-                    questionNumbers: new Set()
-                  };
-                }
-                topicStats[topic].totalAttempts++;
-                topicStats[topic].maxScore += question.marks || 1;
-                topicStats[topic].totalScore += answer.score || 0;
-                topicStats[topic].questionNumbers.add(question.question_number);
-                if (answer.is_correct === false) {
-                  topicStats[topic].incorrectCount++;
-                }
-              }
-            });
-
-            const topicAnalysisData: TopicAnalysis[] = Object.entries(topicStats)
-              .map(([topic, stats]) => ({
-                topic,
-                avgScore: stats.maxScore > 0 ? (stats.totalScore / stats.maxScore) * 100 : 0,
-                incorrectCount: stats.incorrectCount,
-                totalAttempts: stats.totalAttempts,
-                questionNumbers: Array.from(stats.questionNumbers)
-              }))
-              .sort((a, b) => a.avgScore - b.avgScore);
-
-            setTopicAnalysis(topicAnalysisData);
-            console.log("[useTutorStudents] Topic analysis:", {
-              questionsCount: questions.length,
-              answersCount: answers.length,
-              topicsFound: topicAnalysisData.length
-            });
-          }
-        } else {
-          console.log("[useTutorStudents] Skipping topic analysis - no exams or students", {
-            examIdsCount: examIds.length,
-            studentIdsCount: studentIds.length
-          });
-        }
-
+        const rows = studentIds.length && examIds.length ? await loadTutorTopicRows(studentIds) : [];
+        setTopicAnalysis(tutorTopicSummary(rows));
       } catch (err) {
         console.error("Error fetching tutor students:", err);
         setError(err instanceof Error ? err.message : "Failed to load students");
