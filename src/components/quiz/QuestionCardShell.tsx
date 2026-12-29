@@ -38,8 +38,66 @@ interface QuestionCardShellProps {
   /** Whether this card is the active/current question — enables the stripe. */
   active?: boolean;
   className?: string;
+  /** "card" is the boxed practice layout. "paper" is the plain exam layout. */
+  variant?: "card" | "paper";
   children: React.ReactNode;
 }
+
+/** Topic, difficulty and similar details behind a small (i) button. */
+export const QuestionDetails: React.FC<{
+  metadata?: QuestionCardShellProps["metadata"];
+  className?: string;
+}> = ({ metadata, className = "ml-auto -my-2" }) => {
+  const hasMeta =
+    metadata &&
+    (metadata.topic || metadata.difficulty || metadata.aiGenerated || metadata.tier || metadata.extra);
+  if (!hasMeta) return null;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="Question details"
+          className={`${className} inline-flex items-center justify-center rounded-md w-11 h-11 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors`}
+        >
+          <Info className="w-3.5 h-3.5" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="w-64 rounded-token-sm bg-surface-elevated"
+        sideOffset={6}
+      >
+        <div className="text-xs space-y-2">
+          {metadata?.topic ? (
+            <div className="flex justify-between gap-3">
+              <span className="text-muted-foreground">Topic</span>
+              <span className="text-foreground text-right">{metadata.topic}</span>
+            </div>
+          ) : null}
+          {metadata?.difficulty ? (
+            <div className="flex justify-between gap-3">
+              <span className="text-muted-foreground">Difficulty</span>
+              <span className="text-foreground capitalize text-right">{metadata.difficulty}</span>
+            </div>
+          ) : null}
+          {metadata?.tier ? (
+            <div className="flex justify-between gap-3">
+              <span className="text-muted-foreground">Tier</span>
+              <span className="text-foreground text-right">{metadata.tier}</span>
+            </div>
+          ) : null}
+          {metadata?.aiGenerated ? (
+            <div className="pt-1 text-[11px] text-muted-foreground italic border-t border-border">
+              AI-generated question
+            </div>
+          ) : null}
+          {metadata?.extra}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+};
 
 export const QuestionCardShell: React.FC<QuestionCardShellProps> = ({
   parent,
@@ -51,11 +109,28 @@ export const QuestionCardShell: React.FC<QuestionCardShellProps> = ({
   subjectColor,
   active = true,
   className = "",
+  variant = "card",
   children,
 }) => {
-  const hasMeta =
-    metadata &&
-    (metadata.topic || metadata.difficulty || metadata.aiGenerated || metadata.tier || metadata.extra);
+  if (variant === "paper") {
+    const marksText = `${marks} ${marks === 1 ? "mark" : "marks"}`;
+    return (
+      <article className={`quiz-paper-card exam-part ${className}`} data-single={part ? undefined : "true"}>
+        {part ? (
+          <>
+            <div className="exam-part-label">
+              <h3>
+                <span className="exam-part-word">Part </span>({part})
+              </h3>
+              <QuestionDetails metadata={metadata} className="-my-1.5 -ml-2.5" />
+            </div>
+            <p className="exam-part-marks">{marksText}</p>
+          </>
+        ) : null}
+        <div className="exam-part-body">{children}</div>
+      </article>
+    );
+  }
 
   return (
     <article
@@ -86,51 +161,7 @@ export const QuestionCardShell: React.FC<QuestionCardShellProps> = ({
           {marks} {marks === 1 ? "mark" : "marks"}
         </span>
 
-        {hasMeta ? (
-          <Popover>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                aria-label="Question details"
-                className="ml-auto -my-2 inline-flex items-center justify-center rounded-md w-11 h-11 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-              >
-                <Info className="w-3.5 h-3.5" />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent
-              align="end"
-              className="w-64 rounded-token-sm bg-surface-elevated"
-              sideOffset={6}
-            >
-              <div className="text-xs space-y-2">
-                {metadata?.topic ? (
-                  <div className="flex justify-between gap-3">
-                    <span className="text-muted-foreground">Topic</span>
-                    <span className="text-foreground text-right">{metadata.topic}</span>
-                  </div>
-                ) : null}
-                {metadata?.difficulty ? (
-                  <div className="flex justify-between gap-3">
-                    <span className="text-muted-foreground">Difficulty</span>
-                    <span className="text-foreground capitalize text-right">{metadata.difficulty}</span>
-                  </div>
-                ) : null}
-                {metadata?.tier ? (
-                  <div className="flex justify-between gap-3">
-                    <span className="text-muted-foreground">Tier</span>
-                    <span className="text-foreground text-right">{metadata.tier}</span>
-                  </div>
-                ) : null}
-                {metadata?.aiGenerated ? (
-                  <div className="pt-1 text-[11px] text-muted-foreground italic border-t border-border">
-                    AI-generated question
-                  </div>
-                ) : null}
-                {metadata?.extra}
-              </div>
-            </PopoverContent>
-          </Popover>
-        ) : null}
+        <QuestionDetails metadata={metadata} />
       </header>
 
       {children}

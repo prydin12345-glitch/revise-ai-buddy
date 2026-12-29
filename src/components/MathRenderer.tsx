@@ -296,6 +296,14 @@ export function MathRenderer({ content, latex, hasMath, question, className = ""
   return <FormattedText content={raw} latex={latex} hasMath={hasMath} className={className} inline={inline} />;
 }
 
+// Browsers may put the comma or full stop after an equation on a line of its
+// own. Short equations keep it attached; long ones must stay free to wrap.
+function trailingStop(parts: string[], i: number): string {
+  const maths = parts[i] ?? '';
+  const isInline = maths.length < 42 && /^\$[^$]+\$$/.test(maths) && !/^\$\d[\d,.]*\$$/.test(maths);
+  return isInline ? /^[.,;:?!)]+/.exec(parts[i + 1] ?? '')?.[0] ?? '' : '';
+}
+
 function FormattedText({ content, latex, hasMath, className = "", inline }: MathRendererProps) {
   const safeContent = normalizeMathText(content);
   // First remove any standalone "Marks: n" lines
@@ -435,10 +443,13 @@ function FormattedText({ content, latex, hasMath, className = "", inline }: Math
             if (/^\d[\d,.]*$/.test(mathContent)) {
               return <span key={i}>{part}</span>;
             }
-            return <InlineMath key={i} math={mathContent} />;
+            const stop = trailingStop(parts, i);
+            return stop
+              ? <span key={i} className="whitespace-nowrap"><InlineMath math={mathContent} />{stop}</span>
+              : <InlineMath key={i} math={mathContent} />;
           }
           // Regular text - preserve whitespace and structure
-          return part.split('\n').map((line, j) => (
+          return part.slice(trailingStop(parts, i - 1).length).split('\n').map((line, j) => (
             line.trim() ? <span key={`${i}-${j}`}>{line}</span> : <br key={`${i}-${j}`} />
           ));
         })}

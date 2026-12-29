@@ -37,6 +37,9 @@ interface AnswerSlateProps {
   /** Label for the final zone. Defaults to "Final answer". */
   finalLabel?: string;
 
+  /** Show the working label even when there is no separate final answer. */
+  alwaysLabel?: boolean;
+
   /** Docked keypad slot — rendered directly under the slate. */
   keypadSlot?: React.ReactNode;
 
@@ -64,6 +67,7 @@ export const AnswerSlate: React.FC<AnswerSlateProps> = ({
   finalSlot,
   workingLabel = "Working",
   finalLabel = "Final answer",
+  alwaysLabel = false,
   keypadSlot,
   primaryLabel,
   onPrimary,
@@ -81,7 +85,7 @@ export const AnswerSlate: React.FC<AnswerSlateProps> = ({
         aria-label="Answer area"
       >
         {/* ─── Slate header: labeled segmented mode toggle ─────────── */}
-        <div className="flex items-center justify-between mb-3">
+        <div className="slate-head flex items-center justify-between mb-3">
           {showModeToggle ? (
             <div
               role="tablist"
@@ -124,7 +128,7 @@ export const AnswerSlate: React.FC<AnswerSlateProps> = ({
         </div>
 
         {/* ─── Working zone ───────────────────────────────────────── */}
-        {finalSlot ? (
+        {finalSlot || alwaysLabel ? (
           <div className="slate-zone-label mb-1.5">{workingLabel}</div>
         ) : null}
         <div>{workingSlot}</div>
