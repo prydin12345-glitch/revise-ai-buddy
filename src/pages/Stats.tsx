@@ -36,7 +36,8 @@ export default function Stats() {
   const profileLabel = selectedProfile?.name || "All profiles";
   const subject = scoped.subject;
   const hasMarkedWork = scoped.attempts.length > 0 || scoped.topics.length > 0;
-  const weakCount = scoped.topicUnavailableCount ? 0 : scoped.topics.filter(topic => topic.mastery === "weak").length;
+  const hideTopics = scoped.topicUnavailableCount > 0 && !scoped.topics.length;
+  const weakCount = scoped.topics.filter(topic => topic.mastery === "weak").length;
   const scopeKey = `${ownerId || "anonymous"}:${store.generation}:${activeSubjectId}:${profileId}`;
   const savedLevel = selectedProfile?.educationLevel || subject?.educationLevel;
   const defaultScaleId = savedLevel ? resolveScaleId(savedLevel) : undefined;
@@ -65,16 +66,17 @@ export default function Stats() {
           {scoped.pending.length>0 && <p className="subject-stats-pending"><Clock3 aria-hidden="true"/>{scoped.pending.length} {scoped.pending.length===1?"result":"results"} awaiting marking or release</p>}
           <div className="subject-stats-grid">
             <ProfileTrendChart rows={scoped.trend} profiles={scoped.profiles} timeRange={timeRange} onTimeRangeChange={setTimeRange}/>
-            {scoped.topicUnavailableCount > 0 ? <section className="subject-stats-panel subject-stats-topic-unavailable" role="alert"><h2>Some topic results couldn’t load</h2><p>Scores and released question reviews are still available.</p><button type="button" className="subject-stats-text-button" onClick={()=>void refetch()}>Retry topic results</button></section> : <><TopicBreakdownChart key={scopeKey} topics={scoped.topics}/>
+            {scoped.topicUnavailableCount > 0 && <section className="subject-stats-panel subject-stats-topic-unavailable" role="alert"><h2>Some topic results couldn’t load</h2><p>Scores and released question reviews are still available.</p><button type="button" className="subject-stats-text-button" onClick={()=>void refetch()}>Retry topic results</button></section>}
+            {!hideTopics && <><TopicBreakdownChart key={scopeKey} topics={scoped.topics}/>
             <ProfileTopicRadar profiles={scoped.profiles} topicsByProfile={scoped.topicsByProfile}/></>}
             <ProfileStudyChart days={scoped.studyDays} profiles={scoped.profiles} totalHours={scoped.studyHours} unassignedHours={scoped.unassignedStudyHours}/>
-            {!scoped.topicUnavailableCount && <TopicScoreDistribution topics={scoped.topics}/>}
+            {!hideTopics && <TopicScoreDistribution topics={scoped.topics}/>}
             {goal}
             <QuestionsToRevisit questions={scoped.wrongQuestions} scopeKey={scopeKey}/>
           </div>
         </>}
       </TabsContent>
-      <TabsContent value="weak-topics" className="m-0" aria-label="Weak Topics">{scoped.topicUnavailableCount > 0 || (!!data.unavailableExamCount && !hasMarkedWork) ? <LoadError message="Some topic evidence isn’t available. Your exam scores and released question reviews remain available." onRetry={()=>void refetch()}/> : <ScopedWeakTopics key={scopeKey} topics={scoped.topics} subject={subject?.name || ""} profileId={profileId} initialFilter={weakFilter} onFilterChange={setWeakFilter} pendingCount={scoped.pending.length}/> }</TabsContent>
+      <TabsContent value="weak-topics" className="m-0" aria-label="Weak Topics">{scoped.topicUnavailableCount > 0 && !hideTopics && <p className="subject-stats-pending">Only available topic results are shown.</p>}{hideTopics || (!!data.unavailableExamCount && !hasMarkedWork) ? <LoadError message="Some topic evidence isn’t available. Your exam scores and released question reviews remain available." onRetry={()=>void refetch()}/> : <ScopedWeakTopics key={scopeKey} topics={scoped.topics} subject={subject?.name || ""} profileId={profileId} initialFilter={weakFilter} onFilterChange={setWeakFilter} pendingCount={scoped.pending.length}/> }</TabsContent>
     </Tabs>}
   </div></DashboardLayout>;
 }

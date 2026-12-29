@@ -42,20 +42,20 @@ export function RevisionPrioritiesCard({
       ) : (
         <ol>
           {priorities.map((topic, index) => (
-            <li key={`${topic.subjectId}-${topic.topic}`}>
+            <li key={topic.topicKey ?? `${topic.subjectId}-${topic.topic}`}>
               <span className="stats-priority-rank" aria-hidden="true">
                 <span>{index + 1}</span>
               </span>
               <div className="min-w-0 flex-1">
                 <h3>{topic.topic}</h3>
                 <p>
-                  {topic.subjectId || "Marked work"} ·{" "}
+                  {topic.scopeLabel || topic.subjectId || "Marked work"} ·{" "}
                   {topic.examQuestionCount + topic.practiceQuestionCount} marked
                   questions
                 </p>
               </div>
               <span className="stats-priority-score">
-                {Math.round(topic.unifiedScore)}%
+                {topic.unifiedScore}%
               </span>
             </li>
           ))}

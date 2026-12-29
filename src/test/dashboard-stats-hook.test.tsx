@@ -48,7 +48,7 @@ describe('stats drawer request lifecycle', () => {
   });
   it('uses protected metadata and never includes failed marking in score averages', async () => {
     const base = { id: 's', exam_id: 'e', submitted_at: '2026-10-14T09:00:00', status: 'graded', total_score: 50, total_marks: 100, exams: { title: 'Paper', subject_id: 'Biology', grade_released: true } };
-    fixture.rows.exam_submission_metadata = [base, { ...base, id: 'failed', status: 'marking_failed', total_score: 0 }];
+    fixture.rows.exam_submission_metadata = [base, { ...base, id: 'failed', exam_id: 'other', status: 'marking_failed', total_score: 0 }];
     const { result } = renderHook(useStatsDrilldown);
     act(() => result.current.openDrawer('scores'));
     await waitFor(() => expect(result.current.loading).toBe(false));

@@ -28,7 +28,7 @@ it("renders actionable load/error states instead of fabricated empty statistics"
 it("first-result actions keep the selected subject and saved profile on the existing creation routes",()=>{function Location(){const l=useLocation();return <output aria-label="Destination">{l.pathname+l.search}</output>;}render(wrapper(<><StatsFirstResult subject="Biology" profileId="full"/><Location/></>));fireEvent.click(screen.getByRole("button",{name:"Create an exam"}));expect(screen.getByLabelText("Destination")).toHaveTextContent("/upload?subject=Biology&profileId=full");fireEvent.click(screen.getByRole("button",{name:"Create a quiz"}));expect(screen.getByLabelText("Destination")).toHaveTextContent("/create-practice-questions?subject=Biology&profileId=full");});
 it("topic details distinguish missing practice from a true zero and keep targeted practice scoped",()=>{const topic:UnifiedTopicScore={topic:"Cells",subjectId:"Biology",unifiedScore:0,examScore:0,practiceScore:null,examQuestionCount:2,practiceQuestionCount:0,mastery:"weak",lastAttempted:date,practicedSinceLastExam:false};function Location(){return <output aria-label="Destination">{useLocation().search}</output>;}render(wrapper(<><ScopedWeakTopics topics={[topic]} subject="Biology" profileId="full"/><Location/></>));fireEvent.click(screen.getByRole("button",{name:"Details for Cells"}));const dialog=screen.getByRole("dialog");expect(within(dialog).getByText("Not attempted")).toBeVisible();expect(within(dialog).getAllByText("0%").length).toBeGreaterThan(0);fireEvent.click(within(dialog).getByRole("button",{name:"Practise this topic"}));expect(screen.getByLabelText("Destination")).toHaveTextContent("profileId=full");});
 
-it("keeps released scores and question review visible when topic metadata is unavailable",()=>{const data=fixture();data.topicUnavailableExams=[{examId:"e1",subject:"Biology",profileId:"full"}];state.data=data;render(wrapper(<Stats/>));expect(screen.getByRole("heading",{name:"Some topic results couldn’t load"})).toBeVisible();expect(screen.queryByRole("heading",{name:"Topic breakdown"})).toBeNull();expect(screen.getByRole("button",{name:/Review question 1/})).toBeVisible();fireEvent.change(screen.getByRole("combobox",{name:"Exam profile"}),{target:{value:"short"}});expect(screen.queryByRole("heading",{name:"Some topic results couldn’t load"})).toBeNull();expect(screen.getByRole("heading",{name:"Topic breakdown"})).toBeVisible();});
+it("keeps released scores and question review visible when topic metadata is unavailable",()=>{const data=fixture();data.topicUnavailableExams=[{examId:"e1",subject:"Biology",profileId:"full"}];state.data=data;render(wrapper(<Stats/>));expect(screen.getByRole("heading",{name:"Some topic results couldn’t load"})).toBeVisible();expect(screen.getByRole("heading",{name:"Topic breakdown"})).toBeVisible();expect(screen.getByRole("button",{name:/Review question 1/})).toBeVisible();fireEvent.change(screen.getByRole("combobox",{name:"Exam profile"}),{target:{value:"short"}});expect(screen.queryByRole("heading",{name:"Some topic results couldn’t load"})).toBeNull();expect(screen.getByRole("heading",{name:"Topic breakdown"})).toBeVisible();});
 
 it("keeps a new subject’s saved starting grade and target before an exam profile exists",()=>{state.data={...EMPTY_SUBJECT_PROFILE_STATS,subjects:[{id:"new-subject",name:"Biology",color:"#2877b8"}]};saveSubjectGradeGoal("owner-a","new-subject",{scaleId:"alevel_a_e",startingGrade:"D",targetGrade:"A"});render(wrapper(<Stats/>));const card=screen.getByRole("region",{name:"Biology grade goal"});expect(card).toHaveTextContent("Starting grade");expect(card).toHaveTextContent("D");expect(card).toHaveTextContent("Your target");expect(card).toHaveTextContent("A");expect(card).not.toHaveTextContent("This course uses Percentage");});
 
@@ -62,4 +62,21 @@ it("keeps the main view free of the removed explanatory copy",()=>{
   render(wrapper(<Stats/>));
   expect(screen.queryByText(/See what’s improving|Each line follows|Curves join recorded|Axes = marked|Each topic is counted once/)).toBeNull();
   expect(screen.queryByText(/Open a question to see|Estimates use selected marked|Goals are saved on this browser/)).toBeNull();
+});
+
+it("displays the actual weighted Algebra result, denominator and profile-specific practice link", () => {
+  const topic: UnifiedTopicScore = { topic: "Algebra", profileId: "higher", scopeLabel: "GCSE Higher",
+    subjectId: "Mathematics", unifiedScore: 77.27, examScore: 77.27, practiceScore: null,
+    earnedMarks: 17, availableMarks: 22, examQuestionCount: 7, practiceQuestionCount: 0,
+    mastery: "strong", lastAttempted: date, practicedSinceLastExam: false };
+  function Destination() { return <output>{useLocation().search}</output>; }
+  render(wrapper(<><ScopedWeakTopics topics={[topic]} subject="Mathematics" profileId="all" initialFilter="all"/><Destination/></>));
+  expect(screen.getByText("77.27%")).toBeVisible();
+  expect(screen.getByText("GCSE Higher")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Details for Algebra" }));
+  const detail = within(screen.getByRole("dialog"));
+  expect(detail.getByText(/17\/22 marks/)).toBeVisible();
+  expect(detail.getByText("Not attempted")).toBeVisible();
+  fireEvent.click(detail.getByRole("button", { name: "Practise this topic" }));
+  expect(screen.getByText(/profileId=higher/)).toBeInTheDocument();
 });

@@ -10,23 +10,43 @@ export interface SubmissionRow {
   total_score?: number | null;
   total_marks?: number | null;
   status?: string | null;
-  exams?: { title: string; subject_id: string; grade_released: boolean | null; profile_id?: string | null } | null;
+  marking_method?: string | null;
+  exams?: { title: string; subject_id: string; grade_released: boolean | null; profile_id?: string | null; exam_board?: string | null; qualification_level?: string | null } | null;
 }
 export interface PracticeRow { id: string; completed_at: string | null; time_spent_seconds?: number | null }
 export interface TaskRow { id: string; date: string; duration?: number | null; updated_at?: string; is_completed?: boolean }
 const validTimestamp = (value?: string | null): value is string => !!value && isValid(parseISO(value));
 
+// A retry/self-to-AI upgrade supersedes an older grade. Select the latest
+// submission before checking status so a pending retry cannot revive it.
+export function latestExamSubmissions(rows: SubmissionRow[]) {
+  const latest = new Map<string, SubmissionRow>();
+  for (const row of rows) {
+    if (!row.exam_id || !validTimestamp(row.submitted_at) || !SUBMITTED_STATUSES.includes(row.status ?? '')) continue;
+    const previous = latest.get(row.exam_id);
+    if (!previous || Date.parse(row.submitted_at) > Date.parse(previous.submitted_at!)) latest.set(row.exam_id, row);
+  }
+  return [...latest.values()];
+}
+
+/** Only consume the caller's security-barrier metadata. Non-null totals already
+ * require can_read_exam_solutions, including assignment-specific release. */
+export function visibleGrade(row: Pick<SubmissionRow, 'status' | 'total_marks' | 'total_score'> | null | undefined) {
+  const marks = row?.total_marks, score = row?.total_score;
+  return row?.status === 'graded' && typeof marks === 'number' && Number.isFinite(marks) && marks > 0 &&
+    typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= marks;
+}
+
 export function examItems(rows: SubmissionRow[]): ExamItem[] {
   return rows.filter(row => row.exam_id && row.exams && validTimestamp(row.submitted_at) && SUBMITTED_STATUSES.includes(row.status ?? '')).map(row => {
     const marks = row.total_marks;
     const score = row.total_score;
-    const released = row.status === 'graded' && row.exams!.grade_released !== false &&
-      typeof marks === 'number' && Number.isFinite(marks) && marks > 0 &&
-      typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= marks;
+    const released = visibleGrade(row);
     return {
       id: row.exam_id!, title: row.exams!.title, subject: row.exams!.subject_id,
       dateTaken: row.submitted_at!, status: row.status ?? undefined,
       profileId: row.exams!.profile_id ?? null,
+      markingMethod: row.marking_method === 'self' || row.marking_method === 'ai' ? row.marking_method : null,
       // Unmarked, failed and unreleased work never becomes a zero in the average.
       isReleased: released, score: released ? (score! / marks!) * 100 : 0,
       totalMarks: released ? marks! : 0, earnedMarks: released ? score! : 0,

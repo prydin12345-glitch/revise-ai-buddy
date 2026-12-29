@@ -1,3 +1,5 @@
+import { loadTutorTopicRows } from "@/lib/tutor-topic-query";
+import { topicPercent, validStatsMark } from "@/lib/subject-profile-stats";
 import { useState, useEffect, useMemo } from "react";
 import { X, BarChart3, Users, FileQuestion, TrendingUp, Search, ArrowUpDown, ChevronRight, Clock, CheckCircle, AlertCircle, Loader2, ChevronDown } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -43,6 +45,7 @@ interface QuestionStats {
   questionType: string;
   options: any[] | null;
   correctAnswer: string | null;
+  awarded: number;
   correctCount: number;
   totalAnswers: number;
   correctPercentage: number;
@@ -138,7 +141,7 @@ export const ExamResultsModal = ({
       // Get submissions
       const { data: submissions } = await supabase
         .from("exam_submissions")
-        .select("*")
+        .select("student_id, status, total_score, total_marks, is_late, submitted_at, time_taken_seconds")
         .eq("exam_id", examId);
 
       // Build student results
@@ -151,7 +154,8 @@ export const ExamResultsModal = ({
           status = submission.status === "submitted" || submission.status === "graded" ? "submitted" : "in_progress";
         }
 
-        const score = submission?.total_score ? Number(submission.total_score) : null;
+        const score = submission?.status === 'graded' && validStatsMark(submission.total_score, submission.total_marks)
+          ? submission.total_score : null;
         const totalMarks = submission?.total_marks || null;
         const percentage = score !== null && totalMarks ? Math.round((score / totalMarks) * 100) : null;
 
@@ -178,14 +182,11 @@ export const ExamResultsModal = ({
         .eq("exam_id", examId)
         .order("question_number");
 
-      const { data: answers } = await supabase
-        .from("student_answers")
-        .select("question_id, is_correct, student_id")
-        .eq("exam_id", examId);
+      const answers = await loadTutorTopicRows(uniqueStudentIds, undefined, examId);
 
       const questionStats: QuestionStats[] = (examQuestions || []).map(q => {
-        const questionAnswers = answers?.filter(a => a.question_id === q.id) || [];
-        const correctCount = questionAnswers.filter(a => a.is_correct).length;
+        const questionAnswers = answers.filter(a => a.questionId === q.id);
+        const correctCount = questionAnswers.filter(a => a.score === a.marks).length;
 
         return {
           id: q.id,
@@ -196,10 +197,11 @@ export const ExamResultsModal = ({
           questionType: q.question_type,
           options: q.options as any[] | null,
           correctAnswer: q.correct_answer,
+          awarded: questionAnswers.reduce((total, a) => total + a.score!, 0),
           correctCount,
           totalAnswers: questionAnswers.length,
           correctPercentage: questionAnswers.length > 0 ? Math.round((correctCount / questionAnswers.length) * 100) : 0,
-          topicTag: q.topic_tag,
+          topicTag: questionAnswers[0]?.topic || q.topic_tag,
           difficultyLevel: q.difficulty_level,
           marks: q.marks || 1,
         };
@@ -229,19 +231,18 @@ export const ExamResultsModal = ({
       : 0;
 
     // Weak topics
-    const topicScores: { [key: string]: { correct: number; total: number } } = {};
+    const topicScores = new Map<string, { awarded: number; available: number }>();
     questions.forEach(q => {
-      const topic = q.topicTag || "General";
-      if (!topicScores[topic]) topicScores[topic] = { correct: 0, total: 0 };
-      topicScores[topic].correct += q.correctCount;
-      topicScores[topic].total += q.totalAnswers;
+      if (!q.topicTag || !q.totalAnswers) return;
+      const sum = topicScores.get(q.topicTag) || { awarded: 0, available: 0 };
+      sum.awarded += q.awarded;
+      sum.available += q.marks * q.totalAnswers;
+      topicScores.set(q.topicTag, sum);
     });
 
-    const weakTopics = Object.entries(topicScores)
-      .map(([topic, data]) => ({
-        topic,
-        percentage: data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0,
-      }))
+    const weakTopics = [...topicScores].map(([topic, data]) => ({
+      topic, percentage: topicPercent(data.awarded, data.available),
+    }))
       .sort((a, b) => a.percentage - b.percentage)
       .slice(0, 3);
 
@@ -717,10 +718,10 @@ export const ExamResultsModal = ({
                                 <div className="flex items-center gap-3 shrink-0">
                                   <div className="text-right">
                                     <p className={`font-semibold ${q.correctPercentage >= 70 ? "text-emerald-500" : q.correctPercentage >= 50 ? "text-amber-500" : "text-destructive"}`}>
-                                      {q.correctPercentage}%
+                                      {q.totalAnswers ? `${q.correctPercentage}%` : "—"}
                                     </p>
                                     <p className="text-xs text-muted-foreground">
-                                      {q.correctCount}/{q.totalAnswers} correct
+                                      {q.totalAnswers ? `${q.correctCount}/${q.totalAnswers} correct` : "Not attempted"}
                                     </p>
                                   </div>
                                   <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`} />
@@ -728,7 +729,7 @@ export const ExamResultsModal = ({
                               </div>
                               {/* Progress bar always visible */}
                               <div className="mt-3">
-                                <Progress value={q.correctPercentage} className="h-1.5" />
+                                {q.totalAnswers > 0 && <Progress value={q.correctPercentage} className="h-1.5" />}
                               </div>
                             </button>
                             

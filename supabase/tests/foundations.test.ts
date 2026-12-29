@@ -103,14 +103,28 @@ describe('database access and marking',()=>{
     expect((await db.query('SELECT * FROM exam_questions')).rows).toHaveLength(0);
     expect((await db.query('SELECT * FROM exam_submissions')).rows).toHaveLength(0);
     expect((await db.query('SELECT * FROM student_answers')).rows).toHaveLength(0);
-    expect((await db.query<{status:string}>('SELECT status FROM exam_submission_metadata')).rows[0].status).toBe('graded');
+    const stats = 'SELECT status, total_score::float AS score, total_marks FROM exam_submission_metadata';
+    expect((await db.query(stats)).rows).toEqual([{status:'graded',score:null,total_marks:null}]);
     await asUser(tutor,'service_role');
     await sql(`UPDATE exam_assignments SET is_grades_released=true WHERE exam_id='${exam}'`);
     await asUser(student);
     expect((await db.query('SELECT * FROM exam_questions')).rows).toHaveLength(2);
     expect((await db.query('SELECT * FROM student_answers')).rows).toHaveLength(1);
+    expect((await db.query(stats)).rows).toEqual([{status:'graded',score:2,total_marks:5}]);
     await asUser(stranger);
     expect((await db.query('SELECT * FROM exam_questions')).rows).toHaveLength(0);
+  });
+  it('returns personal grades immediately with the shared release flag off', async () => {
+    await asUser(student,'service_role');
+    const personal = 'a0861aee-c8d7-4411-94b9-afa70c42b594';
+    await sql(`INSERT INTO public.exams(id,user_id) VALUES('${personal}','${student}');
+      INSERT INTO public.exam_submissions(exam_id,student_id,status,total_marks,total_score)
+      VALUES('${personal}','${student}','graded',80,62);`);
+    await asUser(student);
+    const stats = `SELECT total_marks,total_score::float AS score FROM exam_submission_metadata WHERE exam_id='${personal}'`;
+    expect((await db.query(stats)).rows).toEqual([{total_marks:80, score:62}]);
+    await asUser(stranger);
+    expect((await db.query(stats)).rows).toEqual([]);
   });
 });
 

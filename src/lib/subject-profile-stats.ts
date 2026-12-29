@@ -9,9 +9,9 @@ export interface StatsSubject { id: string; name: string; color: string; educati
 export interface StatsProfile { id: string; name: string; subject: string; examBoard?: string | null; educationLevel?: string | null; assessmentTier?: string | null }
 export interface StatsScope { subjectId: string; profileId?: string; timeRange?: StatsTimeRange }
 export interface StatsPending { id: string; source: 'exam' | 'quiz'; subject: string; profileId: string | null; date: string }
-export interface StatsTopicAnswer { source: 'exam' | 'quiz'; subject: string; profileId: string | null; topic: string; questionId: string; parentId: string; date: string | null; score: number | null; marks: number }
+export interface StatsTopicAnswer { topicId?: string; curriculumKey?: string; scopeLabel?: string; partId?: string; source: 'exam' | 'quiz'; subject: string; profileId: string | null; topic: string; questionId: string; parentId: string; date: string | null; score: number | null; marks: number }
 export interface StatsStudyRecord { source: 'exam' | 'quiz' | 'revision'; subject: string; profileId: string | null; date: string; hours: number }
-export interface StatsWrongQuestion { examId: string; questionId: string; profileId: string | null; subject: string; topic: string; questionNumber: string; score: number; marks: number; date: string; examTitle: string; profileName: string }
+export interface StatsWrongQuestion { markingMethod?: 'self' | 'ai' | null; examId: string; questionId: string; profileId: string | null; subject: string; topic: string; questionNumber: string; score: number; marks: number; date: string; examTitle: string; profileName: string }
 export interface StatsTrendRow { key: string; period: string; [profileId: string]: string | number | null }
 export interface StatsProfileTopics { profileId: string; profileName: string; topics: UnifiedTopicScore[] }
 export interface StatsStudyDay { key: string; day: string; hoursByProfile: Record<string, number>; total: number }
@@ -33,30 +33,53 @@ export const validStatsDate = (value: string | null | undefined, now = new Date(
 export const validStatsMark = (score: unknown, marks: unknown): score is number => typeof score === 'number' && Number.isFinite(score) && typeof marks === 'number' && Number.isFinite(marks) && marks > 0 && score >= 0 && score <= marks;
 const average = (values: number[]) => values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
 
-/** Preserve the existing exam question mean / marks-weighted practice / 60:40 blend. */
+export const topicPercent = (score: number, available: number) => Math.round(score / available * 10000) / 100;
+
+export function combinedTopicPercent(rows: UnifiedTopicScore[]) {
+  const available = rows.reduce((sum, row) => sum + (row.availableMarks ?? 0), 0);
+  return available ? topicPercent(rows.reduce((sum, row) => sum + (row.earnedMarks ?? 0), 0), available) : null;
+}
+
+function totals(rows: StatsTopicAnswer[]) {
+  const earned = rows.reduce((sum, row) => sum + row.score!, 0);
+  const available = rows.reduce((sum, row) => sum + row.marks, 0);
+  return { earned, available, percentage: available ? topicPercent(earned, available) : null };
+}
+
+/** Attempt averages stay per paper. A topic instead represents every eligible mark once. */
 export function summariseStatsTopics(rows: StatsTopicAnswer[], now = new Date()): UnifiedTopicScore[] {
   const topics = new Map<string, StatsTopicAnswer[]>();
+  const seen = new Set<string>();
   for (const row of rows) {
     if (!row.topic.trim() || (row.date && !validStatsDate(row.date, now))) continue;
-    const key = statsSubjectKey(row.topic);
+    const attempt = JSON.stringify([row.source, row.parentId, row.questionId]);
+    if (seen.has(attempt)) continue;
+    seen.add(attempt);
+    const key = JSON.stringify([statsSubjectKey(row.subject), row.profileId, row.curriculumKey, row.topicId ? ['master', row.topicId] : ['label', statsSubjectKey(row.topic)]]);
     const group = topics.get(key) || [];
-    group.push(row); topics.set(key, group);
+    group.push(row);
+    topics.set(key, group);
   }
   const out: UnifiedTopicScore[] = [];
-  for (const group of topics.values()) {
+  const last = (values: StatsTopicAnswer[]) => values.reduce<string | null>((latest, row) =>
+    !latest || Date.parse(row.date!) > Date.parse(latest) ? row.date : latest, null);
+  for (const [topicKey, group] of topics) {
     const marked = group.filter(row => !!row.date && validStatsMark(row.score, row.marks));
+    if (!marked.length) continue;
     const exams = marked.filter(row => row.source === 'exam');
     const quizzes = marked.filter(row => row.source === 'quiz');
-    const examScore = average(exams.map(row => row.score! / row.marks * 100));
-    const practiceMarks = quizzes.reduce((sum, row) => sum + row.marks, 0);
-    const practiceScore = practiceMarks > 0 ? quizzes.reduce((sum, row) => sum + row.score!, 0) / practiceMarks * 100 : null;
-    // A pending-only topic must never become a scored zero or a weak topic.
-    if (examScore === null && practiceScore === null) continue;
-    const blended = examScore === null ? practiceScore! : practiceScore === null ? examScore : examScore * .6 + practiceScore * .4;
-    const mastery: UnifiedMastery = blended >= 75 ? 'strong' : blended >= 50 ? 'developing' : 'weak';
-    const examDate = exams.map(row => row.date!).sort().slice(-1)[0] || null;
-    const practiceDate = quizzes.map(row => row.date!).sort().slice(-1)[0] || null;
-    out.push({ topic: group[0].topic, subjectId: group[0].subject, unifiedScore: Math.round(blended), examScore: examScore === null ? null : Math.round(examScore), practiceScore: practiceScore === null ? null : Math.round(practiceScore), examQuestionCount: exams.length, practiceQuestionCount: quizzes.length, pendingQuestionCount: group.length - marked.length, mastery, lastAttempted: [examDate, practiceDate].filter((date): date is string => !!date).sort().slice(-1)[0] || null, practicedSinceLastExam: !!examDate && !!practiceDate && practiceDate > examDate });
+    const { earned, available, percentage } = totals(marked);
+    const mastery: UnifiedMastery = earned >= available * .75 ? 'strong' : earned >= available * .5 ? 'developing' : 'weak';
+    const examDate = last(exams), practiceDate = last(quizzes);
+    const first = marked[0];
+    out.push({
+      topicKey, topicId: first.topicId, curriculumKey: first.curriculumKey, topic: first.topic, profileId: first.profileId, scopeLabel: first.scopeLabel,
+      subjectId: first.subject, earnedMarks: earned, availableMarks: available,
+      unifiedScore: percentage!, examScore: totals(exams).percentage, practiceScore: totals(quizzes).percentage,
+      examQuestionCount: exams.length, practiceQuestionCount: quizzes.length,
+      pendingQuestionCount: group.length - marked.length, mastery, lastAttempted: last(marked),
+      practicedSinceLastExam: !!examDate && !!practiceDate && Date.parse(practiceDate) > Date.parse(examDate),
+    });
   }
   const order: Record<UnifiedMastery, number> = { weak: 0, developing: 1, strong: 2, untested: 3 };
   return out.sort((a, b) => order[a.mastery] - order[b.mastery] || a.unifiedScore - b.unifiedScore || a.topic.localeCompare(b.topic));

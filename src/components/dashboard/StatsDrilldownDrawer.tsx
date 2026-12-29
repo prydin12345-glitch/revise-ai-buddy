@@ -291,7 +291,7 @@ export const StatsDrilldownDrawer = ({
                 <ExamShelfIllustration subject={exam.subject} />
                 <span className="min-w-0 flex-1 text-left">
                   <span className="mb-1 line-clamp-2 text-[15px] font-semibold leading-snug tracking-tight">{exam.title}</span>
-                  <span id={`${detailsId}-${exam.id}-subject`} className="block truncate text-xs text-muted-foreground">{exam.subject}</span>
+                  <span id={`${detailsId}-${exam.id}-subject`} className="block truncate text-xs text-muted-foreground">{exam.subject}{exam.markingMethod === 'self' ? ' · Self-marked' : exam.markingMethod === 'ai' ? ' · AI marking' : ''}</span>
                   <span id={`${detailsId}-${exam.id}-date`} className="mt-1 block text-[11px] text-muted-foreground">{isValid(parseISO(exam.dateTaken)) ? format(parseISO(exam.dateTaken), 'd MMM yyyy') : '—'}</span>
                 </span>
                 <span id={`${detailsId}-${exam.id}-result`} className="flex max-w-[96px] shrink-0 items-center gap-2">
@@ -314,7 +314,7 @@ export const StatsDrilldownDrawer = ({
                     <h4 className="font-medium text-sm truncate">{exam.title}</h4>
                     <div className="flex items-center gap-2 mt-1">
                       <Badge variant="outline" className="text-[10px] h-5 bg-muted/30 border-border/20">
-                        {exam.subject}
+                        {exam.subject}{exam.markingMethod === 'self' ? ' · Self-marked' : exam.markingMethod === 'ai' ? ' · AI marking' : ''}
                       </Badge>
                       <span className="text-[10px] text-muted-foreground">{isValid(parseISO(exam.dateTaken)) ? format(parseISO(exam.dateTaken), 'd MMM yyyy') : '—'}</span>
                     </div>

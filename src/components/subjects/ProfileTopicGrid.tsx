@@ -1,8 +1,10 @@
-import { useState, useEffect } from "react";
+import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { useSubjectProfileStats } from "@/hooks/useSubjectProfileStats";
+import { statsSubjectKey, summariseStatsTopics } from "@/lib/subject-profile-stats";
 
 interface TopicScore {
+  key?: string;
   topic: string;
   score: number; // -1 means unstarted
   attempts: number;
@@ -19,81 +21,25 @@ interface ProfileTopicGridProps {
 
 export const ProfileTopicGrid = ({ profileId, profileTopics, subjectName, getTopicLabel }: ProfileTopicGridProps) => {
   const navigate = useNavigate();
-  const [topicScores, setTopicScores] = useState<TopicScore[]>([]);
-  const [loading, setLoading] = useState(true);
+  const {data, loading, error} = useSubjectProfileStats();
+  const topicScores = useMemo(() => {
+    const topics = summariseStatsTopics(data.topicAnswers.filter(row => row.profileId === profileId &&
+      statsSubjectKey(row.subject) === statsSubjectKey(subjectName)));
+    const scored: TopicScore[] = topics.map(row => ({
+      topic: row.topic, score: row.unifiedScore, key: row.topicKey,
+      attempts: row.examQuestionCount + row.practiceQuestionCount,
+      source: row.examScore === null ? 'practice' : row.practiceScore === null ? 'exam' : 'both',
+    }));
+    const seen = new Set(scored.map(row => statsSubjectKey(row.topic)));
+    for (const topic of profileTopics) {
+      if (seen.has(statsSubjectKey(topic))) continue;
+      seen.add(statsSubjectKey(topic));
+      scored.push({topic, score: -1, attempts: 0, source: 'practice'});
+    }
+    return scored;
+  }, [data, profileId, profileTopics, subjectName]);
 
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) return;
-
-        const [examRes, practiceRes] = await Promise.all([
-          supabase
-            .from("student_answers")
-            .select("score, is_correct, exam_questions!inner(topic_tag, marks, profile_id)")
-            .eq("student_id", user.id)
-            .eq("exam_questions.profile_id", profileId),
-          supabase
-            .from("practice_question_answers")
-            .select("score, is_correct, practice_questions!inner(subtopic, marks, profile_id)")
-            .eq("user_id", user.id)
-            .eq("practice_questions.profile_id", profileId),
-        ]);
-
-        const topicMap: Record<string, { totalScore: number; totalMarks: number; attempts: number; sources: Set<"exam" | "practice"> }> = {};
-
-        const add = (topic: string | null | undefined, score: number, marks: number, source: "exam" | "practice") => {
-          if (!topic) return;
-          if (!topicMap[topic]) {
-            topicMap[topic] = { totalScore: 0, totalMarks: 0, attempts: 0, sources: new Set() };
-          }
-          topicMap[topic].totalScore += score ?? 0;
-          topicMap[topic].totalMarks += marks || 1;
-          topicMap[topic].attempts += 1;
-          topicMap[topic].sources.add(source);
-        };
-
-        (examRes.data ?? []).forEach((a: any) => {
-          const q = a.exam_questions;
-          add(q?.topic_tag, a.score ?? 0, q?.marks ?? 1, "exam");
-        });
-        (practiceRes.data ?? []).forEach((a: any) => {
-          const q = a.practice_questions;
-          add(q?.subtopic, a.score ?? 0, q?.marks ?? 1, "practice");
-        });
-
-        const scored: TopicScore[] = Object.entries(topicMap).map(([topic, d]) => ({
-          topic,
-          score: d.totalMarks > 0 ? Math.round((d.totalScore / d.totalMarks) * 100) : 0,
-          attempts: d.attempts,
-          source: d.sources.has("exam") && d.sources.has("practice")
-            ? "both"
-            : d.sources.has("exam") ? "exam" : "practice",
-        }));
-
-        // Add unstarted profile topics not present in the scored set
-        const seen = new Set(scored.map((s) => s.topic));
-        const unstarted: TopicScore[] = profileTopics
-          .filter((t) => !seen.has(t))
-          .map((t) => ({ topic: t, score: -1, attempts: 0, source: "practice" as const }));
-
-        // Sort scored ascending (weakest first), then unstarted at end
-        scored.sort((a, b) => a.score - b.score);
-        if (!cancelled) {
-          setTopicScores([...scored, ...unstarted]);
-          setLoading(false);
-        }
-      } catch (err) {
-        console.error("ProfileTopicGrid error:", err);
-        if (!cancelled) setLoading(false);
-      }
-    };
-    load();
-    return () => { cancelled = true; };
-  }, [profileId, profileTopics]);
-
+  if (error) return <p role="alert">Couldn’t load topic marks.</p>;
   if (loading) {
     return (
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
@@ -116,7 +62,7 @@ export const ProfileTopicGrid = ({ profileId, profileTopics, subjectName, getTop
 
   return (
     <div className="rounded-2xl border border-border bg-card divide-y divide-border/50 overflow-hidden">
-      {topicScores.map(({ topic, score, attempts, source }) => {
+      {topicScores.map(({ key, topic, score, attempts, source }) => {
         const unstarted = score === -1;
         const displayScore = Math.max(0, score);
 
@@ -136,7 +82,7 @@ export const ProfileTopicGrid = ({ profileId, profileTopics, subjectName, getTop
 
         return (
           <button
-            key={topic}
+            key={key ?? topic}
             disabled={unstarted}
             onClick={() =>
               !unstarted &&

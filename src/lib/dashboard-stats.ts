@@ -25,6 +25,7 @@ export interface ExamItem {
   totalMarks: number;
   earnedMarks: number;
   isReleased: boolean;
+  markingMethod?: 'self' | 'ai' | null;
   status?: string;
   profileId?: string | null;
 }

@@ -30,7 +30,7 @@ export function QuestionsToRevisit({ questions, scopeKey, loading = false, error
     {loading ? <div className="space-y-3 p-5" role="status" aria-label="Loading questions to revisit"><Skeleton className="h-12"/><Skeleton className="h-12"/></div> : error ? <div className="p-5 text-sm" role="alert"><p>{error}</p>{onRetry && <Button variant="outline" className="mt-3" onClick={onRetry}>Retry questions</Button>}</div> : valid.length ? <>
       <div className="stats-revisit-list">{valid.slice(0, limit).map(row => <button key={`${row.examId}:${row.questionId}`} type="button" className="stats-question-row" onClick={() => setSelection({ scope: scopeKey, row })} aria-label={`Review question ${row.questionNumber}: ${row.topic || row.examTitle}`}>
         <span className="stats-question-number">Q{row.questionNumber}</span>
-        <span className="stats-question-label"><strong>{row.topic || row.examTitle}</strong><small>{row.profileName} · {validDateLabel(row.date)}</small></span>
+        <span className="stats-question-label"><strong>{row.topic || row.examTitle}</strong><small>{row.profileName}{row.markingMethod === 'self' ? ' · Self-marked' : row.markingMethod === 'ai' ? ' · AI marking' : ''} · {validDateLabel(row.date)}</small></span>
         <span className="stats-question-marks">{row.score}/{row.marks}<small>marks</small></span>
       </button>)}</div>
       {valid.length > limit && <div className="stats-revisit-footer"><button type="button" className="subject-stats-text-button" onClick={() => setLimit(value => value + 3)}>Show more questions <span className="sr-only">({valid.length - limit} remaining)</span></button></div>}

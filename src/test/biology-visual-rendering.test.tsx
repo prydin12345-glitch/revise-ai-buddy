@@ -24,7 +24,7 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from(table: string) {
       const q: any = {};
-      for (const k of ["select", "eq", "in"]) q[k] = () => q;
+      for (const k of ["select", "eq", "in","gte","lte","order","range","maybeSingle","abortSignal"]) q[k] = () => q;
       q.then = (resolve: any) =>
         Promise.resolve({ data: state.tables[table] ?? [], error: null }).then(
           resolve,
@@ -201,15 +201,15 @@ it("mastery receives one capped result per labelled/comparison question, never o
     exam_questions: [],
     exams: [],
     practice_question_answers: [
-      ...rows,
-      { question_id: "pending", score: null, submitted_at: null },
+      ...rows.map(r=>({...r,set_id:"p"})),
+      { set_id:"p",question_id: "pending", score: null, submitted_at: null },
     ],
     practice_questions: [
       { id: "label", subtopic: "Tissues", marks: 2, set_id: "p" },
       { id: "compare", subtopic: "Tissues", marks: 4, set_id: "p" },
       { id: "pending", subtopic: "Tissues", marks: 2, set_id: "p" },
     ],
-    practice_question_sets: [{ id: "p", subject_id: "Biology" }],
+    practice_set_progress: [{set_id:"p",practice_question_sets: { id: "p", subject_id: "Biology",profile_id:"full" }}],
   };
   const { result } = renderHook(() => useUnifiedTopicPerformance("student"));
   await waitFor(() => expect(result.current.loading).toBe(false));

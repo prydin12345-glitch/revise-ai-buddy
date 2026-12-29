@@ -38,14 +38,7 @@ export async function refreshLibraryReads(store: WorkspaceStore, queryClient: Qu
   const staleReads = { queryKey: ["workspace-library", kind], predicate: (query: { queryKey: readonly unknown[] }) => Number(query.queryKey[2]) <= previousRevision };
   await reads.cancelQueries(staleReads);
   reads.removeQueries(staleReads);
-  void reads.invalidateQueries({ queryKey: ["workspace-exam-stats"] });
-  void reads.invalidateQueries({ queryKey: ["workspace-accuracy-trend"] });
-  void reads.invalidateQueries({ queryKey: ["workspace-subject-average"] });
-  void reads.invalidateQueries({ queryKey: ["workspace-unified-topics"] });
-  // Home has a 60-second query cache. Remove the old snapshot before another page can reuse it.
-  const key = { queryKey: ["student-dashboard", store.ownerId] };
-  await queryClient.cancelQueries(key);
-  queryClient.removeQueries(key);
+  await refreshAnalytics(store, queryClient);
 }
 
 /** Unknown/incomplete mark metadata must not become a fabricated zero. */
@@ -68,7 +61,21 @@ export async function refreshDeletedContentCaches(store: WorkspaceStore, applica
   store.set("navigation:exam-library", null, null);
   store.set("navigation:quiz-library", null, null);
   store.set<number>(LIBRARY_REVISION, revision => revision + 1, 0);
-  const home = { queryKey: ["student-dashboard", store.ownerId] };
-  await applicationClient.cancelQueries(home);
-  applicationClient.removeQueries(home);
+  await refreshAnalytics(store, applicationClient);
+}
+
+/** Cancel in-flight snapshots too. Invalidation alone can let an older first
+ * load complete after a grade or deletion, restoring obsolete totals. */
+async function refreshAnalytics(store: WorkspaceStore, app: QueryClient) {
+  const reads = workspaceQueryClient(store);
+  const keys = new Set(['workspace-exam-stats', 'workspace-accuracy-trend',
+    'workspace-subject-average', 'workspace-unified-topics', 'workspace-subject-profile-stats:v1']);
+  const stats = { predicate: (query: { queryKey: readonly unknown[] }) => keys.has(String(query.queryKey[0])) };
+  const home = { queryKey: ['student-dashboard', store.ownerId] };
+  await Promise.all([reads.cancelQueries(stats), app.cancelQueries(home)]);
+  reads.removeQueries({ ...stats, type: 'inactive' });
+  app.removeQueries({ ...home, type: 'inactive' });
+  // Active consumers should refresh in place, without delaying navigation.
+  void reads.invalidateQueries(stats);
+  void app.invalidateQueries(home);
 }
