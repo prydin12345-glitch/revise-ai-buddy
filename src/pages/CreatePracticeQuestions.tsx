@@ -199,6 +199,14 @@ const CreatePracticeQuestions = () => {
   }, [prefillSubtopic, prefillSource, prefillSubject, prefillProfileId, subjectId, selectedProfileId]);
 
   const handleSubjectChange = (value: string) => {
+    if (value !== subjectId) {
+      setSelectedSubtopics([]);
+      setAutoExtractedTopics([]);
+      setExampleFile(null);
+      setDetectedBoard(null);
+      setResourcePack(null);
+      setResourceMode("none");
+    }
     setSubjectId(value);
     setSubjectColor(getSubjectColor(value));
     setSelectedProfileId(null);
@@ -626,9 +634,7 @@ const CreatePracticeQuestions = () => {
       setSubjectId(values.subjectId);
       setSubjectColor(values.subjectColor);
       setSelectedSubtopics(values.selectedSubtopics);
-      const previous = (values as {questionRange?: [number, number]}).questionRange;
-      const count = values.questionCount ?? (previous ? Math.round((previous[0]+previous[1])/2) : 10);
-      setQuestionCount(Math.max(2,Math.min(count,25)));
+      setQuestionCount(Math.max(2, Math.min(values.questionCount, 25)));
       setFreshQuestions(values.freshQuestions === true);
       setDifficultyMode(values.difficultyMode);
       setDifficultyLevel(values.difficultyLevel);
@@ -897,7 +903,7 @@ const CreatePracticeQuestions = () => {
             {/* Resource Mode Selector */}
             <ResourceModeSelector
               value={resourceMode}
-              onChange={setResourceMode}
+              onChange={mode => { if (mode !== resourceMode) setResourcePack(null); setResourceMode(mode); }}
               subjectColor={subjectColor}
             />
 

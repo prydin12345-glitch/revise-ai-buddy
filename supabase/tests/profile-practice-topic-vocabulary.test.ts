@@ -33,8 +33,8 @@ beforeAll(async () => {
 });
 
 const maths = ["Topic 2 – Algebra and functions", "Topic 3 – Coordinate geometry in the ( x, y ) plane"];
-async function savedContext(isMaths = false) {
-  const topics = isMaths ? maths : leaves;
+async function savedContext(isMaths = false, course?: "fr"|"history") {
+  const topics = course==="history" ? ["Reform","Employment"] : course==="fr" ? ["Analyse","Probabilités"] : isMaths ? maths : leaves;
   const template = templateFixture(), evidence = await ownerEvidence();
   template.identity = { ...template.identity, subject: "Business", course: "BUS101" };
   if (isMaths) template.identity = {
@@ -42,6 +42,10 @@ async function savedContext(isMaths = false) {
     subject:"Mathematics",organisation:"Pearson Edexcel",course:"9MA0",component:"9MA0/01",
     specificationVersion:"2026",tier:"not_tiered",
   };
+  if (course==="fr") template.identity = {...template.identity,country:"FR",educationSystem:"France",
+    organisation:"Ministère",stage:"Terminale",qualification:"Baccalauréat",course:"Mathématiques",
+    sourceLanguage:"fr",outputLanguage:"fr",component:"Épreuve écrite"};
+  if (course==="history") template.identity = {...template.identity,subject:"History",course:"History",component:"Historical sources"};
   template.mode = "full_mock";
   template.topics = [...topics];
   // The third saved leaf deliberately has no part in the paper layout.
@@ -87,9 +91,9 @@ function questions(topic: string, biology = false) {
 
 async function generate(options: {
   requested?: string[]; returnedTopic?: string; invalidAttempts?: number; legacy?: boolean;
-  settings?: Record<string,unknown>; maths?: boolean; reply?: (attempt:number) => unknown[];
+  settings?: Record<string,unknown>; course?:"fr"|"history"; maths?: boolean; reply?: (attempt:number) => unknown[];
 } = {}) {
-  const context: Record<string, any> = options.legacy ? { ...paper2Snapshot("higher", "short_practice"), profile_id: "profile" } : await savedContext(options.maths);
+  const context: Record<string, any> = options.legacy ? { ...paper2Snapshot("higher", "short_practice"), profile_id: "profile" } : await savedContext(options.maths,options.course);
   const before = structuredClone(context);
   const requested = options.requested ?? [...leaves];
   const set: Record<string, any> = {
@@ -111,6 +115,9 @@ async function generate(options: {
       let data: any = [];
       if (op === "select") {
         reads.push(table);
+        if (table === "resource_packs") data = {status:"ready",user_id:"owner"};
+        if (table === "resource_items") data = [{id:"real-item",resource_type:"text_extract",source_label:"Source A",
+          content_text:"The petition demanded shorter shifts for workers to prevent injury."}];
         if (table === "user_preferences") data = { curriculum_region: "england" };
         if (table === "student_cache_slots" || table === "question_generation_cache") data = null;
         if (table === "subject_subtopics") data = (options.legacy ? ["Homeostasis and response"] : catalogueTopics).map((subtopic) => ({ subtopic }));
@@ -229,6 +236,9 @@ const mathsQuiz = {
 describe("targeted practice generation",()=>{
   it("accepts capitalised difficulty and partial fractions in one call",async()=>{
     const r=await generate({...mathsQuiz,reply:mathsRows});
+    expect(new TextEncoder().encode(JSON.stringify(r.calls[0])).length).toBeLessThan(10000);
+    expect(JSON.stringify(r.calls[0])).not.toContain("full_mock");
+    expect(r.rows.map((row:any)=>row.subtopic)).toEqual([maths[0],maths[0],maths[1],maths[1]]);
     expect(r.set.extraction_status,r.set.extraction_error).toBe("completed");
     expect(r.rows.map((q:any)=>q.difficulty_level)).toEqual(Array(4).fill("medium"));
     expect(r.calls).toHaveLength(1);
@@ -271,4 +281,44 @@ it("keeps all settings while repairing one ambiguous MCQ on the third call",asyn
     expect(call.tools[0].function.parameters.properties.questions.items.properties).toHaveProperty("worked_solution");
   }
   expect(r.calls[2].tools[0].function.description).toContain("exactly 1");
+});
+
+it("accepts a standalone graph with its visible givens and repairs an inconsistent private scheme",async()=>{
+  const graph={...mathsRows()[2],question_text:"Using the graph, determine the gradient of the line.",
+    chart_data:{type:"line_chart",xAxisLabel:"x",yAxisLabel:"y",datasets:[{label:"y = 5x",data:[{x:0,y:0},{x:2,y:10}]}]},
+    correct_answer:"Gradient = 5",worked_solution:"Gradient = 5"};
+  const r=await generate({...mathsQuiz,reply:n=>n===1?[...mathsRows().slice(0,2),{...graph,worked_solution:"Gradient = 3"},mathsRows()[3]]:[graph]});
+  expect(r.set.extraction_status,r.set.extraction_error).toBe("completed");
+  expect(r.calls).toHaveLength(2);
+  expect(r.rows[2]).toMatchObject({diagram_config:graph.chart_data,worked_solution:graph.worked_solution});
+});
+
+it("retains the international syllabus and language without unrelated media or paper rules",async()=>{
+  const r=await generate({course:"fr",maths:true,requested:["Analyse"],reply:()=>questions("Analyse").map((q,i)=>({
+    ...q,question_text:i?"Déterminer la dérivée de $x^3$.":"Calculer la dérivée de $x^2$.",correct_answer:i?"$3x^2$":"$2x$"}))});
+  expect(r.set.extraction_status,r.set.extraction_error).toBe("completed");
+  expect(r.calls).toHaveLength(1);
+  const brief=JSON.stringify(r.calls[0]);
+  expect(brief).toContain("French (fr)");
+  expect(brief).toContain("Baccalauréat");
+  expect(brief).not.toMatch(/chart_data|graph_plotting|table_grid|Probabilités|GCSE|full_mock/);
+});
+
+it.each(["uploaded","ai_generated"])("binds %s humanities sources through a targeted retry",async resource_mode=>{
+  const rows=questions("Reform").map((q,i)=>({...q,
+    question_text:i?"Using Source A, explain why the workers demanded shorter shifts.":"Using Source A, identify one demand of the petition.",
+    correct_answer:i?"Preventing injuries.":"Shorter shifts."}));
+  const r=await generate({requested:["Reform"],course:"history",settings:{subject_id:"History",resource_pack_id:"pack",resource_mode},
+    reply:n=>n===1?[rows[0],{...rows[1],question_text:"Using Source B, explain the purpose of the petition."}]:[rows[1]]});
+  expect(r.set.extraction_status,r.set.extraction_error).toBe("completed");
+  expect(r.calls).toHaveLength(2);
+  for(const call of r.calls) expect(JSON.stringify(call.messages)).toContain("The petition demanded shorter shifts");
+  expect(r.rows.map((row:any)=>row.resource_item_ids)).toEqual([["real-item"],["real-item"]]);
+});
+
+it("stops before a provider call for an unavailable pack",async()=>{
+  const r=await generate({settings:{resource_mode:"uploaded"}});
+  expect(r.calls).toHaveLength(0);
+  expect(r.set.extraction_status).toBe("failed");
+  expect(r.credits).toEqual([]);
 });

@@ -279,17 +279,18 @@ describe.each(endpoints)('%s actual HTTP boundary', endpoint => {
     expect(result.rows[0].diagram_config).toEqual(sentinel);
     expect(JSON.parse(result.rows[0].correct_answer).answer).toBe('24.0 W');
   });
-  it('passes refresh and question-count flags into the shared generator', async () => {
+  it('bypasses reuse on demand and retains the saved count despite legacy range flags', async () => {
     const newKey = await practiceCacheKey({ ...cacheParams, resourceVersion: PHYSICS_CACHE_VERSION },'owner',physicsSet(),'england','rev');
     const question = numerical();
-    const result = await request({ body: { setId: 'set', forceRefresh: true, questionCountMin: 1, questionCountMax: 1 } }, {
+    const result = await request({ body: { setId: 'set', forceRefresh: true, questionCountMin: 4, questionCountMax: 6 } }, {
       cached: { key: newKey!, questions: [{ ...question, correct_answer: JSON.stringify(question.correct_answer) }] },
     });
     expect(result.response?.status).toBe(200); expect(result.backgroundTasks).toHaveLength(2); // one generation and one provider receipt
     expect(result.writes.filter(w => w.table === "provider_call_usage")).toHaveLength(1);
     expect(result.creditEvents.map(e => e.p_status)).toEqual(["reserved", "charged"]); expect(result.quotaCalls).toHaveLength(1);
     expect(result.reads).toHaveLength(0); expect(result.calls).toHaveLength(1);
-    expect(result.calls[0].messages.map((message: any) => message.content).join('\n')).toContain('Generate exactly 1 practice questions');
+    expect(result.calls[0].tools[0].function.description).toContain("exactly 1");
+    expect(result.calls[0].messages[1].content).toContain('one standalone item per number: ["1"]');
     expect(result.writes.some(write => write.table === 'practice_question_sets' && write.value.question_count === 1)).toBe(true);
   });
   it.each(['completed', 'existing'] as const)('preserves the %s interactive-attempt guard', async interactive => {

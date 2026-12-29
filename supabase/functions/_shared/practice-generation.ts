@@ -1,3 +1,4 @@
+import { standaloneQuiz, simplePracticeRows } from './practice-standalone.ts';
 import { draftPractice, type PracticeIssue, type PracticeRequest } from './practice-repair.ts';
 import { practiceScope } from './practice-scope.ts';
 import { singleChoiceKey } from './single-choice-marking.ts';
@@ -23,7 +24,7 @@ import { validateGraphQuestion, logGraphValidation } from "./graph-validator.ts"
 import { getRegionalPersona, getRegionAwareSubjectInstructions, getExamHardeningRules } from "./regional-personas.ts";
 import { buildGenerationContext, formatGenerationContextPrompt } from "./generation-context.ts";
 import { detectLiteraryText, buildLiteraryTextInstructions, buildExtractSafetyInstruction } from "./copyright-rules.ts";
-import { translateExamBoard, getBoardMarkSchemeStyle, MULTI_PART_GRAPH_INSTRUCTIONS, buildBiologyInstructions, buildMathsInstructions, buildCircuitInstructions as buildCircuitRuleInstructions, buildPhysicsInstructions } from "./prompt-templates.ts";
+import { translateExamBoard, getBoardMarkSchemeStyle, buildBiologyInstructions, buildMathsInstructions, buildCircuitInstructions as buildCircuitRuleInstructions, buildPhysicsInstructions } from "./prompt-templates.ts";
 import { practicePlan, practiceMedia } from './practice-plan.ts';
 import { practiceCacheKey, takeUnusedQuiz } from './practice-cache.ts';
 import { establishGenerationContext, assessmentTierPrompt } from "./profile-context.ts";
@@ -80,22 +81,10 @@ async function extractPdfTextFromBlob(blob: Blob): Promise<string> {
     }
     pdfText = pages.join('\n\n');
     pdf.cleanup();
-  } catch (err) {
-    // Fallback: try to salvage readable strings from raw bytes
-    try {
-      const decoder = new TextDecoder('utf-8', { fatal: false });
-      const rawText = decoder.decode(uint8Array);
-      const textMatches = rawText.match(/\(([^)]+)\)/g);
-      if (textMatches && textMatches.length > 10) {
-        pdfText = textMatches.map((m) => m.slice(1, -1)).join(' ');
-      } else {
-        pdfText = rawText;
-      }
-    } catch {
-      pdfText = '';
-    }
+  } catch {
+    throw Error("Could not read the supplied PDF. Use a PDF with selectable text.");
   }
-
+  if (!pdfText.trim()) throw Error("The supplied PDF contains no readable text.");
   return pdfText.replace(/\s+/g, ' ').trim();
 }
 
@@ -184,8 +173,19 @@ export async function generateQuestionsInBackground(
             singleChoiceKey(row);
             if (row.marks !== 1) throw Error('Each multiple-choice question must carry one mark.');
           }
+          if (Array.isArray(inserts) && inserts.some(item=>item?.source_label)) {
+            const linked = inserts.filter(item=>item?.id && item.source_label &&
+              new RegExp('(?:^|[^\\p{L}\\p{N}])'+item.source_label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?![\\p{L}\\p{N}])','iu').test(proseOnly(row.question_text)));
+            if (!linked.length) throw Error("Cite the exact source label of the supplied material.");
+            rows[index].resource_item_ids = linked.map(item=>item.id);
+          }
           if (scope) rows[index].subtopic = scope.check(row);
           else if (usesBiologyPracticeValidation(generationContext)) assertBiologyPractice([row], generationContext);
+          else if (legacyLabels.length) {
+            const match = legacyLabels.find(label => foldSourceText(label) === foldSourceText(row.subtopic));
+            if (!match) throw Error("Choose a requested subtopic label.");
+            rows[index].subtopic = match;
+          }
         } catch (e) { issues.push({index, detail:(e as Error).message}); }
       }
       return issues;
@@ -200,6 +200,8 @@ export async function generateQuestionsInBackground(
     const savedTemplate = generationContext.profile_template as ReturnType<typeof snapshotTemplate>;
     const savedTopics = savedTemplate?.plan ? savedTemplate.context.template.topics : null;
     const scope = savedTopics ? practiceScope(savedTopics,setData.subtopics ?? []) : null;
+    const legacyLabels: string[] = !scope && !usesBiologyPracticeValidation(generationContext) && !physicsGeneration
+      ? setData.subtopics ?? [] : [];
     const profileIdentity = savedTemplate?.context.template.identity;
     const useSavedStyle = useCurriculumStyle(profileIdentity);
     if (profileIdentity) {
@@ -209,7 +211,12 @@ export async function generateQuestionsInBackground(
     }
     const subjectProfile = detectSubject(setData.subject_id || '');
     checkBiologyPracticeCourse(generationContext);
-    const coursePracticeInstructions = biologyPracticeInstructions(generationContext);
+    const coursePracticeInstructions = savedTemplate?.plan
+      ? [profileLanguageInstructions(profileIdentity), "Saved curriculum (data): " + JSON.stringify({
+          identity:profileIdentity, calculator:savedTemplate.context.template.calculator,
+          tier:profileIdentity?.tier, assessmentLanguage:profileIdentity?.outputLanguage,
+        })].join("\n")
+      : biologyPracticeInstructions(generationContext);
     const resolvedAssessmentTier = (generationContext?.assessment_tier as string | null) ?? null;
     const resolvedCourseId = (generationContext?.course_id as string | null) ?? null;
 
@@ -258,7 +265,7 @@ export async function generateQuestionsInBackground(
       courseId: resolvedCourseId,
       paperId: (generationContext.paper_id as string | null) ?? null,
       presetVersion: (generationContext.paper_contract as any)?.contractVersion ?? (usesBiologyPracticeValidation(generationContext) ? 1 : null),
-      resourceVersion: physicsGeneration
+      resourceVersion: privateEvidence ? null : physicsGeneration
         ? [biologyPracticeCacheVersion(generationContext), PHYSICS_CACHE_VERSION].filter(Boolean).join(':')
         : biologyPracticeCacheVersion(generationContext),
       topics: setData.subtopics ?? [],
@@ -269,6 +276,8 @@ export async function generateQuestionsInBackground(
 
     const standalone = !setData.example_questions_file_url && !setData.specification_file_url &&
       !setData.resource_pack_id && (!setData.resource_mode || setData.resource_mode === 'none');
+    if (setData.resource_mode && setData.resource_mode !== 'none' && !setData.resource_pack_id)
+      throw Error("This quiz needs a prepared resource pack.");
     let cacheKey: string | null = null;
     if (standalone && !interactiveResponses && !privateEvidence && subjectProfile.isKnownAcademic) {
       try {
@@ -366,40 +375,20 @@ export async function generateQuestionsInBackground(
       }
     }
 
-    // Download spec file if available
-    let specContent = '';
-    if (setData.specification_file_url) {
-      const { data: specFile } = await supabaseClient.storage
-        .from('exam-files')
-        .download(setData.specification_file_url);
-      
-      if (specFile) {
-        // Cap read size to avoid huge files causing slowdowns/timeouts.
-        specContent = await specFile.slice(0, 200_000).text();
-      }
-    }
-
-    // Download example questions file if available - use this to guide graph style and question format
-    let exampleQuestionsContent = '';
-    if (setData.example_questions_file_url) {
-      try {
-        const { data: exampleFile } = await supabaseClient.storage
-          .from('exam-files')
-          .download(setData.example_questions_file_url);
-        
-        if (exampleFile) {
-          // Cap read size to avoid huge files causing slowdowns/timeouts.
-          exampleQuestionsContent = await exampleFile.slice(0, 200_000).text();
-          console.log('Loaded example questions file, length:', exampleQuestionsContent.length);
-        }
-      } catch (err) {
-        console.warn('Failed to load example questions file:', err);
-      }
-    }
+    const readAttachment = async (path?: string) => {
+      if (!path) return "";
+      if (!path.startsWith(userId + "/") || path.includes("..")) throw Error("Invalid practice attachment path.");
+      const {data, error} = await supabaseClient.storage.from("exam-files").download(path);
+      if (error || !data) throw Error("Could not load the supplied practice attachment.");
+      return /\.pdf$/i.test(path) || data.type === "application/pdf"
+        ? await extractPdfTextFromBlob(data) : await data.slice(0,200000).text();
+    };
+    const specContent = await readAttachment(setData.specification_file_url);
+    const exampleQuestionsContent = await readAttachment(setData.example_questions_file_url);
 
     // RESOURCE PACK SUPPORT - Extract and fetch linked resources if any
     let resourcePackContext = '';
-    let packItems: unknown[] = [];
+    let packItems: any[] = [];
     let hasResourcePack = false;
     
     if (setData.resource_pack_id && setData.resource_mode !== 'none') {
@@ -411,6 +400,7 @@ export async function generateQuestionsInBackground(
           .from('resource_packs')
           .select('*')
           .eq('id', setData.resource_pack_id)
+          .eq('user_id', userId)
           .single();
         
         if (packError) {
@@ -426,17 +416,7 @@ export async function generateQuestionsInBackground(
               .update({ status: 'processing' })
               .eq('id', setData.resource_pack_id);
             
-            // Download the PDF file
-            const { data: fileData, error: downloadError } = await supabaseClient.storage
-              .from('exam-files')
-              .download(packData.source_file_url);
-            
-            if (downloadError) {
-              console.error('Failed to download resource pack file:', downloadError);
-              throw new Error('Failed to download resource pack file');
-            }
-            
-            const pdfText = await extractPdfTextFromBlob(fileData);
+            const pdfText = await readAttachment(packData.source_file_url);
             console.log('PDF text length:', pdfText.length);
             
             // Extract resources with full context (subject, board, tier)
@@ -674,13 +654,15 @@ EXAMPLE QUESTION FORMATS:
       }
     }
 
-    // Validate and sanitize notes
+    if (setData.resource_pack_id && setData.resource_mode !== 'none' && !hasResourcePack)
+      throw Error("Could not load the selected resource pack. Check that its sources are ready.");
+
     const generationCtx = useSavedStyle ? null : buildGenerationContext(curriculumRegion, setData.educational_tier);
     const tierPrompt = assessmentTierPrompt({
       assessmentTier: resolvedAssessmentTier as any,
       courseId: resolvedCourseId,
     });
-    const generationContextPrompt = [generationCtx && formatGenerationContextPrompt(generationCtx), tierPrompt, coursePracticeInstructions]
+    const generationContextPrompt = [generationCtx && formatGenerationContextPrompt(generationCtx), tierPrompt]
       .filter(Boolean)
       .join('\n\n');
 
@@ -690,13 +672,16 @@ EXAMPLE QUESTION FORMATS:
     if (scope) {
       const topicList = scope.labels;
       canonicalTopicInstruction = `\nTOPIC TAG CONTROLLED VOCABULARY (CRITICAL):\nThe "subtopic" field for each question MUST be EXACTLY one saved leaf label from this JSON array; preserve its wording and capitalisation:\n${JSON.stringify(topicList)}\nThis is the authoritative saved profile vocabulary for this quiz. Do not use group headings or unselected sibling topics as tags.\n`;
+    } else if (legacyLabels.length) {
+      canonicalTopicInstruction = "Use exactly one selected topic name in subtopic.";
     } else {
       try {
         const { data: canonicalTopics } = await supabaseClient
           .from('subject_subtopics')
           .select('subtopic')
           .ilike('subject', `%${setData.subject_id}%`);
-        const topicList = canonicalTopics?.map((t: any) => t.subtopic) ?? [];
+        const catalogue = canonicalTopics?.map((t: any) => t.subtopic) ?? [];
+        const topicList = catalogue;
         if (topicList.length > 0) {
           canonicalTopicInstruction = `\nTOPIC TAG CONTROLLED VOCABULARY (CRITICAL):\nThe "subtopic" field for each question MUST be set to EXACTLY one value from this list — do not invent new values, do not change capitalisation:\n${topicList.join(', ')}\n`;
           console.log('Canonical topic list loaded:', topicList.length, 'topics');
@@ -706,6 +691,55 @@ EXAMPLE QUESTION FORMATS:
       }
     }
 
+    // PHASE 0: AUTO-DETECT GRAPH/TABLE NEEDS based on subtopics and subject context
+    // The AI should always include visuals when the topic warrants it - no manual toggle needed
+    const subtopicsLower = (setData.subtopics || []).map((s: string) => s.toLowerCase());
+    const notesLower = (setData.notes || '').toLowerCase();
+
+    const media = practiceMedia(setData.subtopics ?? [],notesLower);
+    if (packItems.some(item=>item.resource_type === 'data_table')) media.include_tables = true;
+    const needsGraphs = media.include_graphs;
+    const needsTables = media.include_tables;
+
+    // Determine educational tier for complexity scaling
+    const tier = (setData.educational_tier || '').toLowerCase();
+    // New universal tier IDs (primary), plus legacy IDs for backward compat
+    const isFoundation = tier.includes('foundation') || tier.includes('basic');
+    const isGCSE = tier === 'secondary_14_16' || tier.includes('gcse') || tier.includes('ks4') || tier.includes('o-level') || tier.includes('secondary');
+    const isALevel = tier === 'college_16_18' || tier.includes('a-level') || tier.includes('a level') || tier.includes('ib') || tier.includes('pre-u') || tier.includes('advanced') || tier.includes('college');
+    const isUniversity = tier === 'university_18plus' || tier.includes('university') || tier.includes('undergraduate') || tier.includes('degree') || tier.includes('postgraduate') || tier.includes('masters');
+
+    // Map universal tier to internal rigor label for prompt context
+    const rigorLabel = isUniversity ? 'Expert' : isALevel ? 'Advanced' : isGCSE ? 'Foundation' : 'Standard';
+
+    // Detect transformation topics for special handling
+    const hasTransformationTopic = subtopicsLower.some((s: string) =>
+      s.includes('transform') ||
+      s.includes('f(x)') ||
+      s.includes('function') ||
+      s.includes('sketch') ||
+      s.includes('curve') ||
+      s.includes('graph')
+    );
+
+    // Only the explicit interactive route needs the drawing contract.
+    const drawing = needsGraphs && /\b(?:plot|sketch|draw|trace[rz]|dibuja[re]?)\b/i.test(notesLower);
+    const forceTransformationType = drawing && hasTransformationTopic && (isALevel || isUniversity);
+
+    const isMathSubject = subjectProfile.isMathsCore;
+    const simple = standalone && !drawing && !physicsGeneration && !interactiveResponses &&
+      !subjectProfile.isElectricalEngineering && !needsCircuitRules(subjectProfile,setData.subtopics ?? []) &&
+      (scope || !usesBiologyPracticeValidation(generationContext));
+    const compact = simple ? standaloneQuiz({
+      plan, media, curriculum: scope ? coursePracticeInstructions : [
+        JSON.stringify({subject:setData.subject_id,qualification:setData.educational_tier,board:setData.exam_board,
+          curriculum:curriculumRegion,course:resolvedCourseId,tier:resolvedAssessmentTier}),
+        tierPrompt,coursePracticeInstructions,
+      ].join("\n"),
+      vocabulary:canonicalTopicInstruction,topics:scope?.labels ?? setData.subtopics ?? [],
+      focus:scope?.focus ?? [],notes:notesSection,
+    }) : null;
+    function advancedQuizPrompt() {
     // Specialised subject context — for non-standard academic subjects
     const isSpecialised = !subjectProfile.isKnownAcademic;
     const specialisedSubjectContext = isSpecialised
@@ -742,15 +776,6 @@ EXAMPLE QUESTION FORMATS:
       setData.subject_id ?? '',
       setData.educational_tier ?? '',
     );
-
-    // PHASE 0: AUTO-DETECT GRAPH/TABLE NEEDS based on subtopics and subject context
-    // The AI should always include visuals when the topic warrants it - no manual toggle needed
-    const subtopicsLower = (setData.subtopics || []).map((s: string) => s.toLowerCase());
-    const notesLower = (setData.notes || '').toLowerCase();
-    
-    const media = practiceMedia(setData.subtopics ?? [],notesLower);
-    const needsGraphs = media.include_graphs;
-    const needsTables = media.include_tables;
 
     // Build visual question instructions based on AUTO-DETECTION (not manual toggles)
     // CRITICAL EXCLUSION — physics diagram sketches must NEVER use graph_plotting.
@@ -826,8 +851,8 @@ ${physicsDiagramExclusion}`;
     }
 
     // SUBJECT-AWARE GRAPHING: Add annotations and subject profile instructions for non-Math subjects
-    const subjectId = (setData.subject_id || '').toLowerCase();
-    const isMathSubject = detectSubject(subjectId).isMathsCore;
+
+
     
     let subjectGraphInstructions = '';
     if (!isMathSubject && needsGraphs) {
@@ -904,30 +929,6 @@ These annotations are visual-only and do NOT affect marking.
 `;
     }
 
-    // Determine educational tier for complexity scaling
-    const tier = (setData.educational_tier || '').toLowerCase();
-    // New universal tier IDs (primary), plus legacy IDs for backward compat
-    const isFoundation = tier.includes('foundation') || tier.includes('basic');
-    const isGCSE = tier === 'secondary_14_16' || tier.includes('gcse') || tier.includes('ks4') || tier.includes('o-level') || tier.includes('secondary');
-    const isALevel = tier === 'college_16_18' || tier.includes('a-level') || tier.includes('a level') || tier.includes('ib') || tier.includes('pre-u') || tier.includes('advanced') || tier.includes('college');
-    const isUniversity = tier === 'university_18plus' || tier.includes('university') || tier.includes('undergraduate') || tier.includes('degree') || tier.includes('postgraduate') || tier.includes('masters');
-    
-    // Map universal tier to internal rigor label for prompt context
-    const rigorLabel = isUniversity ? 'Expert' : isALevel ? 'Advanced' : isGCSE ? 'Foundation' : 'Standard';
-    
-    // Detect transformation topics for special handling
-    const hasTransformationTopic = subtopicsLower.some((s: string) => 
-      s.includes('transform') || 
-      s.includes('f(x)') || 
-      s.includes('function') ||
-      s.includes('sketch') ||
-      s.includes('curve') ||
-      s.includes('graph')
-    );
-    
-    // Force graph questions when A-Level/IB + transformation/graph topic (always, regardless of toggle)
-    const forceTransformationType = (isALevel || isUniversity) && hasTransformationTopic;
-    
     console.log('Transformation detection:', { 
       tier, 
       isALevel, 
@@ -1244,67 +1245,13 @@ Topics to cover: ${(setData.subtopics || []).join(', ')}
 These topics must be interpreted ONLY within the context of "${subjectName}".
 `;
 
-    // Determine MCQ/written split from format settings
-    const questionFormat = setData.question_format || 'written_only';
-    const desiredMcqCount = plan.mcq;
-    const desiredWrittenCount = plan.written;
+    const countInstruction = "Return exactly the requested numbered slots, one complete question per slot.";
+    const mcqFormatInstruction = [
+      plan.mcq ? 'For each mcq slot give four distinct options in order, no letter prefixes, exactly one correct A–D answer, one mark. Use plausible incorrect reasoning or common misconceptions for distractors.' : '',
+      plan.written ? 'For written slots choose an appropriate written response type. Do not add answer choices.' : '',
+    ].join("\n");
 
-    let mcqFormatInstruction = '';
-    if (questionFormat === 'mcq_only') {
-      mcqFormatInstruction = `
-QUESTION FORMAT — CRITICAL:
-ALL ${setData.question_count} questions MUST be multiple choice.
-Every single question must use question_type: "mcq".
-Do NOT generate any short_answer, extended, long_form, or written questions.
-
-FOR EVERY QUESTION regardless of topic:
-- Provide exactly 4 answer options labelled A, B, C, D
-- Exactly one option must be correct
-- Three options must be plausible but wrong distractors
-
-HOW TO CREATE DISTRACTORS FOR CALCULATION QUESTIONS:
-When the question requires a numerical calculation, generate distractors using
-these strategies so they look realistic to a student who made a common error:
-- Distractor 1: a common algebraic error (e.g. add instead of subtract, or forget to square a value)
-- Distractor 2: correct method but wrong unit conversion (e.g. forget to convert hours to seconds)
-- Distractor 3: inverted formula (e.g. compute f/u instead of u/f)
-
-Example for "Calculate the image distance given f=15cm, u=20cm":
-- Correct: 60.0 cm (1/v = 1/15 - 1/20 = 1/60)
-- Distractor: 8.6 cm (rounding error)
-- Distractor: 30.0 cm (used wrong formula)
-- Distractor: 12.0 cm (subtracted distances directly)
-
-HOW TO CREATE DISTRACTORS FOR CONCEPTUAL QUESTIONS:
-- Include one distractor that is almost correct but subtly wrong
-- Include one distractor that confuses two related concepts
-- Include one distractor that is a common student misconception
-
-OPTIONS FORMAT:
-Store options as a JSON array: ["A. [text]", "B. [text]", "C. [text]", "D. [text]"].
-Store correct_answer as the letter only: "A", "B", "C", or "D".
-Vary which letter is correct — do not always make A the correct answer.
-`;
-    } else if (questionFormat === 'mixed' && desiredMcqCount > 0) {
-      mcqFormatInstruction = `
-QUESTION FORMAT — MIX:
-Generate exactly ${desiredMcqCount} MCQ questions (question_type: "mcq") and ${desiredWrittenCount} written questions (short_answer, extended, graph_plotting, etc.).
-For MCQ questions, follow the distractor strategies (common algebraic error, wrong unit conversion, inverted formula, common misconception). Provide exactly 4 options labelled A–D and store correct_answer as the letter.
-For written questions, use short_answer or extended as appropriate for the marks.
-IMPORTANT: You must generate BOTH types. Do not generate all MCQ or all written. Alternate between MCQ and written questions throughout the set.
-`;
-    } else {
-      mcqFormatInstruction = `
-QUESTION FORMAT — WRITTEN ONLY:
-Do NOT generate any MCQ questions.
-All questions must be short_answer or extended type (or graph_plotting, graph_interpretation, table_grid where the topic requires).
-Do not include any options arrays.
-`;
-    }
-
-    const countInstruction = `Generate exactly ${plan.count} practice questions.`;
-
-    let prompt = `${practiceFigBlock}${subjectLockInstruction}
+    return `${practiceFigBlock}${subjectLockInstruction}
 ${regionalPersona}
 ${generationContextPrompt}
 ${regionSubjectInstructions ? `\n${regionSubjectInstructions}\n` : ''}
@@ -1351,7 +1298,7 @@ If the example or resource material contains a case study, source text, passage,
 5. NEVER reproduce verbatim passages from the source document.
 ${transformationInstructions}
 ${subjectGraphInstructions}
-${MULTI_PART_GRAPH_INSTRUCTIONS}
+
 ${coursePracticeInstructions ? "" : buildBiologyInstructions(subjectName)}
 ${buildMathsInstructions(subjectName)}
 ${needsCircuitRules(detectSubject(subjectName), setData.subtopics || []) ? buildCircuitRuleInstructions() : ''}
@@ -1364,8 +1311,8 @@ CRITICAL OUTPUT RULES:
 1) No markdown wrappers. Code fences belong only inside string fields for programming content.
 2) Do not output JSON as raw text in chat content. You will return data via the provided function call only.
 ${visualQuestionInstructions}
-${NUCLEAR_EQUATION_COMPLETION_INSTRUCTIONS}
-${SKETCH_TYPE_RULE}
+${subjectProfile.usePhysicsDiagramInstructions ? NUCLEAR_EQUATION_COMPLETION_INSTRUCTIONS : ""}
+${drawing ? SKETCH_TYPE_RULE : ""}
 
 MCQ rules (avoid duplication in UI):
 - question_text MUST contain only the stem (no A/B/C/D in the text).
@@ -1373,6 +1320,7 @@ MCQ rules (avoid duplication in UI):
 - correct_answer MUST be one of: "A", "B", "C", "D".
 - rationale: set to null (rationales are generated on-demand when students review answers, not upfront)
 
+${needsGraphs ? `
 ${!isMathSubject ? `
 MULTI-SERIES GRAPHS (Economics, Science, etc.):
 For graph_interpretation questions with multiple curves (e.g., Supply & Demand, Force vs Extension with multiple materials):
@@ -1622,6 +1570,8 @@ CRITICAL RULE FOR graph_interpretation interpretationFields:
 - Example trend question fields: [{"id":"f1","type":"text","question":"Describe the trend between x=2 and x=4","correctAnswer":"increasing","synonyms":["rising","goes up","increases"],"marks":1}]
 - Example gradient question (ONLY if question asks for it): [{"id":"f1","type":"numeric","question":"What is the gradient of the line?","correctAnswer":2,"marks":1}]
 
+` : ""}
+${needsTables ? `
 Table_grid questions (interactive tables):
 - question_type MUST be "table_grid".
 - Provide table_data as an object with:
@@ -1633,6 +1583,8 @@ Table_grid questions (interactive tables):
   - prefilled: optional array for given values, each item: { rowId, colIndex, value, locked }
 - correct_answer for table_grid MUST be an object with correctAnswers keyed by row id.
 
+` : ""}
+${needsGraphs ? `
 ## BOX PLOT CHART DATA — FOR STATISTICS QUESTIONS
 
 For any question that involves a box plot, five-number summary, quartiles,
@@ -1698,6 +1650,8 @@ For histogram questions with frequency density, include chart_data:
   "yLabel": "Frequency density"
 }
 
+` : ""}
+${needsTables ? `
 ## DATA TABLE — REQUIRED FOR DATA-BASED QUESTIONS
 
 For ANY question that provides tabular data for a student to read from — including
@@ -1744,6 +1698,8 @@ Question types that must NOT include chart_data:
 - "Explain what is meant by GDP per capita" (conceptual — no data needed)
 - "State two advantages of using GDP as a measure" (no data needed)
 
+` : ""}
+${needsGraphs ? `
 BAR CHART — for comparing categorical values (survey responses, GDP by country,
 revenue by year, enzyme activity, etc.). Include chart_data of type "bar_chart":
 {
@@ -1886,19 +1842,8 @@ DRAW/CONSTRUCT chart questions ("draw a pie chart", "construct a bar chart"):
 - Example: { "correct_chart_data": { "type": "pie_chart", "segments": [...] } }
 
 
-QUESTION NUMBERING (EXAM-STYLE MULTI-PART FORMAT):
-- You SHOULD use sub-part notation like "1a", "1b", "1c", "2a", "2b" etc.
-- Multi-part questions (a, b, c, d...) that share context SHOULD be grouped under the same number
-- Example: A transformation question about f(x) = x(x+2)(1-x) might have:
-  - Question "1a": "Sketch the curve y = f(x)..." → question_number: "1a"
-  - Question "1b": "Sketch the curve y = f(x + 3)..." → question_number: "1b"
-  - Question "1c": "State the coordinates of the maximum of y = -f(x)" → question_number: "1c"
-- A standalone question with no sub-parts can just use "2", "3", etc.
-- The sub-parts (1a, 1b, 1c) together count as ONE root question
-- You can have questions with varying numbers of sub-parts: some may have just "a", others "a, b, c, d"
-- Total ROOT questions (unique numbers like 1, 2, 3) should roughly match user request
-- The INDIVIDUAL entries you return should equal the user's requested count (${setData.question_count})
-- Example: 20 questions could be: 1a, 1b, 2a, 2b, 2c, 3, 4a, 4b, 5a, 5b, 5c, 5d, 6, 7a, 7b, 8, 9a, 9b, 9c, 10
+` : ""}
+QUESTION NUMBERING: use exactly the requested question numbers. One independent task per number. No lettered sub-parts.
 
 MCQ QUESTIONS:
 - If the question asks "Which of the following represents..." it MUST be question_type: "mcq"
@@ -1938,8 +1883,10 @@ Example content (excerpt):
 ${exampleQuestionsContent.substring(0, 8000)}
 ` : ''}
 ${notesSection}`;
+    }
+    let prompt = compact?.prompt ?? advancedQuizPrompt();
 
-    // IMPORTANT: The tool schema + server-side validation enforces structure and blocks LaTeX/backslashes.
+
 
     console.log('Calling Lovable AI (tool mode)...');
 
@@ -1990,16 +1937,6 @@ ${notesSection}`;
       questions: z.array(PracticeQuestionSchema).min(1),
     });
 
-    const isAsciiOnly = (s: string) => {
-      for (let i = 0; i < s.length; i++) {
-        const c = s.charCodeAt(i);
-        // allow tab/newline/carriage return
-        if (c === 9 || c === 10 || c === 13) continue;
-        if (c < 32 || c > 126) return false;
-      }
-      return true;
-    };
-
     const findStringViolations = (value: unknown) => {
       const issues: { path: string; issue: string }[] = [];
 
@@ -2021,34 +1958,6 @@ ${notesSection}`;
 
       walk(value, '');
       return issues;
-    };
-
-    // Fail-safe sanitizer (only applied if needed): escape backslashes inside ALL string fields.
-    // NOTE: This is a last resort to guarantee JSON-safe serialization if the model disobeys.
-    const escapeBackslashesDeep = <T,>(value: T): { value: T; didEscape: boolean; count: number } => {
-      let didEscape = false;
-      let count = 0;
-
-      const walk = (v: any): any => {
-        if (typeof v === 'string') {
-          if (v.includes('\\')) {
-            didEscape = true;
-            const next = v.replace(/\\/g, '\\\\');
-            count += (next.length - v.length) / 1;
-            return next;
-          }
-          return v;
-        }
-        if (Array.isArray(v)) return v.map(walk);
-        if (v && typeof v === 'object') {
-          const out: Record<string, any> = {};
-          for (const [k, child] of Object.entries(v)) out[k] = walk(child);
-          return out;
-        }
-        return v;
-      };
-
-      return { value: walk(value), didEscape, count };
     };
 
     // Simplified tool schema to avoid "too many states" error from Google AI
@@ -2076,7 +1985,7 @@ ${notesSection}`;
                   'difficulty_level',
                   'correct_answer',
                 ],
-                properties: {
+                properties: compact?.properties ?? {
                   question_number: { type: 'string' },
                   question_text: { type: 'string' },
                   question_latex: { type: 'string', nullable: true },
@@ -2109,7 +2018,7 @@ ${notesSection}`;
         'Use the DISCRETE PATH template from the instructions — no smooth curves allowed.'
       : '';
 
-    const baseSystemPrompt =
+    const baseSystemPrompt = compact?.system ?? (
       'You are an expert practice question generator. ' +
       'You MUST call the function generate_practice_questions. ' +
       'Do not output any other text. ' +
@@ -2118,33 +2027,32 @@ ${notesSection}`;
       'Do NOT use **double asterisks** for bold, *single asterisks* for italic, ' +
       '__double underscores__ or _single underscores_ anywhere in question_text. ' +
       'Plain text only — write "Total" not "**Total**". ' +
-      'Do NOT use Markdown table syntax (pipes | and dashes ---) in question_text — ' +
+      (needsGraphs || needsTables ? 'Do NOT use Markdown table syntax (pipes | and dashes ---) in question_text — ' +
       'use chart_data of type "data_table" instead. ' +
       'CHART REFERENCE RULES: do NOT write "the bar chart below shows", "the pie chart displays", ' +
       '"the table illustrates", or any phrase referencing a chart unless chart_data is included. ' +
       'The chart renders automatically from chart_data. Write "Using the data, calculate..." instead of ' +
-      '"The chart below shows... calculate...". These rules apply to question_text, correct_answer, and rationale.' +
-      nonMathGraphWarning + (physicsInstructions ? '\n\n' + physicsInstructions : '');
+      '"The chart below shows... calculate...". These rules apply to question_text, correct_answer, and rationale.' : '') +
+      nonMathGraphWarning + (physicsInstructions ? '\n\n' + physicsInstructions : ''));
 
     const strictRetryPrompt = 'Return valid data. Use $...$ for inline math and $$...$$ for block math.';
 
     const callAi = async ({attempt,numbers,correction}: PracticeRequest) => {
       const targets = plan.slots.filter(slot=>numbers.includes(slot.number));
-      const sys = (attempt === 0 ? baseSystemPrompt : `${baseSystemPrompt} ${strictRetryPrompt}`) + "\n" + coursePracticeInstructions + "\n" + questionPresentation + correction;
+      const sys = (attempt === 0 ? baseSystemPrompt : `${baseSystemPrompt} ${strictRetryPrompt}`) + (compact ? "" : "\n" + coursePracticeInstructions + "\n" + questionPresentation) + "\n" + correction;
 
-      // Reliability fallback chain (tuned for heavy diagram-config prompts like physics):
+      // Keep inexpensive repairs on Flash. Only specialist/advanced requests use the Pro fallback.
       // - Attempt 1: Gemini Flash with generous timeout (handles 15-question diagram batches)
-      // - Attempt 2: Gemini Pro for higher reasoning headroom
       // - Attempt 3: Gemini Flash again as fast last-resort (gpt-5-mini was timing out at 110s)
       const modelChain = [
         'google/gemini-2.5-flash',
-        'google/gemini-2.5-pro',
+        compact ? 'google/gemini-2.5-flash' : 'google/gemini-2.5-pro',
         'google/gemini-2.5-flash'
       ];
       const model = modelChain[Math.min(attempt, modelChain.length - 1)];
 
       const controller = new AbortController();
-      const timeoutMs = attempt === 0 ? 170_000 : attempt === 1 ? 200_000 : 170_000;
+      const timeoutMs = compact ? 90000 : attempt === 0 ? 170_000 : attempt === 1 ? 200_000 : 170_000;
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
       const effectivePrompt = prompt + '\nOriginal quiz brief above. For this call return ONLY these question_number strings, one standalone item per number: '
@@ -2197,7 +2105,7 @@ ${notesSection}`;
         }
 
         // Include response body snippet for clearer debugging.
-        throw new Error(`AI API error (${response.status}): ${errorText.slice(0, 300)}`);
+        throw new Error(`Practice generation provider failed (HTTP ${response.status}).`);
       }
 
       return await response.json();
@@ -2351,6 +2259,7 @@ ${notesSection}`;
       // Pre-validation: remap invalid question types the AI sometimes invents
       if (payload && typeof payload === 'object' && 'questions' in payload && Array.isArray((payload as any).questions)) {
         const typeRemap: Record<string, string> = {
+          'written': 'short_answer',
           'numeric': 'short_answer',
           'numeric_entry': 'short_answer',
           'numeric_response': 'short_answer',
@@ -2358,6 +2267,7 @@ ${notesSection}`;
           'calculation': 'short_answer',
           'standard': 'short_answer',
           'open_ended': 'extended',
+          'long_form': 'extended',
           'long_answer': 'extended',
           'free_response': 'extended',
           'essay': 'extended',
@@ -2369,17 +2279,13 @@ ${notesSection}`;
           if (q.question_type && typeRemap[q.question_type]) {
             console.warn(`Remapping invalid question_type "${q.question_type}" -> "${typeRemap[q.question_type]}"`);
             q.question_type = typeRemap[q.question_type];
-          } else if (q.question_type && !['short_answer', 'extended', 'mcq', 'table_grid', 'graph_interpretation', 'graph_plotting', 'graph_transformation'].includes(q.question_type)) {
-            const fallback = (q.marks && q.marks >= 6) ? 'extended' : 'short_answer';
-            console.warn(`Unknown question_type "${q.question_type}" -> fallback "${fallback}"`);
-            q.question_type = fallback;
           }
         }
       }
       const parsed = GeneratePracticeQuestionsSchema.safeParse(payload);
       if (!parsed.success) {
         console.error('Schema validation failed:', parsed.error.flatten());
-        throw new Error('AI returned invalid question data (schema validation failed)');
+        throw new Error(parsed.error.issues.map(i=>i.path.join('.') + ': ' + i.message).join('; '));
       }
 
       const normalizedQuestions = parsed.data.questions;
@@ -2441,6 +2347,8 @@ Generate questions that are meaningfully different from all of the above.`;
     }
 
     const prepareQuestions = (questions: z.infer<typeof PracticeQuestionSchema>[]) => {
+      if (compact && questions.every(q => ['short_answer','mcq','extended'].includes(q.question_type)))
+        return simplePracticeRows(questions,setId,setData.profile_id);
     // Circuit config validation (parity with the exam extractor): repair or
     // drop unrenderable circuits before they reach a student.
     for (const q of questions as any[]) {
@@ -2784,6 +2692,7 @@ Generate questions that are meaningfully different from all of the above.`;
           question_type: q.question_type,
           marks: q.marks,
           subtopic: q.subtopic,
+          worked_solution:q.worked_solution ?? null,
           difficulty_level: q.difficulty_level,
           has_math: q.has_math || false,
           equation_complexity: q.equation_complexity || null,
@@ -3794,6 +3703,7 @@ Generate questions that are meaningfully different from all of the above.`;
         equation_complexity: q.equation_complexity || null,
         correct_answer: typeof correctAnswer === 'string' ? sanitiseQuestionText(correctAnswer) : correctAnswer,
         options: options,
+        worked_solution: q.worked_solution ? sanitiseQuestionText(q.worked_solution) : null,
         rationale: typeof q.rationale === 'string' ? sanitiseFeedback(q.rationale) : (q.rationale || null),
         diagram_config: (() => {
           const baseDiagram = q.diagramConfig ?? q.diagram_config ?? null;
