@@ -1,3 +1,4 @@
+import { profileNeedsSetup } from '../../../supabase/functions/_shared/profile-readiness';
 import { combinedTopicPercent } from "@/lib/subject-profile-stats";
 // src/components/dashboard/SubjectDonut.tsx
 // Three-level drill-down: Subjects → Exam Profiles → Topics.
@@ -399,7 +400,7 @@ function SubjectStatistics({
                           <p className="truncate text-[13px] font-bold">{p.profile_name}</p>
                         </div>
                         <p className="mt-1 text-[11px] text-muted-foreground">
-                          {p.topics.length} topic{p.topics.length === 1 ? "" : "s"}
+                          {profileNeedsSetup(p) ? "Not finished" : p.topics.length+" topic"+(p.topics.length === 1 ? "" : "s")}
                           {p.exam_board ? ` · ${p.exam_board}` : ""}
                           {p.educational_tier ? ` · ${p.educational_tier}` : ""}
                         </p>

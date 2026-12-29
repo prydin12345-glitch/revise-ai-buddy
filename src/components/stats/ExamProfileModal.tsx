@@ -242,6 +242,7 @@ interface ExamProfileModalProps {
   subjectName: string;
   subjectColor: string;
   examBoard?: string | null;
+  subjectLevel?: string | null;
   /** The student's own subject, so its level and tier settings can start a new profile. */
   subjectId?: string | null;
   /** Enter the assistant directly from a subject; the manual editor stays available. */
@@ -286,6 +287,7 @@ export const ExamProfileModal = ({
   subjectName,
   subjectColor,
   examBoard,
+  subjectLevel,
   subjectId,
   initialBuilder = false,
   availableTopics,
@@ -475,7 +477,7 @@ export const ExamProfileModal = ({
       // pre-populated "Other qualification" with a raw code in the text box.
       const rawTier =
         initialData?.educational_tier ||
-        preferences?.preferred_educational_level ||
+        subjectLevel || preferences?.preferred_educational_level ||
         "";
       const knownAlevel = getCourseOptions({
         subject: subjectName,
@@ -1424,7 +1426,7 @@ export const ExamProfileModal = ({
   if (builderOpen) return <ExamProfileBuilder open={open} onOpenChange={onOpenChange}
     accountId={ownerId}
     subjectName={subjectName} examBoard={initialData?.exam_board||examBoard||preferences?.preferred_exam_board}
-    educationalLevel={initialData?.educational_tier||finalTier||subjectHints.level||preferences?.preferred_educational_level}
+    educationalLevel={initialData?.educational_tier||finalTier||subjectLevel||subjectHints.level||preferences?.preferred_educational_level}
     curriculumRegion={preferences?.curriculum_region} outputLanguage={preferences?.language} courseId={selectedCourseId} paperId={selectedPaperId}
     assessmentTier={assessmentTier ?? (initialData ? null : subjectHints.tier ?? null)} initialMode={initialData ? paperMode : "full_mock"} initialProfile={initialData}
     onManual={()=>setBuilderOpen(false)} onDelete={onDelete} />;

@@ -311,6 +311,7 @@ const SubjectDetail = () => {
           subjectName={subject.subject_name}
           subjectColor={subject.subject_color}
           examBoard={subject.exam_board}
+          subjectLevel={subject.educational_tier}
           subjectId={subject.id}
           initialBuilder
           availableTopics={topicNames}

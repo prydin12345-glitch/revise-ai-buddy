@@ -1,18 +1,32 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { GraduationCap, Users, BookOpen, Mail, ChevronLeft } from "lucide-react";
+import { AccountBar } from "@/components/account/AccountBar";
+import { PasswordField } from "@/components/account/PasswordField";
+import "@/styles/account.css";
 import { supabase } from "@/integrations/supabase/client";
 import { getSafeRedirectFromParams, getSafeRedirectPath } from "@/lib/safe-redirect";
 import { lovable } from "@/integrations/lovable";
 import { useToast } from "@/hooks/use-toast";
 import { toast as sonnerToast } from "sonner";
-import { motion } from "framer-motion";
 
 const GOOGLE_REDIRECT_KEY = "examly-google-redirect";
+
+const GOOGLE_ROLE_KEY = "examly-google-signup-role";
+function clearGoogleIntent() {
+  sessionStorage.removeItem(GOOGLE_REDIRECT_KEY);
+  sessionStorage.removeItem(GOOGLE_ROLE_KEY);
+}
+
+// This is a preference only. The server consumes a one-use registration
+// created by auth.users INSERT and cannot change an existing role.
+async function finishGoogleSignup() {
+  const role = sessionStorage.getItem(GOOGLE_ROLE_KEY);
+  const {error} = await supabase.rpc("finish_google_signup", {
+    p_role: role === "teacher" || role === "tutor" ? role : "student",
+  });
+  if (error) throw error;
+  clearGoogleIntent();
+}
 
 const GoogleLogo = () => (
   <svg
@@ -34,7 +48,6 @@ const Auth = () => {
   const [mode, setMode] = useState<"login" | "signup">(searchParams.get("mode") === "login" ? "login" : "signup");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordError, setPasswordError] = useState("");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -58,23 +71,26 @@ const Auth = () => {
   const { toast } = useToast();
 
   const roleOptions = [
-    { value: "student", label: "Student", icon: GraduationCap, description: "I'm here to learn and revise" },
-    { value: "teacher", label: "Teacher", icon: BookOpen, description: "I want to create and assign exams" },
-    { value: "tutor", label: "Tutor", icon: Users, description: "I tutor students privately" },
+    { value: "student", label: "Student", description: "Create exams, practise and see your progress." },
+    { value: "teacher", label: "Teacher", description: "Create exams, set them for a class and see results." },
+    { value: "tutor", label: "Tutor", description: "Create exams for the students you teach privately." },
   ] as const;
 
   // Where to return after authenticating (e.g. an OAuth consent request)
   const nextPath = getSafeRedirectFromParams(searchParams, "next", "");
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) {
-        const storedPath = sessionStorage.getItem(GOOGLE_REDIRECT_KEY);
-        const destination = nextPath || getSafeRedirectPath(storedPath || "", "/dashboard");
-        sessionStorage.removeItem(GOOGLE_REDIRECT_KEY);
-        navigate(destination, { replace: true });
-      }
+    let active = true;
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (!active || !session) return;
+      const storedPath = sessionStorage.getItem(GOOGLE_REDIRECT_KEY);
+      const destination = nextPath || getSafeRedirectPath(storedPath || "", "/dashboard");
+      if (storedPath || session.user.app_metadata?.provider === "google") await finishGoogleSignup();
+      if (active) navigate(destination, { replace: true });
+    }).catch(() => {
+      if (active) sonnerToast.error("We couldn’t finish signing you in. Reload to try again.");
     });
+    return () => { active = false; };
   }, [navigate, nextPath]);
 
   const handleForgotPassword = async () => {
@@ -131,7 +147,9 @@ const Auth = () => {
 
     const destination = nextPath || (mode === "signup" ? "/onboarding" : "/dashboard");
     sessionStorage.setItem(GOOGLE_REDIRECT_KEY, destination);
+    sessionStorage.setItem(GOOGLE_ROLE_KEY, mode === "signup" ? selectedRole : "student");
     setGoogleLoading(true);
+    let authenticated = false;
 
     try {
       const result = await lovable.auth.signInWithOAuth("google", {
@@ -139,7 +157,7 @@ const Auth = () => {
       });
 
       if (result.error) {
-        sessionStorage.removeItem(GOOGLE_REDIRECT_KEY);
+        clearGoogleIntent();
         toast({
           title: "Google sign-in failed",
           description: result.error instanceof Error ? result.error.message : "Please try again.",
@@ -150,10 +168,11 @@ const Auth = () => {
 
       if (result.redirected) return;
 
-      sessionStorage.removeItem(GOOGLE_REDIRECT_KEY);
+      authenticated = true;
+      await finishGoogleSignup();
       navigate(destination, { replace: true });
     } catch (error) {
-      sessionStorage.removeItem(GOOGLE_REDIRECT_KEY);
+      if (!authenticated) clearGoogleIntent();
       toast({
         title: "Google sign-in failed",
         description: error instanceof Error ? error.message : "Please try again.",
@@ -169,13 +188,8 @@ const Auth = () => {
     setLoading(true);
     try {
       if (mode === "signup") {
-        if (password !== confirmPassword) {
-          setPasswordError("Passwords do not match");
-          setLoading(false);
-          return;
-        }
         if (password.length < 8) {
-          setPasswordError("Password must be at least 8 characters");
+          setPasswordError("Your password needs at least 8 characters.");
           setLoading(false);
           return;
         }
@@ -212,335 +226,125 @@ const Auth = () => {
     }
   };
 
-  const inputClass = "w-full bg-card border-input focus:border-primary transition-colors";
+  const switchMode = () => { setMode(mode === "login" ? "signup" : "login"); setPasswordError(""); };
+  const toLogin = () => {
+    setShowForgotPassword(false); setForgotSent(false); setForgotEmail("");
+    setShowEmailConfirmation(false); setMode("login"); setPasswordError("");
+  };
+  const elsewhere = showForgotPassword || showEmailConfirmation;
+
+  const emailField = (value: string, onChange: (value: string) => void, onEnter?: () => void) => (
+    <div>
+      <label className="join-label" htmlFor="email">Email</label>
+      <input id="email" name="email" className="join-input" type="email" autoComplete="email" required value={value}
+        onChange={event => onChange(event.target.value)}
+        onKeyDown={onEnter && (event => { if (event.key === "Enter") onEnter(); })} />
+    </div>
+  );
 
   return (
-    <div className="examly-auth min-h-screen flex bg-background text-foreground relative">
-      {/* ── Left panel (desktop only) ── */}
-      <div className="hidden md:flex flex-col justify-center w-1/2 max-w-2xl px-10 lg:px-16 py-12 border-r border-border bg-secondary/40 relative z-10">
-        <motion.div initial={{ opacity: 0, x: -30 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6 }}>
-          <button onClick={() => navigate("/")} className="text-2xl font-bold tracking-tight mb-12 block hover:opacity-80 transition-opacity bg-transparent border-none cursor-pointer text-foreground font-[inherit]">
-            Examly
-          </button>
-          <h2 className="text-3xl font-bold mb-4 leading-tight">
-            A space for focused revision
-          </h2>
-          <p className="text-muted-foreground leading-relaxed mb-12 max-w-md">
-            Practise exam-style questions, show your working and review your feedback in one place.
-          </p>
-
-          <div className="space-y-4">
-            {[
-              { value: "Mock papers", label: "Practice shaped around your subject and qualification" },
-              { value: "Question feedback", label: "Review your marks and understand your next steps" },
-              { value: "Your progress", label: "Keep your papers, profiles and study activity together" },
-            ].map((item, i) => (
-              <motion.div
-                key={i}
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.5, delay: 0.3 + i * 0.1 }}
-                className="border-t border-border pt-4"
-              >
-                <div>
-                  <div className="text-sm font-semibold">{item.value}</div>
-                  <div className="text-xs text-muted-foreground">{item.label}</div>
-                </div>
-              </motion.div>
-            ))}
-          </div>
-        </motion.div>
-      </div>
-
-      {/* ── Right panel (form) ── */}
-      <div className="flex-1 min-w-0 flex items-center justify-center p-5 sm:p-8 lg:p-12 relative z-10">
+    <div className="join-page">
+      <AccountBar home>
+        <button type="button" className="join-bar-link" onClick={elsewhere ? toLogin : switchMode}>
+          {elsewhere || mode === "signup" ? "Log in" : "Create account"}
+        </button>
+      </AccountBar>
+      <main className="join-main join-narrow">
         {showForgotPassword ? (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="w-full max-w-md"
-          >
-            <div className="rounded-lg border border-border bg-card p-6 md:p-8">
-              {!forgotSent ? (
-                <>
-                  <button
-                    onClick={() => { setShowForgotPassword(false); setForgotEmail(""); }}
-                    className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors bg-transparent border-none cursor-pointer p-0 mb-4 font-[inherit]"
-                  >
-                    <ChevronLeft size={16} />
-                    Back to login
-                  </button>
-                  <h2 className="text-xl font-bold mb-2">Reset your password</h2>
-                  <p className="text-sm text-muted-foreground mb-6">
-                    Enter the email address you used to sign up and we'll send you a link to reset your password.
-                  </p>
+          forgotSent ? (
+            <>
+              <h1>Check your email</h1>
+              <p className="join-lead">We have sent a link to <b>{forgotEmail}</b>. Open it to choose a new password. It works for 1 hour.</p>
+              <p className="join-lead">Nothing there? Look in your spam folder, or send it again.</p>
+              <button type="button" className="join-button join-wide" disabled={forgotLoading} onClick={() => { setForgotSent(false); handleForgotPassword(); }}>Send it again</button>
+              <button type="button" className="join-button join-quiet join-wide" onClick={toLogin}>Back to log in</button>
+            </>
+          ) : (
+            <>
+              <h1>Reset your password</h1>
+              <p className="join-lead">Enter your email and we will send you a link to choose a new one.</p>
+              {emailField(forgotEmail, setForgotEmail, handleForgotPassword)}
+              <button type="button" className="join-button join-main-button join-wide" onClick={handleForgotPassword} disabled={forgotLoading}>
+                {forgotLoading ? "Sending…" : "Send the link"}
+              </button>
+              <button type="button" className="join-button join-quiet join-wide" onClick={toLogin}>Back to log in</button>
+            </>
+          )
+        ) : showEmailConfirmation ? (
+          <>
+            <h1>Check your email</h1>
+            <p className="join-lead">We have sent a link to <b>{confirmedEmail}</b>. Open it to finish setting up your account. It works for 24 hours.</p>
+            <p className="join-lead">Nothing there? Look in your spam folder, or send it again.</p>
+            <button type="button" className="join-button join-wide" onClick={handleResendVerification} disabled={resendCooldown > 0 || resendLoading}>
+              {resendCooldown > 0 ? `Send it again in ${resendCooldown}s` : resendLoading ? "Sending…" : "Send it again"}
+            </button>
+            <button type="button" className="join-button join-quiet join-wide" onClick={() => setShowEmailConfirmation(false)}>Use a different email</button>
+          </>
+        ) : (
+          <>
+            <h1>{mode === "login" ? "Welcome back" : "Create your account"}</h1>
+            <p className="join-lead">{mode === "login" ? "Log in to carry on where you stopped." : "Free to join, with credits to make your first exams."}</p>
 
-                  <div className="space-y-2 mb-5">
-                    <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                      Email address
-                    </Label>
-                    <Input
-                      type="email"
-                      value={forgotEmail}
-                      onChange={e => setForgotEmail(e.target.value)}
-                      onKeyDown={e => e.key === "Enter" && handleForgotPassword()}
-                      placeholder="your@email.com"
-                      autoFocus
-                      className={inputClass}
-                    />
-                  </div>
+            {mode === "signup" && (
+              <fieldset className="join-roles">
+                <legend className="join-label">I am a</legend>
+                <div>
+                  {roleOptions.map(option => (
+                    <label key={option.value} data-on={selectedRole === option.value}>
+                      <input type="radio" name="role" value={option.value} checked={selectedRole === option.value} onChange={() => setSelectedRole(option.value)} />
+                      {option.label}
+                    </label>
+                  ))}
+                </div>
+                <p className="join-note">{roleOptions.find(option => option.value === selectedRole)?.description}</p>
+              </fieldset>
+            )}
 
-                  <Button className="w-full" onClick={handleForgotPassword} disabled={forgotLoading}>
-                    {forgotLoading ? "Sending..." : "Send reset link"}
-                  </Button>
-                </>
-              ) : (
-                <div className="text-center">
-                  <div className="w-14 h-14 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center mx-auto mb-5">
-                    <Mail size={24} className="text-primary" strokeWidth={1.8} />
+            <button type="button" className="join-button join-google join-wide" onClick={handleGoogleSignIn} disabled={loading || googleLoading}>
+              <GoogleLogo />
+              {googleLoading ? "Connecting to Google…" : "Continue with Google"}
+            </button>
+            <p className="join-or">or use your email</p>
+
+            <form onSubmit={handleAuth} className="join-form">
+              {mode === "signup" && (
+                <div className="join-pair">
+                  <div>
+                    <label className="join-label" htmlFor="firstName">First name</label>
+                    <input id="firstName" className="join-input" autoComplete="given-name" value={firstName} onChange={e => setFirstName(e.target.value)} required />
                   </div>
-                  <h2 className="text-xl font-bold mb-2">Check your email</h2>
-                  <p className="text-sm text-muted-foreground mb-1">
-                    We sent a password reset link to
-                  </p>
-                  <div className="text-sm font-semibold text-primary mb-5">
-                    {forgotEmail}
+                  <div>
+                    <label className="join-label" htmlFor="lastName">Last name</label>
+                    <input id="lastName" className="join-input" autoComplete="family-name" value={lastName} onChange={e => setLastName(e.target.value)} required />
                   </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed mb-6">
-                    The link expires in 1 hour. If you do not see the email check your spam folder.
-                  </p>
-                  <button
-                    onClick={() => { setForgotSent(false); handleForgotPassword(); }}
-                    className="text-sm text-primary hover:underline bg-transparent border-none cursor-pointer p-0 mb-4 font-[inherit]"
-                  >
-                    Resend email
-                  </button>
-                  <Button
-                    variant="outline"
-                    className="w-full"
-                    onClick={() => { setShowForgotPassword(false); setForgotSent(false); setForgotEmail(""); }}
-                  >
-                    Back to login
-                  </Button>
                 </div>
               )}
-            </div>
-          </motion.div>
-        ) : showEmailConfirmation ? (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="w-full max-w-md"
-          >
-            <div className="rounded-lg border border-border bg-card p-8 text-center">
-              <div className="w-14 h-14 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center mx-auto mb-5">
-                <Mail size={24} className="text-primary" strokeWidth={1.8} />
-              </div>
-              <h2 className="text-xl font-bold mb-2">Check your email</h2>
-              <p className="text-sm text-muted-foreground mb-2">
-                We've sent a confirmation link to:
+              {emailField(email, setEmail)}
+              {mode === "signup" ? (
+                <PasswordField key="new" value={password} autoComplete="new-password" hint="At least 8 characters." error={passwordError}
+                  onChange={value => { setPassword(value); setPasswordError(""); }} />
+              ) : (
+                <div>
+                  <PasswordField key="current" value={password} autoComplete="current-password" minLength={6} onChange={setPassword} />
+                  <button type="button" className="join-link" onClick={() => { setShowForgotPassword(true); setForgotEmail(email); }}>Forgot your password?</button>
+                </div>
+              )}
+              <button type="submit" className="join-button join-main-button join-wide" disabled={loading}>
+                {loading ? "Please wait…" : mode === "signup" ? "Create account" : "Log in"}
+              </button>
+            </form>
+
+            {mode === "signup" ? (
+              <p className="join-note">
+                By creating an account you agree to our <a href="/terms" target="_blank" rel="noreferrer">Terms</a> and{" "}
+                <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>. You can export your data or delete your account at any time in Settings.
               </p>
-              <div className="text-sm font-semibold text-primary mb-5">
-                {confirmedEmail}
-              </div>
-              <p className="text-xs text-muted-foreground leading-relaxed mb-7">
-                Click the link in the email to verify your account and get started. The link will expire in 24 hours.
-              </p>
-              <Button
-                variant="outline"
-                className="w-full mb-3"
-                onClick={handleResendVerification}
-                disabled={resendCooldown > 0 || resendLoading}
-              >
-                {resendCooldown > 0
-                  ? `Resend in ${resendCooldown}s`
-                  : resendLoading
-                  ? "Sending..."
-                  : "Resend confirmation email"}
-              </Button>
-              <button
-                onClick={() => { setShowEmailConfirmation(false); setMode("login"); }}
-                className="text-xs text-muted-foreground hover:text-muted-foreground transition-colors bg-transparent border-none cursor-pointer font-[inherit]"
-              >
-                Back to sign in
-              </button>
-            </div>
-            <div className="text-center mt-4">
-              <span className="text-xs text-muted-foreground">Wrong email? </span>
-              <button
-                onClick={() => setShowEmailConfirmation(false)}
-                className="text-xs text-primary hover:underline bg-transparent border-none cursor-pointer font-[inherit]"
-              >
-                Go back
-              </button>
-            </div>
-          </motion.div>
-        ) : (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            className="w-full max-w-md"
-          >
-            {/* Mobile logo */}
-            <div className="md:hidden text-center mb-8">
-              <button onClick={() => navigate("/")} className="text-2xl font-bold tracking-tight bg-transparent border-none cursor-pointer text-foreground font-[inherit]">Examly</button>
-            </div>
-
-            <div className="text-center mb-8">
-              <h1 className="text-2xl font-bold mb-1">
-                {mode === "login" ? "Welcome back" : "Create your account"}
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                {mode === "login" ? "Sign in to continue your revision" : "Start practising smarter today"}
-              </p>
-            </div>
-
-            <div className="rounded-lg border border-border bg-card p-6 md:p-8">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleGoogleSignIn}
-                disabled={loading || googleLoading}
-                className="w-full gap-2.5 border-[#747775] bg-white px-3 text-sm font-medium text-[#1F1F1F] hover:bg-[#F7F8F8] hover:text-[#1F1F1F] dark:border-[#8E918F] dark:bg-[#131314] dark:text-[#E3E3E3] dark:hover:bg-[#1F1F20] dark:hover:text-[#E3E3E3]"
-              >
-                <GoogleLogo />
-                {googleLoading ? "Connecting to Google..." : "Continue with Google"}
-              </Button>
-
-              <div className="relative my-5" aria-hidden="true">
-                <div className="absolute inset-0 flex items-center">
-                  <span className="w-full border-t border-border" />
-                </div>
-                <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-card px-2 text-muted-foreground">Or continue with email</span>
-                </div>
-              </div>
-
-              <form onSubmit={handleAuth} className="space-y-5">
-                {mode === "signup" && (
-                  <>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label htmlFor="firstName" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                          First Name
-                        </Label>
-                        <Input id="firstName" type="text" placeholder="John" value={firstName} onChange={e => setFirstName(e.target.value)} required className={inputClass} />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="lastName" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                          Last Name
-                        </Label>
-                        <Input id="lastName" type="text" placeholder="Doe" value={lastName} onChange={e => setLastName(e.target.value)} required className={inputClass} />
-                      </div>
-                    </div>
-
-                    <div className="space-y-3">
-                      <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">I am a...</Label>
-                      <RadioGroup value={selectedRole} onValueChange={(v: any) => setSelectedRole(v)}>
-                        {roleOptions.map(option => {
-                          const Icon = option.icon;
-                          return (
-                            <div key={option.value} className="flex items-center space-x-3 border border-border/50 rounded-lg p-3 hover:border-primary/30 cursor-pointer transition-colors">
-                              <RadioGroupItem value={option.value} id={option.value} />
-                              <Label htmlFor={option.value} className="flex items-center gap-3 cursor-pointer flex-1">
-                                <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center">
-                                  <Icon className="w-4 h-4 text-primary" />
-                                </div>
-                                <div className="flex-1">
-                                  <div className="text-sm font-medium">{option.label}</div>
-                                  <div className="text-xs text-muted-foreground">{option.description}</div>
-                                </div>
-                              </Label>
-                            </div>
-                          );
-                        })}
-                      </RadioGroup>
-                    </div>
-                  </>
-                )}
-
-                <div className="space-y-2">
-                  <Label htmlFor="email" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Email</Label>
-                  <Input id="email" type="email" placeholder="you@example.com" value={email} onChange={e => setEmail(e.target.value)} required className={inputClass} />
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="password" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Password</Label>
-                    {mode === "login" && (
-                      <button
-                        type="button"
-                        onClick={() => { setShowForgotPassword(true); setForgotEmail(email); }}
-                        className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2 transition-colors bg-transparent border-none cursor-pointer p-0 font-[inherit]"
-                      >
-                        Forgot password?
-                      </button>
-                    )}
-                  </div>
-                  <Input id="password" type="password" placeholder="••••••••" value={password} onChange={e => setPassword(e.target.value)} required minLength={6} className={inputClass} />
-                </div>
-
-                {mode === "signup" && (
-                  <div className="space-y-2">
-                    <Label htmlFor="confirmPassword" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Confirm Password</Label>
-                    <Input
-                      id="confirmPassword"
-                      type="password"
-                      placeholder="••••••••"
-                      value={confirmPassword}
-                      onChange={e => {
-                        setConfirmPassword(e.target.value);
-                        if (e.target.value !== password) {
-                          setPasswordError("Passwords do not match");
-                        } else {
-                          setPasswordError("");
-                        }
-                      }}
-                      required
-                      className={`${inputClass} ${passwordError ? "border-destructive" : ""}`}
-                    />
-                    {passwordError && (
-                      <p className="text-xs text-destructive mt-1">{passwordError}</p>
-                    )}
-                  </div>
-                )}
-
-                <Button type="submit" className="w-full" disabled={loading}>
-                  {loading ? "Please wait..." : mode === "signup" ? "Create Account" : "Sign In"}
-                </Button>
-
-                {mode === "signup" && (
-                  <p className="text-[11px] leading-relaxed text-muted-foreground text-center">
-                    By creating an account you agree to our{" "}
-                    <a href="/terms" target="_blank" className="text-muted-foreground hover:text-foreground underline underline-offset-2">
-                      Terms of Service
-                    </a>{" "}
-                    and{" "}
-                    <a href="/privacy" target="_blank" className="text-muted-foreground hover:text-foreground underline underline-offset-2">
-                      Privacy Policy
-                    </a>
-                    . You can export your data or delete your account at any time from Settings.
-                  </p>
-                )}
-              </form>
-            </div>
-
-            <p className="text-center text-sm text-muted-foreground mt-6">
-              {mode === "login" ? "Don't have an account? " : "Already have an account? "}
-              <button onClick={() => { setMode(mode === "login" ? "signup" : "login"); setPasswordError(""); setConfirmPassword(""); }} className="text-primary font-semibold hover:underline bg-transparent border-none cursor-pointer font-[inherit]">
-                {mode === "login" ? "Sign up free" : "Sign in"}
-              </button>
-            </p>
-
-            <div className="text-center mt-4">
-              <button onClick={() => navigate("/")} className="text-xs text-muted-foreground/50 hover:text-muted-foreground transition-colors bg-transparent border-none cursor-pointer font-[inherit]">
-                ← Back to home
-              </button>
-            </div>
-          </motion.div>
+            ) : (
+              <p className="join-swap">New to Examly? <button type="button" className="join-link" onClick={switchMode}>Create an account</button></p>
+            )}
+          </>
         )}
-      </div>
+      </main>
     </div>
   );
 };

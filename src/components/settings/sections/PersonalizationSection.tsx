@@ -1,3 +1,5 @@
+import { incompatibleBoard } from "@/lib/board-level-mapping";
+import { useWorkspaceQueryScope } from "@/hooks/use-workspace-query-client";
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -5,12 +7,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { StudyDefaultsFields } from "@/components/profiles/StudyDefaultsFields";
 import { Button } from "@/components/ui/button";
 import { saveStudyDefaults } from "@/lib/save-study-defaults";
-import { studyDefaults, validStudyDefaults, type StudyDefaults } from "@/lib/study-defaults";
+import { studyDefaults, studyPreferenceValues, validStudyDefaults, type StudyDefaults } from "@/lib/study-defaults";
 import { ExamBoardList } from "@/components/settings/ExamBoardList";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingRow } from "@/components/settings/SettingRow";
 
 export const PersonalizationSection = () => {
+  const {client} = useWorkspaceQueryScope();
   const [draft, setDraft] = useState<StudyDefaults>();
   const [saved, setSaved] = useState<StudyDefaults>();
   const [saving, setSaving] = useState(false);
@@ -44,7 +47,24 @@ export const PersonalizationSection = () => {
   async function save() {
     setSaving(true);
     try {
-      await saveStudyDefaults(draft, draft.residence !== saved.residence || draft.customResidence !== saved.customResidence);
+      const region = studyPreferenceValues(draft).curriculum_region;
+      let clear: {id:string; exam_board:string}[] = [];
+      if (region !== studyPreferenceValues(saved).curriculum_region) {
+        const {data:{user}} = await supabase.auth.getUser();
+        if (!user) throw Error("Please sign in again.");
+        const {data,error} = await supabase.from("user_subjects")
+          .select("id,subject_name,exam_board").eq("user_id",user.id).order("subject_name");
+        if (error) throw error;
+        const affected = (data ?? []).filter(row => incompatibleBoard(row.exam_board,region));
+        if (affected.length && !window.confirm(
+          "Clear the following exam boards for the new curriculum?\n\n" +
+          affected.map(row => row.subject_name + " (" + row.exam_board + ")").join("\n") +
+          "\n\nYour saved exam profiles and attempts will stay unchanged."
+        )) return;
+        clear = affected.map(row=>({id:row.id,exam_board:row.exam_board!}));
+      }
+      await saveStudyDefaults(draft, draft.residence !== saved.residence || draft.customResidence !== saved.customResidence, clear);
+      if (clear.length) await client.invalidateQueries({queryKey:["workspace-subjects"]});
       setSaved(draft);
       toast.success("Study preferences saved");
     } catch {
@@ -66,7 +86,7 @@ export const PersonalizationSection = () => {
       </SettingsCard>
       <SettingsCard title="Exam authorities" description="Each subject can have its own authority for future profiles.">
         <SettingRow label="Authorities by subject" fullWidth>
-          <ExamBoardList curriculumRegion={saved.region} />
+          <ExamBoardList key={saved.region+saved.customRegion} curriculumRegion={studyPreferenceValues(saved).curriculum_region} />
         </SettingRow>
       </SettingsCard>
     </div>

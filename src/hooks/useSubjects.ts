@@ -78,7 +78,7 @@ export const useSubjects = () => {
     }
   };
 
-  const saveUserSubjects = async (selectedSubjects: UserSubject[]) => {
+  const saveUserSubjects = async (selectedSubjects: UserSubject[], role = "student") => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Not authenticated");
@@ -105,39 +105,11 @@ export const useSubjects = () => {
         throw new Error("Some subjects are missing required fields. Please try again.");
       }
 
-      // Delete existing subjects
-      const { error: deleteError } = await supabase
-        .from("user_subjects")
-        .delete()
-        .eq("user_id", user.id);
-
-      if (deleteError) {
-        console.error("Error deleting subjects:", deleteError);
-        throw new Error(`Failed to clear existing subjects: ${deleteError.message}`);
-      }
-
-      // Prepare subjects for insertion with explicit validation
-      const subjectsToInsert = selectedSubjects.map(s => ({
-        user_id: user.id,
-        subject_id: s.subject_id || null,
-        subject_name: s.subject_name || s.custom_name || 'Unknown Subject',
-        subject_color: s.subject_color || '#3B82F6',
-        custom_name: s.custom_name || null,
-        curriculum_tag: s.curriculum_tag || null,
-        proficiency_estimate: s.proficiency_estimate || null,
-        is_custom: s.is_custom === true // Explicit boolean comparison
-      }));
-
-      console.log("Inserting subjects:", subjectsToInsert);
-
-      const { error: insertError } = await supabase
-        .from("user_subjects")
-        .insert(subjectsToInsert);
-
-      if (insertError) {
-        console.error("Error inserting subjects:", insertError);
-        throw new Error(`Failed to save subjects: ${insertError.message}`);
-      }
+      const { error } = await supabase.rpc("save_setup_subjects", {
+        p_role: role, p_finish: false,
+        p_subjects: selectedSubjects.map(({user_id, ...subject}) => subject),
+      });
+      if (error) throw error;
 
       toast({
         title: "Success",

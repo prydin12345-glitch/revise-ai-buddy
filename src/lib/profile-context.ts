@@ -1,8 +1,9 @@
+import { profileNeedsSetup, unfinishedProfileMessage } from '../../supabase/functions/_shared/profile-readiness';
 // One resolver for "which course am I generating for?".
 //
 // Precedence (matches the project rule Profile > Subject > Manual > Preference):
 //   exam board        profile.exam_board > subject board > manual > preference
-//   qualification     profile.educational_tier > manual > preference
+//   qualification     profile.educational_tier > explicit manual > subject level > preference
 //   assessment tier   profile.assessment_tier (only when the course supports it)
 //
 // The result is a plain object that is both fed to generation and stored on
@@ -22,6 +23,7 @@ export const GENERATION_CONTEXT_VERSION = 2;
 
 export interface ProfileContextProfile {
   id: string;
+  topics?: string[];
   profile_name?: string | null;
   exam_board?: string | null;
   educational_tier?: string | null;
@@ -35,6 +37,7 @@ export interface ProfileContextInput {
   practice?: boolean;
   profile?: ProfileContextProfile | null;
   subjectExamBoard?: string | null;
+  subjectLevel?: string | null;
   manualExamBoard?: string | null;
   manualEducationalTier?: string | null;
   preferredExamBoard?: string | null;
@@ -89,6 +92,7 @@ export const resolveProfileContext = (
   const [levelSource, educationalTier] = pick([
     ["profile", clean(profile?.educational_tier)],
     ["manual", clean(input.manualEducationalTier)],
+    ["subject", clean(input.subjectLevel)],
     ["preference", clean(input.preferredEducationalLevel)],
   ]);
 
@@ -130,6 +134,7 @@ export const resolveProfileContext = (
   }
   catch (error) { configurationError = error instanceof Error ? error.message : 'Check the saved course and paper.'; }
 
+  if (profileNeedsSetup(profile)) configurationError = unfinishedProfileMessage;
   return {
     contextVersion: GENERATION_CONTEXT_VERSION,
     subjectName: input.subjectName,

@@ -12,6 +12,7 @@ interface UserSubject {
   subject_color: string;
   subject_id?: string | null;
   exam_board?: string | null;
+  educational_tier?: string | null;
 }
 
 export const useUserSubjects = () => {

@@ -1,3 +1,4 @@
+import { generationDefaults } from "@/lib/generation-defaults";
 import { useCreditActivity } from "@/hooks/useCreditSummary";
 import { CreditQuote } from "@/components/CreditQuote";
 import { DifficultyProgression } from "@/components/exam/DifficultyProgression";
@@ -115,7 +116,7 @@ const getRandomColor = () => {
 
 export default function CreateExam() {
   const navigate = useNavigate();
-  const { getSubjectColor, saveOrUpdateSubject, getSubjectExamBoard } = useUserSubjects();
+  const { getSubjectColor, saveOrUpdateSubject, subjects: savedSubjects } = useUserSubjects();
   const { getProfilesForSubject, getTopicsForSubject } = useSubjectProfiles();
   const { preferences, loading: prefsLoading } = useUserPreferences();
   
@@ -252,18 +253,7 @@ export default function CreateExam() {
     }
   }, [subjectId, getSubjectColor]);
 
-  // Auto-populate board & level from user preferences
-  useEffect(() => {
-    if (!prefsLoading && preferences) {
-      if (preferences.preferred_exam_board && !examBoard) {
-        setExamBoard(preferences.preferred_exam_board);
-      }
-      if (preferences.preferred_educational_level && !educationalTier) {
-        setEducationalTier(preferences.preferred_educational_level);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefsLoading, preferences]);
+
 
   // Turn an educational-tier value into a human label. Known ids use the
   // display map; unknown profile codes like "college_16_18" are humanised
@@ -280,12 +270,6 @@ export default function CreateExam() {
       .replace(/\b\w/g, (ch) => ch.toUpperCase())
       .trim() || tier;
   };
-
-  const effectiveExamBoard = examBoard || preferences?.preferred_exam_board || "";
-  const effectiveEducationalTier =
-    educationalTier === 'other'
-      ? customTier.trim()
-      : educationalTier || preferences?.preferred_educational_level || "";
 
   const hasLockedProfileStructure = !!selectedProfile && selectedProfile !== 'all_topics';
   // Per-exam structure unlock. The saved profile is never modified; this only
@@ -306,6 +290,9 @@ export default function CreateExam() {
   const activeProfileRow = selectedProfile && selectedProfile !== 'all_topics'
     ? getProfilesForSubject(subjectId).find((pr) => pr.id === selectedProfile) ?? null
     : null;
+  const {board:effectiveExamBoard,level:chosenLevel,levels:effectiveLevelOptions} =
+    generationDefaults(savedSubjects,subjectId,preferences,activeProfileRow,examBoard,educationalTier);
+  const effectiveEducationalTier = chosenLevel === "other" ? customTier.trim() : chosenLevel;
   const generationContext = resolveProfileContext({
     subjectName: subjectId,
     profile: activeProfileRow as any,
@@ -349,11 +336,8 @@ export default function CreateExam() {
       setSubjectColor(existingColor);
     }
 
-    // Pull subject-level exam board if set
-    const subjectBoard = getSubjectExamBoard(newSubject);
-    if (subjectBoard) {
-      setExamBoard(subjectBoard);
-    }
+    setExamBoard("");
+    setEducationalTier("");
 
     // Smart prompt: check if user has topics/profiles for this subject
     const topics = getTopicsForSubject(newSubject);
@@ -376,7 +360,6 @@ export default function CreateExam() {
       // Apply profile's educational tier and time limit
       applyStartingTimer(profile);
       if (profile.educational_tier) {
-        setEducationalTier(profile.educational_tier);
         setProfileEducationalTier(profile.educational_tier);
       }
       
@@ -463,6 +446,10 @@ export default function CreateExam() {
   };
 
   const handleGenerate = async () => {
+    if (hasLockedProfileStructure && !activeProfileRow) {
+      toast({title:"Wait for your saved profile or choose another one.",variant:"destructive"});
+      return;
+    }
     if (generationContext.configurationError) {
       toast({title: "Check exam profile", description: generationContext.configurationError, variant: "destructive"});
       return;
@@ -891,7 +878,7 @@ export default function CreateExam() {
             maxWidth="max-w-4xl"
             accentColor={subjectColor}
             reviewIndex={3}
-            finishDisabled={generating || !subjectId || !educationalTier || nameValidator.isDuplicate}
+            finishDisabled={generating || !subjectId || !effectiveEducationalTier || nameValidator.isDuplicate}
             finalLabel={generating ? (
               <><div className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary-foreground mr-2" />Generating...</>
             ) : (
@@ -1378,12 +1365,12 @@ export default function CreateExam() {
                                           </Badge>
                                         )}
                                       </div>
-                                      <Select value={educationalTier || preferences?.preferred_educational_level || ""} onValueChange={setEducationalTier}>
+                                      <Select value={chosenLevel} onValueChange={setEducationalTier}>
                                         <SelectTrigger className="h-12 bg-background border-border">
                                           <SelectValue placeholder="Select educational level..." />
                                         </SelectTrigger>
                                         <SelectContent className="bg-popover border-border">
-                                          {getLevelsForBoard(examBoard || preferences?.preferred_exam_board).map((level) => (
+                                          {effectiveLevelOptions.map((level) => (
                                             <SelectItem key={level.id} value={level.id}>
                                               {level.label}
                                             </SelectItem>

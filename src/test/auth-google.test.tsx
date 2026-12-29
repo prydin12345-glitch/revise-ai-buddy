@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Auth from "@/pages/Auth";
 
 const mocks = vi.hoisted(() => ({
+  rpc: vi.fn(),
   getSession: vi.fn(),
   signInWithOAuth: vi.fn(),
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    rpc: mocks.rpc,
     auth: {
       getSession: mocks.getSession,
     },
@@ -47,6 +49,7 @@ describe("Google sign-in", () => {
     sessionStorage.clear();
     mocks.getSession.mockReset().mockResolvedValue({ data: { session: null } });
     mocks.signInWithOAuth.mockReset();
+    mocks.rpc.mockReset().mockResolvedValue({data:true,error:null});
   });
 
   afterEach(() => {
@@ -93,5 +96,24 @@ describe("Google sign-in", () => {
     renderAuth();
 
     expect(await screen.findByText("Dashboard page")).toBeInTheDocument();
+  });
+});
+
+describe('Google role handoff', () => {
+  afterEach(()=>{ cleanup(); sessionStorage.clear(); });
+  it.each(['student','teacher','tutor'])('sends %s once after the OAuth redirect', async role=>{
+    mocks.getSession.mockResolvedValue({data:{session:null}});
+    mocks.rpc.mockReset().mockResolvedValue({data:true,error:null});
+    mocks.signInWithOAuth.mockResolvedValue({redirected:true});
+    const view=renderAuth('/auth?mode=signup');
+    fireEvent.click(screen.getByRole('radio',{name:new RegExp('^'+role,'i')}));
+    fireEvent.click(screen.getByRole('button',{name:'Continue with Google'}));
+    await waitFor(()=>expect(sessionStorage.getItem('examly-google-signup-role')).toBe(role));
+    view.unmount();
+    mocks.getSession.mockResolvedValue({data:{session:{user:{id:'one'}}}});
+    renderAuth('/auth');
+    await screen.findByText('Onboarding page');
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('finish_google_signup',{p_role:role});
+    expect(sessionStorage.getItem('examly-google-signup-role')).toBeNull();
   });
 });
