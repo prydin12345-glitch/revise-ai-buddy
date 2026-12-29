@@ -3,7 +3,7 @@ import {describe,expect,it} from 'vitest';
 import {extract,boundaryHandler,practice} from './aqa-alevel-runtime';
 import {alevelFixture,alevelSnapshot} from './aqa-alevel-fixtures';
 import {biologyPracticeCacheVersion} from '../functions/_shared/biology-practice';
-import {buildCacheKey} from '../functions/_shared/cache-utils';
+import {practiceCacheKey} from '../functions/_shared/practice-cache';
 
 it.each(['short_practice','full_mock'] as const)('generates, saves and finalises the A-level %s in whole-parent batches',async mode=>{
   const {plan}=alevelFixture(mode),r=await extract(false,mode);
@@ -73,7 +73,7 @@ describe.each(['generate-practice-questions','get-practice-questions'])('%s A-le
   it('uses the course/edition-isolated cache without an AI call',async()=>{
     const r=await practice(name,true),c=alevelSnapshot('short_practice');
     expect(r.set.extraction_error??'').toBe('');expect(r.set.extraction_status).toBe('completed');expect(r.calls).toHaveLength(0);
-    const key=await buildCacheKey({subject:'Biology',examBoard:'AQA',educationalLevel:'level3',assessmentTier:'not_tiered',courseId:c.course_id,paperId:'paper_1',presetVersion:1,resourceVersion:biologyPracticeCacheVersion(c),topics:['Cells'],difficulty:'mixed',questionFormat:'mixed',questionCount:2});
+    const key=await practiceCacheKey({subject:'Biology',examBoard:'AQA',educationalLevel:'level3',assessmentTier:'not_tiered',courseId:c.course_id,paperId:'paper_1',presetVersion:1,resourceVersion:biologyPracticeCacheVersion(c),topics:['Cells'],difficulty:'mixed',questionFormat:'mixed',questionCount:2},'owner',r.set,'uk','rev');
     expect(r.reads[0].cache_key).toBe(key);
   });
   it('rejects a context-only quiz before inserting questions',async()=>{

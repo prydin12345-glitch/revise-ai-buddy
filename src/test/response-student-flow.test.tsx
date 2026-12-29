@@ -28,7 +28,9 @@ vi.mock('@/integrations/supabase/client',()=>({supabase:{
   }
   if(name==='grade-practice-question'){
    if(state.failMark)return{data:null,error:new Error('marking unavailable')};
-   state.grade=true;state.answers=[{question_id:state.question.id,answer_text:JSON.stringify(state.snapshot),score:2,submitted_at:'2026-10-01',is_correct:true}];return{data:{score:2,isCorrect:true,feedback:'2/2 marks.'},error:null};
+   state.grade=true;
+   if(state.question.question_type==='mcq')return{data:{score:1,isCorrect:true,feedback:'Correct!'},error:null};
+   state.answers=[{question_id:state.question.id,answer_text:JSON.stringify(state.snapshot),score:2,submitted_at:'2026-10-01',is_correct:true}];return{data:{score:2,isCorrect:true,feedback:'2/2 marks.'},error:null};
   }
   return{data:{success:true},error:null};
  }}
@@ -120,4 +122,20 @@ it("rehydrates fractional practice awards and displays the exam-language review 
   expect(screen.getByText("À vérifier. Le corrigé semble incohérent.")).toBeVisible();
   expect(screen.getByText("Bonne méthode.")).toBeVisible();
   expect(state.calls.some(c => c.name === "grade-practice-question")).toBe(false);
+});
+
+it('offers all four ordinary practice options, saves the selected letter and locks it after marking',async()=>{
+ state.question={id:qid,question_number:'1',question_number_int:1,question_type:'mcq',marks:1,
+   question_text:'Which organelle carries out photosynthesis?',options:['Nucleus','Chloroplast','Ribosome','Vacuole']};
+ open(true);
+ const options=await screen.findAllByRole('radio');
+ expect(options).toHaveLength(4);
+ const selected=screen.getByRole('radio',{name:/Chloroplast/});
+ fireEvent.click(options[0]);fireEvent.click(selected);
+ expect(selected).toBeChecked();expect(options[0]).not.toBeChecked();
+ fireEvent.click(screen.getByRole('button',{name:/Submit answer/i}));
+ await waitFor(()=>expect(state.calls.find(c=>c.name==='grade-practice-question')?.body)
+   .toMatchObject({setId:parent,questionId:qid,answerText:'B'}));
+ await waitFor(()=>expect(selected).toBeDisabled());
+ expect(selected).toBeChecked();
 });

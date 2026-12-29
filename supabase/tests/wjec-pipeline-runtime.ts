@@ -124,7 +124,13 @@ export async function practice(paper: WjecBiologyUnit, name:string,tier:'foundat
       if(op!=='select'){writes.push({table,op,value});if(table==='practice_question_sets'&&op==='update')Object.assign(set,value);}
       if(table==='user_preferences')data={curriculum_region:'wales'};
       if(table==='student_cache_slots')data=null;
-      if(table==='question_generation_cache'){reads.push(filters);data=cached?{questions:cachedRows,hit_count:0,subject:'Biology',exam_board:'WJEC',educational_level:'GCSE'}:null;}
+      if(table==='subject_exam_profiles')data={updated_at:'rev'};
+      if(table==='question_generation_cache' && op==='select'){
+        reads.push(filters);data=cached?{id:'entry',questions:{source:'unused'}}:null;
+      }
+      if(table==='question_generation_cache' && op==='delete')data={id:filters.id};
+      if(table==='practice_question_sets' && filters.id==='unused' && op==='select')
+        data={id:'unused',user_id:'owner',profile_id:'profile',extraction_status:'completed',practice_questions:cachedRows,practice_set_progress:[],practice_question_answers:[]};
       return Promise.resolve({data,error:null}).then(resolve,reject);
     };return q;
   }};

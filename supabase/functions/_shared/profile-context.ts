@@ -304,7 +304,9 @@ export const establishGenerationContext = async (
     examBoard: setData?.exam_board ?? null,
     educationalTier: setData?.educational_tier ?? null,
   });
-  const stored = toStoredGenerationContext(resolved);
+  // A new quiz has its own validated four-choice contract. A same-numbered
+  // full-paper question may be true/false, and must not change this quiz key.
+  const stored = { ...toStoredGenerationContext(resolved), practice_mcq_version: 1 };
 
   // Mandatory persistence. Without a stored snapshot there is nothing to reuse
   // on a retry, so we must not spend an AI call.

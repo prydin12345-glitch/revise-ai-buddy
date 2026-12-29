@@ -17,6 +17,14 @@ export function readSetupDraft(storage: Storage, owner: string, item: string, te
     const parsed = JSON.parse(raw);
     if (parsed.version !== 1 || parsed.owner !== owner || parsed.item !== item || !Number.isFinite(parsed.updatedAt) || Date.now() - parsed.updatedAt > 24 * 60 * 60 * 1000) return null;
     if (!parsed.values || typeof parsed.values !== 'object') return null;
+    // Read older setup drafts without changing saved quizzes or attempts.
+    if (item.startsWith("create-practice:")) {
+      const range = parsed.values.questionRange;
+      if (Array.isArray(range) && range.length === 2 && range.every(Number.isFinite)) {
+        parsed.values.questionCount ??= Math.round((range[0] + range[1]) / 2);
+      }
+      parsed.values.freshQuestions ??= false;
+    }
     const values: SetupValues = {};
     for (const [key, initial] of Object.entries(template)) {
       // Existing exam setup drafts predate the per-exam progression control.

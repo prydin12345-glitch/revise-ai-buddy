@@ -1,3 +1,4 @@
+import { practiceMedia } from "../../supabase/functions/_shared/practice-plan";
 import { CreditQuote } from "@/components/CreditQuote";
 import { useSetupDraft } from "@/hooks/use-setup-draft";
 import { SetupDraftNotice } from "@/components/shared/SetupDraftNotice";
@@ -72,15 +73,14 @@ const CreatePracticeQuestions = () => {
   const [subjectId, setSubjectId] = useState("");
   const [subjectColor, setSubjectColor] = useState("#3b82f6");
   const [selectedSubtopics, setSelectedSubtopics] = useState<string[]>([]);
-  const [questionRange, setQuestionRange] = useState<[number, number]>([8, 12]);
-  const questionCount = Math.round((questionRange[0] + questionRange[1]) / 2);
-  const setQuestionCount = (n: number) => setQuestionRange([Math.max(1, n - 2), n + 2]);
+  const [questionCount, setQuestionCount] = useState(10);
+  const [freshQuestions, setFreshQuestions] = useState(false);
   const [difficultyMode, setDifficultyMode] = useState<"fixed" | "increasing" | "mixed">("increasing");
   const [difficultyLevel, setDifficultyLevel] = useState<"easy" | "medium" | "hard">("medium");
   const [exampleFile, setExampleFile] = useState<File | null>(null);
   const [educationalTier, setEducationalTier] = useState("");
   const [examBoard, setExamBoard] = useState("");
-  const [useAIInterpretation, setUseAIInterpretation] = useState(true);
+
   const [customEducationalTier, setCustomEducationalTier] = useState("");
   const [customExamBoard, setCustomExamBoard] = useState("");
   const [notesValidation, setNotesValidation] = useState<NotesSanitizationResult | null>(null);
@@ -88,7 +88,8 @@ const CreatePracticeQuestions = () => {
 
   // MCQ format state
   const [questionFormat, setQuestionFormat] = useState<QuestionFormat>('written_only');
-  const [mcqCount, setMcqCount] = useState(5);
+  const [preferredMcqs, setMcqCount] = useState(5);
+  const mcqCount = Math.max(1, Math.min(preferredMcqs, questionCount - 1));
 
   // Board detection + deep topic scan state
   const [detectedBoard, setDetectedBoard] = useState<BoardDetectionResult | null>(null);
@@ -198,6 +199,14 @@ const CreatePracticeQuestions = () => {
   }, [prefillSubtopic, prefillSource, prefillSubject, prefillProfileId, subjectId, selectedProfileId]);
 
   const handleSubjectChange = (value: string) => {
+    if (value !== subjectId) {
+      setSelectedSubtopics([]);
+      setAutoExtractedTopics([]);
+      setExampleFile(null);
+      setDetectedBoard(null);
+      setResourcePack(null);
+      setResourceMode("none");
+    }
     setSubjectId(value);
     setSubjectColor(getSubjectColor(value));
     setSelectedProfileId(null);
@@ -225,7 +234,7 @@ const CreatePracticeQuestions = () => {
       setSelectedSubtopics(profile.topics);
       setProfileTopics(profile.topics);
       setProfileMaxQuestions(profile.question_count);
-      setQuestionCount(Math.min(questionCount, profile.question_count));
+
       // Inherit the profile's course context — previously only topics and the
       // question count came across, so board and level silently reverted.
       if (profile.exam_board) setExamBoard(profile.exam_board);
@@ -327,7 +336,13 @@ const CreatePracticeQuestions = () => {
       return;
     }
 
+    if (resourceMode !== "none" && !resourcePack?.items.length) {
+      toast.error("Finish preparing the resource pack or choose standalone questions.");
+      return;
+    }
+
     // Check for duplicate name (real-time already shows warning, but double-check)
+    if (generatingRef.current || nameValidator.loading) return;
     if (nameValidator.isDuplicate) {
       toast.error("Name already exists. Please choose a different name.");
       return;
@@ -419,7 +434,7 @@ const CreatePracticeQuestions = () => {
         .insert({
           user_id: user.id,
           subject_id: subjectId,
-          set_name: setName,
+          set_name: setName.trim(),
           notes: notes || null,
           subtopics: selectedSubtopics,
           question_count: questionCount,
@@ -432,10 +447,9 @@ const CreatePracticeQuestions = () => {
           status: "draft",
           extraction_status: "pending",
           // Graphs and tables are now auto-detected by AI based on context
-          include_graphs: true,
-          include_tables: true,
+          ...practiceMedia(selectedSubtopics, notes),
           // Resource pack linking
-          resource_pack_id: resourcePack?.id || null,
+          resource_pack_id: resourceMode === "none" ? null : resourcePack?.id || null,
           resource_mode: resourceMode,
           // MCQ format settings
           question_format: questionFormat,
@@ -467,9 +481,7 @@ const CreatePracticeQuestions = () => {
         {
           body: {
             setId: setData.id,
-            forceRefresh: true,
-            questionCountMin: questionRange[0],
-            questionCountMax: questionRange[1],
+            forceRefresh: freshQuestions,
           },
         }
       );
@@ -588,14 +600,6 @@ const CreatePracticeQuestions = () => {
     ? 'Multiple choice only'
     : `Mixed (${mcqCount} MCQ + ${questionCount - mcqCount} written)`;
 
-  // Clamp mcqCount when questionCount changes
-  useEffect(() => {
-    const maxMcq = Math.floor(questionCount * 0.75);
-    if (mcqCount > maxMcq) {
-      setMcqCount(Math.max(1, maxMcq));
-    }
-  }, [questionCount, mcqCount]);
-
   const formatOptions = [
     {
       id: 'written_only' as QuestionFormat,
@@ -619,7 +623,7 @@ const CreatePracticeQuestions = () => {
 
   const setupDraft = useSetupDraft({
     item: 'create-practice:' + searchParams.toString(),
-    values: { selectedProfileId, profileMaxQuestions, profileTopics, setName, notes, subjectId, subjectColor, selectedSubtopics, questionRange, difficultyMode, difficultyLevel, educationalTier, examBoard, useAIInterpretation, customEducationalTier, customExamBoard, questionFormat, mcqCount, autoExtractedTopics },
+    values: { selectedProfileId, profileMaxQuestions, profileTopics, setName, notes, subjectId, subjectColor, selectedSubtopics, questionCount, freshQuestions, difficultyMode, difficultyLevel, educationalTier, examBoard, customEducationalTier, customExamBoard, questionFormat, mcqCount, autoExtractedTopics },
     dirty: !!(setName.trim() || notes.trim() || subjectId),
     enabled: !generating,
     restore: values => {
@@ -631,12 +635,13 @@ const CreatePracticeQuestions = () => {
       setSubjectId(values.subjectId);
       setSubjectColor(values.subjectColor);
       setSelectedSubtopics(values.selectedSubtopics);
-      setQuestionRange(values.questionRange);
+      setQuestionCount(Math.max(2, Math.min(values.questionCount, 25)));
+      setFreshQuestions(values.freshQuestions === true);
       setDifficultyMode(values.difficultyMode);
       setDifficultyLevel(values.difficultyLevel);
       setEducationalTier(values.educationalTier);
       setExamBoard(values.examBoard);
-      setUseAIInterpretation(values.useAIInterpretation);
+
       setCustomEducationalTier(values.customEducationalTier);
       setCustomExamBoard(values.customExamBoard);
       setQuestionFormat(values.questionFormat);
@@ -671,6 +676,7 @@ const CreatePracticeQuestions = () => {
                 setSearchParams({});
                 setSelectedSubtopics((prev) => prev.filter((s) => s !== prefillSubtopic));
                 setSetName("");
+                nameValidator.reset();
                 if (prefillSubject) setSubjectId("");
               }}
               className="text-muted-foreground hover:text-foreground text-xs"
@@ -691,7 +697,7 @@ const CreatePracticeQuestions = () => {
           <div className="flex flex-col items-end gap-1.5">
             <Button 
               onClick={handleGenerate} 
-              disabled={generating || nameValidator.isDuplicate} 
+              disabled={generating || nameValidator.loading || nameValidator.isDuplicate}
               size="lg"
               style={{ backgroundColor: subjectColor }}
               className="hover:opacity-90"
@@ -763,7 +769,8 @@ const CreatePracticeQuestions = () => {
                     topics={profileTopics}
                     getTopicLabel={getTopicLabel}
                     questionCount={questionCount}
-                    questionLimit={profileMaxQuestions}
+                    questionLimit={null}
+                    selectedTopics={selectedSubtopics}
                     subjectColor={subjectColor}
                     onRemoveProfile={() => {
                       setSelectedProfileId(null);
@@ -772,13 +779,17 @@ const CreatePracticeQuestions = () => {
                       setSelectedSubtopics([]);
                     }}
                     onActiveTopicsChange={(activeTopics) => {
-                      setSelectedSubtopics(activeTopics);
+                      setSelectedSubtopics(current => [...activeTopics,...current.filter(t=>!profileTopics.includes(t))]);
                     }}
                   />
                 );
               })()}
 
               <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={freshQuestions} onChange={e=>setFreshQuestions(e.target.checked)} />
+                  Generate fresh questions, even if an unused quiz matches
+                </label>
                 <Label htmlFor="notes">Notes (Optional)</Label>
                 <NotesInput
                   value={notes}
@@ -792,16 +803,15 @@ const CreatePracticeQuestions = () => {
             {/* Subtopic Selector */}
             {subjectId && (
               <Card className="p-4">
+                {selectedProfileId && <p className="text-sm text-muted-foreground">These selections also update the profile topics above. Added focus terms narrow the practice within your curriculum.</p>}
                 <SubtopicSelector
                   subject={subjectId}
                   selectedSubtopics={selectedSubtopics}
                   getTopicLabel={getTopicLabel}
-                  additionalSubtopics={profileTopics.filter(topic => getTopicLabel(topic) !== topic)}
+                  additionalSubtopics={profileTopics}
                   onSubtopicsChange={setSelectedSubtopics}
                   educationalTier={effectiveEducationalTier}
                   examBoard={effectiveExamBoard}
-                  useAIInterpretation={useAIInterpretation}
-                  onAIInterpretationChange={setUseAIInterpretation}
                   autoExtractedTopics={autoExtractedTopics.length > 0 ? autoExtractedTopics : undefined}
                   detectedBoard={detectedBoard}
                   isScanning={isScanning}
@@ -867,7 +877,7 @@ const CreatePracticeQuestions = () => {
                   </div>
                   <Slider
                     min={1}
-                    max={Math.max(1, Math.floor(questionCount * 0.75))}
+                    max={Math.max(1, questionCount - 1)}
                     step={1}
                     value={[mcqCount]}
                     onValueChange={(v) => setMcqCount(v[0])}
@@ -875,7 +885,7 @@ const CreatePracticeQuestions = () => {
                   />
                   <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
                     <span>1</span>
-                    <span>{Math.floor(questionCount * 0.75)} max</span>
+                    <span>{questionCount - 1} max</span>
                   </div>
                   <p className="text-xs text-muted-foreground mt-2">
                     {mcqCount} MCQ + {questionCount - mcqCount} written = {questionCount} total
@@ -895,7 +905,7 @@ const CreatePracticeQuestions = () => {
             {/* Resource Mode Selector */}
             <ResourceModeSelector
               value={resourceMode}
-              onChange={setResourceMode}
+              onChange={mode => { if (mode !== resourceMode) setResourcePack(null); setResourceMode(mode); }}
               subjectColor={subjectColor}
             />
 
@@ -1086,30 +1096,30 @@ const CreatePracticeQuestions = () => {
                             <Info className="h-3 w-3 text-muted-foreground" />
                           </TooltipTrigger>
                           <TooltipContent>
-                            <p className="text-xs">{profileMaxQuestions ? `Limited to ${profileMaxQuestions} by profile` : 'Up to 30 questions recommended'}</p>
+                            <p className="text-xs">Choose the exact number of practice questions.</p>
                           </TooltipContent>
                         </Tooltip>
                       </TooltipProvider>
                     </div>
                     <span className="text-sm font-semibold px-2.5 py-1 rounded-md" style={{ color: subjectColor, backgroundColor: `${subjectColor}1a` }}>
-                      {questionRange[0]} – {questionRange[1]}
+                      {questionCount}
                     </span>
                   </div>
 
                   <div className="flex flex-wrap gap-1.5">
                     {[
-                      { label: 'Quick check', range: [3, 5] as [number, number] },
-                      { label: 'Short', range: [5, 8] as [number, number] },
-                      { label: 'Standard', range: [8, 12] as [number, number] },
-                      { label: 'Full', range: [12, 18] as [number, number] },
-                      { label: 'Exam', range: [18, 25] as [number, number] },
+                      { label: 'Quick check', count: 4 },
+                      { label: 'Short', count: 6 },
+                      { label: 'Standard', count: 10 },
+                      { label: 'Full', count: 15 },
+                      { label: 'Exam', count: 20 },
                     ].map((p) => {
-                      const active = questionRange[0] === p.range[0] && questionRange[1] === p.range[1];
+                      const active = questionCount === p.count;
                       return (
                         <button
                           key={p.label}
                           type="button"
-                          onClick={() => setQuestionRange(p.range)}
+                          onClick={() => setQuestionCount(p.count)}
                           className="text-xs px-2.5 py-1 rounded-md border transition-colors"
                           style={{
                             borderColor: active ? subjectColor : 'hsl(var(--border))',
@@ -1117,21 +1127,18 @@ const CreatePracticeQuestions = () => {
                             color: active ? 'hsl(var(--primary-foreground))' : 'hsl(var(--foreground))',
                           }}
                         >
-                          {p.label} ({p.range[0]}–{p.range[1]})
+                          {p.label} ({p.count})
                         </button>
                       );
                     })}
                   </div>
 
                   <Slider
-                    min={3}
-                    max={Math.max(25, profileMaxQuestions || 25)}
+                    min={2}
+                    max={25}
                     step={1}
-                    value={questionRange}
-                    onValueChange={(values) => {
-                      const [mn, mx] = values as [number, number];
-                      if (mx - mn >= 2) setQuestionRange([mn, mx]);
-                    }}
+                    value={[questionCount]}
+                    onValueChange={([count]) => setQuestionCount(count)}
                     className="w-full"
                     style={{
                       '--slider-track': 'hsl(var(--muted))',
@@ -1140,14 +1147,14 @@ const CreatePracticeQuestions = () => {
                   />
 
                   <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>3 min</span>
-                    <span>The AI will generate {questionRange[0]}–{questionRange[1]} questions</span>
-                    <span>{Math.max(25, profileMaxQuestions || 25)} max</span>
+                    <span>2 min</span>
+                    <span>Exactly {questionCount} questions</span>
+                    <span>{25} max</span>
                   </div>
 
                   {selectedProfileId && (
                     <p className="text-xs text-muted-foreground mt-1">
-                      The AI will randomly select questions from your {selectedSubtopics.length} chosen topics to fit your question limit.
+                      Questions draw from your selected topics. Extra focus terms stay within the selected curriculum.
                     </p>
                   )}
 
@@ -1251,18 +1258,15 @@ const CreatePracticeQuestions = () => {
                 <div className="flex items-center justify-between mb-2">
                   <Label className="text-sm font-medium">Questions</Label>
                   <span className="text-sm font-semibold px-2.5 py-1 rounded-md" style={{ color: subjectColor, backgroundColor: `${subjectColor}1a` }}>
-                    {questionRange[0]} – {questionRange[1]}
+                    {questionCount}
                   </span>
                 </div>
                 <Slider
-                  min={3}
+                  min={2}
                   max={25}
                   step={1}
-                  value={questionRange}
-                  onValueChange={(values) => {
-                    const [mn, mx] = values as [number, number];
-                    if (mx - mn >= 2) setQuestionRange([mn, mx]);
-                  }}
+                  value={[questionCount]}
+                    onValueChange={([count]) => setQuestionCount(count)}
                   className="w-full"
                   style={{
                     '--slider-track': '#D3D3D3',

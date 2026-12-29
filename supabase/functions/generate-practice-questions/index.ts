@@ -1,7 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { generateQuestionsInBackground } from "../_shared/practice-generation.ts";
-import { responseFormatsEnabled } from "../_shared/response-format-policy.ts";
 import { checkGenerationRateLimit } from "../_shared/rate-limiter.ts";
 
 const corsHeaders = {
@@ -52,9 +51,6 @@ serve(async (req) => {
     const body = await req.json();
     const setId = body.setId;
     const forceRefresh = body.forceRefresh === true;
-    const countMin = Number.isFinite(Number(body.questionCountMin)) ? Number(body.questionCountMin) : undefined;
-    const countMax = Number.isFinite(Number(body.questionCountMax)) ? Number(body.questionCountMax) : undefined;
-
     if (!setId) {
       return new Response(
         JSON.stringify({ error: 'Set ID is required' }),
@@ -121,24 +117,21 @@ serve(async (req) => {
       );
     }
 
-    if(responseFormatsEnabled(setData.generation_context)) {
-      if(setData.extraction_status==='completed')return new Response(JSON.stringify({success:true,status:'completed',setId}),{headers:{...corsHeaders,'Content-Type':'application/json'}});
-      const {data:existing,error}=await supabaseClient.from('practice_questions').select('id').eq('set_id',setId).limit(1);
-      if(error || existing?.length)return new Response(JSON.stringify({error:'Create a fresh quiz instead of replacing an existing interactive attempt.'}),{status:409,headers:{...corsHeaders,'Content-Type':'application/json'}});
-    }
-    // Update status to extracting immediately
-    await supabaseClient
-      .from('practice_question_sets')
-      .update({ extraction_status: 'extracting' })
-      .eq('id', setId);
-
-    // Inject forceRefresh flag into setData for background function
-    const setDataWithFlags = {
-      ...setData,
-      __force_refresh: forceRefresh,
-      __count_min: countMin,
-      __count_max: countMax,
-    };
+    // A retry cannot replace an existing quiz or its answers. The conditional
+    // update also stops simultaneous requests from starting two paid workers.
+    const reply = (status:string) => new Response(JSON.stringify({success:true,status,setId}),
+      {headers:{...corsHeaders,'Content-Type':'application/json'}});
+    if (setData.extraction_status === 'completed') return reply('completed');
+    if (setData.extraction_status === 'extracting') return reply('started');
+    const existing = await supabaseClient.from('practice_questions').select('id').eq('set_id',setId).limit(1);
+    if (existing.error || existing.data?.length) return new Response(
+      JSON.stringify({error:'Create a fresh quiz instead of replacing an existing attempt.'}),
+      {status:409,headers:{...corsHeaders,'Content-Type':'application/json'}});
+    const claim = await supabaseClient.from('practice_question_sets').update({extraction_status:'extracting'})
+      .eq('id',setId).eq('user_id',userId).in('extraction_status',['pending','failed']).select('id').maybeSingle();
+    if (claim.error) throw claim.error;
+    if (!claim.data) return reply('started');
+    const setDataWithFlags = {...setData, __force_refresh:forceRefresh};
 
     // Start background generation using EdgeRuntime.waitUntil
     // This ensures the work completes even after the response is sent

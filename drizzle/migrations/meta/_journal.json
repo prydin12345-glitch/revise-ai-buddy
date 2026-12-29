@@ -141,6 +141,13 @@
       "when": 1798471533725,
       "tag": "0019_frozen_exam_marking",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798568694822,
+      "tag": "0020_practice_quiz_cleanup",
+      "breakpoints": true
     }
   ]
 }

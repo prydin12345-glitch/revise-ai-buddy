@@ -177,7 +177,12 @@ export async function practice(name:string,cached=false,invalid=false,paper:'pap
     {question_number:'2',question_text:invalid?'The investigator measured reaction times.':'Explain how to investigate osmosis fairly.',question_type:'extended',marks:6,
       subtopic:'Cells',difficulty_level:'medium',expected_answer:'Repeat measurements to reduce random error.',mark_scheme:pointScheme}];
   if(paper==='paper_2'||paper==='paper_3'){set.subtopics=['Photosynthesis'];for(const q of questions)q.subtopic='Photosynthesis';if(!invalid)questions[1].question_text='Explain the role of reduced NADP in the Calvin cycle.';}
-  if(custom)set.subtopics=custom.topics;
+  if(custom){
+    set.subtopics=custom.topics;
+    set.question_count=questions.length;
+    set.mcq_count=questions.filter((q:any)=>q.question_type==='mcq').length;
+    set.question_format=set.mcq_count===0?'written_only':set.mcq_count===questions.length?'mcq_only':'mixed';
+  }
   const cachedRows=custom?custom.questions:[{...questions[0],id:'old1',options:['Random sampling','Largest only','Nearest only','One sample'],correct_answer:'A'},
     {...questions[1],id:'old2',correct_answer:pointScheme}];
   const calls:any[]=[],writes:any[]=[],reads:any[]=[],errors:any[]=[];
@@ -199,7 +204,13 @@ export async function practice(name:string,cached=false,invalid=false,paper:'pap
       if(op!=='select'){writes.push({table,op,value});if(table==='practice_question_sets'&&op==='update')Object.assign(set,value);}
       if(table==='user_preferences')data={curriculum_region:'uk'};
       if(table==='student_cache_slots')data=null;
-      if(table==='question_generation_cache'){reads.push(filters);data=cached?{questions:cachedRows,hit_count:0,subject:'Biology',exam_board:snapshot.exam_board,educational_level:'level3'}:null;}
+      if(table==='subject_exam_profiles')data={updated_at:'rev'};
+      if(table==='question_generation_cache' && op==='select'){
+        reads.push(filters);data=cached?{id:'entry',questions:{source:'unused'}}:null;
+      }
+      if(table==='question_generation_cache' && op==='delete')data={id:filters.id};
+      if(table==='practice_question_sets' && filters.id==='unused' && op==='select')
+        data={id:'unused',user_id:'owner',profile_id:'profile',extraction_status:'completed',practice_questions:cachedRows,practice_set_progress:[],practice_question_answers:[]};
       return Promise.resolve({data,error:null}).then(resolve,reject);
     };return q;
   }};

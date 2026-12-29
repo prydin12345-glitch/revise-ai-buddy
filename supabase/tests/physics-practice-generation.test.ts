@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
+import { practiceCacheKey } from '../functions/_shared/practice-cache';
 import { buildCacheKey } from '../functions/_shared/cache-utils';
 import { PHYSICS_CACHE_VERSION } from '../functions/_shared/physics-generation-policy';
 
@@ -51,7 +52,7 @@ type Options = {
   };
 };
 const endpoints = ['generate-practice-questions', 'get-practice-questions'] as const;
-async function practice(endpoint: string, options: Options = {}) {
+function physicsSet(options:Options={}) {
   const context = { context_version: 2, resolved_by: 'server', profile_id: 'profile', subject_name: 'Physics', exam_board: 'AQA', educational_tier: 'A-level', assessment_tier: 'not_tiered',
     course_id: 'physics-fixture', paper_id: 'paper_2', component_code: null, paper_contract: null,
     ...(options.legacy ? {} : { physics_generation_version: 1 }),
@@ -59,6 +60,11 @@ async function practice(endpoint: string, options: Options = {}) {
   const set: any = { id: 'set', user_id: options.request?.ownerId ?? 'owner', profile_id: 'profile', subject_id: 'Physics', exam_board: 'AQA', educational_tier: 'A-level', generation_context: context,
     ...(options.request?.interactive === 'completed' ? { extraction_status: 'completed' } : {}),
     question_count: 1, question_format: 'written_only', difficulty_level: 'mixed', subtopics: ['Physics'], notes: '' };
+  return set;
+}
+async function practice(endpoint: string, options: Options = {}) {
+  const set = physicsSet(options);
+  const context = set.generation_context;
   const calls: any[] = [], writes: any[] = [], reads: any[] = [], errors: any[] = [], quotaCalls: any[] = [], claimsCalls: string[] = [], backgroundTasks: Promise<void>[] = [], serveHandlers: any[] = [], aiUrls: string[] = [];
   const creditEvents: any[] = [];
   const client = {
@@ -84,12 +90,15 @@ async function practice(endpoint: string, options: Options = {}) {
       let data: any = [];
       if (op !== 'select') { writes.push({ table, op, value: structuredClone(value) }); if (table === 'practice_question_sets' && op === 'update') Object.assign(set, value); }
       if (table === 'user_preferences') data = { curriculum_region: 'england' };
-      if (table === 'student_cache_slots') data = null;
-      if (table === 'practice_question_sets' && op === 'select') data = set;
+      if (table === 'subject_exam_profiles') data = {updated_at:'rev'};
+      if (table === 'question_generation_cache' && op==='delete') data={id:filters.id};
+      if (table === 'practice_question_sets' && op==='update') data={id:'set'};
+      if (table === 'practice_question_sets' && op === 'select') data = filters.id==='unused'?
+        {id:'unused',user_id:'owner',profile_id:'profile',extraction_status:'completed',practice_questions:options.cached?.questions,practice_set_progress:[],practice_question_answers:[]}:set;
       if (table === 'practice_questions' && op === 'select' && options.request?.interactive === 'existing') data = [{ id: 'already-saved' }];
       if (table === 'question_generation_cache' && op === 'select') {
         reads.push({ ...filters });
-        data = options.cached?.key === filters.cache_key ? { questions: options.cached.questions, hit_count: 0, subject: 'Physics', exam_board: 'AQA', educational_level: 'A-level' } : null;
+        data = options.cached?.key === filters.cache_key ? { id:'entry',questions:{source:'unused'} } : null;
       }
       return Promise.resolve({ data, error: null }).then(resolve, reject);
     }; return q;
@@ -176,11 +185,11 @@ describe.each(endpoints)('%s actual Physics practice background generation', end
   });
   it.each(['figure', 'answer'] as const)('checks the actual post-processed %s before persistence', async corruptAfterValidation => {
     const result = await generate({ corruptAfterValidation });
-    expect(result.calls).toHaveLength(1); expect(result.set.extraction_status).toBe('failed'); expect(result.rows).toBeUndefined();
+    expect(result.calls).toHaveLength(3); expect(result.set.extraction_status).toBe('failed'); expect(result.rows).toBeUndefined();
     expect(result.set.extraction_error).toMatch(/invalid_resource|unverified_calculation/);
   });
   it('queries the Physics cache version so an old unmarked cache entry is excluded', async () => {
-    const oldKey = await buildCacheKey(cacheParams), newKey = await buildCacheKey({ ...cacheParams, resourceVersion: PHYSICS_CACHE_VERSION });
+    const oldKey = await buildCacheKey(cacheParams), newKey = await practiceCacheKey({ ...cacheParams, resourceVersion: PHYSICS_CACHE_VERSION },'owner',physicsSet(),'england','rev');
     const legacyQuestion = { ...base, question_text: 'State the unit of force.', correct_answer: 'N' };
     const result = await generate({ cached: { key: oldKey!, questions: [legacyQuestion] } });
     expect(result.set.extraction_status).toBe('completed'); expect(result.calls).toHaveLength(1);
@@ -188,7 +197,7 @@ describe.each(endpoints)('%s actual Physics practice background generation', end
     expect(result.rows[0].diagram_config).toEqual(sentinel);
   });
   it.each(['missing-figure', 'wrong-calculation', 'malformed-calculation'] as const)('validates a cached %s before accepting its stored contract', async kind => {
-    const newKey = await buildCacheKey({ ...cacheParams, resourceVersion: PHYSICS_CACHE_VERSION });
+    const newKey = await practiceCacheKey({ ...cacheParams, resourceVersion: PHYSICS_CACHE_VERSION },'owner',physicsSet(),'england','rev');
     const invalid: any = numerical();
     if (kind === 'missing-figure') delete invalid.diagram_config;
     else if (kind === 'wrong-calculation') invalid.correct_answer.answer = '30.0 W';
@@ -199,7 +208,7 @@ describe.each(endpoints)('%s actual Physics practice background generation', end
     expect(JSON.parse(result.rows[0].correct_answer).answer).toBe('24.0 W');
   });
   it('preserves a verified cached figure and private numerical envelope without generating again', async () => {
-    const newKey = await buildCacheKey({ ...cacheParams, resourceVersion: PHYSICS_CACHE_VERSION });
+    const newKey = await practiceCacheKey({ ...cacheParams, resourceVersion: PHYSICS_CACHE_VERSION },'owner',physicsSet(),'england','rev');
     const question = numerical(), cached = { ...question, correct_answer: JSON.stringify(question.correct_answer) };
     const result = await generate({ cached: { key: newKey!, questions: [cached] } });
     expect(result.calls).toHaveLength(0); expect(result.set.extraction_status).toBe('completed');
@@ -270,17 +279,18 @@ describe.each(endpoints)('%s actual HTTP boundary', endpoint => {
     expect(result.rows[0].diagram_config).toEqual(sentinel);
     expect(JSON.parse(result.rows[0].correct_answer).answer).toBe('24.0 W');
   });
-  it('passes refresh and question-count flags into the shared generator', async () => {
-    const newKey = await buildCacheKey({ ...cacheParams, resourceVersion: PHYSICS_CACHE_VERSION });
+  it('bypasses reuse on demand and retains the saved count despite legacy range flags', async () => {
+    const newKey = await practiceCacheKey({ ...cacheParams, resourceVersion: PHYSICS_CACHE_VERSION },'owner',physicsSet(),'england','rev');
     const question = numerical();
-    const result = await request({ body: { setId: 'set', forceRefresh: true, questionCountMin: 1, questionCountMax: 1 } }, {
+    const result = await request({ body: { setId: 'set', forceRefresh: true, questionCountMin: 4, questionCountMax: 6 } }, {
       cached: { key: newKey!, questions: [{ ...question, correct_answer: JSON.stringify(question.correct_answer) }] },
     });
     expect(result.response?.status).toBe(200); expect(result.backgroundTasks).toHaveLength(2); // one generation and one provider receipt
     expect(result.writes.filter(w => w.table === "provider_call_usage")).toHaveLength(1);
     expect(result.creditEvents.map(e => e.p_status)).toEqual(["reserved", "charged"]); expect(result.quotaCalls).toHaveLength(1);
     expect(result.reads).toHaveLength(0); expect(result.calls).toHaveLength(1);
-    expect(result.calls[0].messages.map((message: any) => message.content).join('\n')).toContain('Generate between 1 and 1 practice questions');
+    expect(result.calls[0].tools[0].function.description).toContain("exactly 1");
+    expect(result.calls[0].messages[1].content).toContain('one standalone item per number: ["1"]');
     expect(result.writes.some(write => write.table === 'practice_question_sets' && write.value.question_count === 1)).toBe(true);
   });
   it.each(['completed', 'existing'] as const)('preserves the %s interactive-attempt guard', async interactive => {

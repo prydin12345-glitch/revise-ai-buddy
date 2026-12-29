@@ -4,7 +4,7 @@ import {extract,boundaryHandler,practice} from './wjec-pipeline-runtime';
 import {wjecFixture,wjecSnapshot} from './wjec-fixtures';
 import {fixtureScheme} from './aqa-paper2-fixtures';
 import {biologyPracticeCacheVersion} from '../functions/_shared/biology-practice';
-import {buildCacheKey} from '../functions/_shared/cache-utils';
+import {practiceCacheKey} from '../functions/_shared/practice-cache';
 
 describe.each(['unit_1','unit_2'] as const)('real WJEC %s extraction',paper=>{
   describe.each(['foundation','higher'] as const)('%s',tier=>{
@@ -95,8 +95,8 @@ describe.each(['generate-practice-questions','get-practice-questions'])('%s WJEC
       const r=await practice(paper,name,'foundation',true);
       expect(r.set.extraction_status).toBe('completed');expect(r.calls).toHaveLength(0);
       const c=wjecSnapshot(paper);
-      const key=await buildCacheKey({subject:'Biology',examBoard:'WJEC',educationalLevel:'GCSE',assessmentTier:'foundation',courseId:c.course_id,
-        paperId:paper,presetVersion:1,resourceVersion:biologyPracticeCacheVersion(c),topics:[paper==='unit_1'?'1.1 Cells and movement across membranes':'2.1 Classification and biodiversity'],difficulty:'mixed',questionFormat:'mixed',questionCount:2});
+      const key=await practiceCacheKey({subject:'Biology',examBoard:'WJEC',educationalLevel:'GCSE',assessmentTier:'foundation',courseId:c.course_id,
+        paperId:paper,presetVersion:1,resourceVersion:biologyPracticeCacheVersion(c),topics:[paper==='unit_1'?'1.1 Cells and movement across membranes':'2.1 Classification and biodiversity'],difficulty:'mixed',questionFormat:'mixed',questionCount:2},'owner',r.set,'wales','rev');
       expect(r.reads[0].cache_key).toBe(key);
       const rows=r.writes.find(w=>w.table==='practice_questions'&&w.op==='insert').value;
       expect(rows[0].correct_answer).toBe('A');expect(rows[0].options[0]).toBe('Random sampling');expect(rows[0]).not.toHaveProperty('id');

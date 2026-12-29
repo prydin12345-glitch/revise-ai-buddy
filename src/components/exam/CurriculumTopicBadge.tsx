@@ -11,6 +11,7 @@ import { toast } from "sonner";
 interface CurriculumTopicBadgeProps {
   profileName: string;
   topics: string[];
+  selectedTopics?: readonly string[];
   /** Presentation only; topic toggles always return the original strings. */
   getTopicLabel?: (topic: string) => string;
   questionCount: number;
@@ -42,6 +43,7 @@ export const CurriculumTopicBadge = ({
   subjectColor,
   onRemoveProfile,
   onActiveTopicsChange,
+  selectedTopics,
   onSessionQuestionCountChange,
   onSessionTimeLimitChange,
   profileEducationalTier,
@@ -50,7 +52,7 @@ export const CurriculumTopicBadge = ({
   onSessionEducationalTierChange,
 }: CurriculumTopicBadgeProps) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [deselectedTopics, setDeselectedTopics] = useState<Set<string>>(new Set());
+  const [excluded, setDeselectedTopics] = useState<Set<string>>(new Set());
   const [sessionQuestionOverride, setSessionQuestionOverride] = useState<number | null>(null);
   // What is being typed. The timer itself lives on the page.
   const [timeText, setTimeText] = useState<string | null>(null);
@@ -58,23 +60,20 @@ export const CurriculumTopicBadge = ({
   // Show the "session only" reminder once per edit episode, not on every tick.
   const sessionToastShownRef = useRef(false);
 
+  const deselectedTopics = selectedTopics ? new Set(topics.filter(t => !selectedTopics.includes(t))) : excluded;
   const activeTopics = topics.filter((t) => !deselectedTopics.has(t));
   const timeChanged = !!onSessionTimeLimitChange && timeLimit !== (profileTimeLimit ?? null);
   const hasSessionOverrides = deselectedTopics.size > 0 || sessionQuestionOverride !== null || timeChanged;
 
   const toggleTopic = (topic: string) => {
-    setDeselectedTopics((prev) => {
-      const next = new Set(prev);
-      if (next.has(topic)) {
-        next.delete(topic);
-      } else {
-        if (activeTopics.length <= 1) return prev;
-        next.add(topic);
-      }
-      const newActive = topics.filter((t) => !next.has(t));
-      onActiveTopicsChange?.(newActive);
-      return next;
-    });
+    const next = new Set(deselectedTopics);
+    if (next.has(topic)) next.delete(topic);
+    else {
+      if (activeTopics.length <= 1) return;
+      next.add(topic);
+    }
+    if (!selectedTopics) setDeselectedTopics(next);
+    onActiveTopicsChange?.(topics.filter(t => !next.has(t)));
   };
 
   // One quiet reminder per editing episode (reset when the popover reopens).
@@ -119,7 +118,7 @@ export const CurriculumTopicBadge = ({
 
         <div className="ml-auto flex items-center gap-2">
           {/* Session overrides — quiet icon button + popover (logic unchanged) */}
-          <Popover open={showSessionPopover} onOpenChange={(open) => { setShowSessionPopover(open); if (open) sessionToastShownRef.current = false; }}>
+          {!selectedTopics && <Popover open={showSessionPopover} onOpenChange={(open) => { setShowSessionPopover(open); if (open) sessionToastShownRef.current = false; }}>
             <PopoverTrigger asChild>
               <button
                 className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-md border transition-colors hover:bg-muted/50"
@@ -204,7 +203,7 @@ export const CurriculumTopicBadge = ({
                 </Button>
               )}
             </PopoverContent>
-          </Popover>
+          </Popover>}
 
           <button
             className="text-xs text-muted-foreground hover:text-destructive transition-colors shrink-0"
@@ -219,7 +218,7 @@ export const CurriculumTopicBadge = ({
       <div className="px-4 py-3.5 space-y-3">
         <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <Shuffle className="h-3 w-3 shrink-0" />
-          The AI picks from these {activeTopics.length} topic{activeTopics.length !== 1 ? "s" : ""} to fill your {effectiveQuestionCount}-question paper. Tap a topic to exclude it.
+          The AI picks from these {activeTopics.length} topic{activeTopics.length !== 1 ? "s" : ""} to fill your {effectiveQuestionCount}-question {selectedTopics ? 'quiz' : 'paper'}. Tap a topic to exclude it.
         </div>
 
         <div className="flex flex-wrap gap-1.5">

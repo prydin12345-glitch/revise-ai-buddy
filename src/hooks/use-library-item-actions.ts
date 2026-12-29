@@ -1,3 +1,5 @@
+import { cleanupDeletedFiles } from "@/lib/cleanup-deleted-files";
+import { practiceRecoveryKey } from "@/lib/setup-draft";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -34,6 +36,15 @@ export function useLibraryItemActions(kind: LibraryKind) {
       if (error) throw error;
       if (data?.id !== item.id) throw new Error("The item was not changed. It may no longer exist or you may not have access.");
       if (latestStore.current !== store) return false;
+      if (kind === "quiz" && action === "delete") {
+        const prefix = practiceRecoveryKey(user.id, item.id, "");
+        try {
+          for (const key of Object.keys(sessionStorage)) {
+            if (key.startsWith(prefix) || key === `practice_protractor_${item.id}`) sessionStorage.removeItem(key);
+          }
+        } catch { /* Session storage is optional. */ }
+        void cleanupDeletedFiles();
+      }
       await refreshLibraryItemCaches(store, queryClient, kind, item.id, action === "delete" ? undefined : status);
       if (latestStore.current !== store) return false;
       toast({ title: action === "delete" ? "Deleted" : status === "archived" ? "Archived" : "Restored", description: `“${item.title}” ${action === "delete" ? "was deleted." : status === "archived" ? "is in your archive." : "is back in your library."}` });
