@@ -109,6 +109,7 @@ import { ReviewBooklet } from "@/components/exam/QuestionSources";
 import { DrawingScores, ExamSubmissionReview, MarkingMethodPicker, type FrozenDrawing } from "@/components/exam/ExamSubmissionReview";
 import { FrozenAnswer } from "@/components/exam/FrozenAnswer";
 import { ExamQuestionStrip } from "@/components/exam/ExamQuestionStrip";
+import { ExamClock } from "@/components/exam/ExamClock";
 import { awaitsFinalAnswer, examColourStyle, type PartState } from "@/lib/exam-presentation";
 import "@/styles/exam-paper.css";
 
@@ -497,13 +498,11 @@ const ExamInProgress = () => {
     }
   }, [isReadOnly, loading, timerEnabled, isSubmitting, timerNeedsReinit]);
 
-  // An untimed exam has no countdown, so its clock counts up. Display only:
-  // nothing is saved, and it can never end or submit the exam.
+  // With no time limit there is no countdown to update the clock, so count up.
+  // Display only: nothing is saved, and it can never end or submit the exam.
   useEffect(() => {
     if (isReadOnly || loading || isSubmitting || timerEnabled) return;
-    const tick = () => setTimeElapsed(Math.floor((Date.now() - startTime.current) / 1000));
-    tick();
-    const interval = setInterval(tick, 1000);
+    const interval = setInterval(() => setTimeElapsed(Math.floor((Date.now() - startTime.current) / 1000)), 1000);
     return () => clearInterval(interval);
   }, [isReadOnly, loading, timerEnabled, isSubmitting]);
 
@@ -1638,17 +1637,8 @@ const ExamInProgress = () => {
           )}
           <h1 className={`truncate font-bold ${sitting ? 'sr-only sm:not-sr-only sm:truncate' : ''}`}>{examName || 'Exam in Progress'}</h1>
 
-          {timerEnabled ? (
-            <div className="exam-bar-timer" data-urgent={timeRemaining <= 60 ? 'final' : timeRemaining < 300 ? 'soon' : undefined}>
-              {browsing && <span className="hidden text-sm font-medium sm:inline">Time left</span>}
-              <span>{formatTime(timeRemaining)}</span>
-              {timeRemaining <= 60 && <span className="hidden text-xs font-bold sm:inline">Final minute</span>}
-            </div>
-          ) : !isReadOnly && (
-            <div className="exam-bar-timer">
-              <span className="hidden text-sm font-medium sm:inline">Time spent</span>
-              <span>{formatTime(timeElapsed)}</span>
-            </div>
+          {(timerEnabled || !isReadOnly) && (
+            <ExamClock remaining={timerEnabled ? timeRemaining : null} elapsed={timeElapsed} format={formatTime} />
           )}
 
           {/* Auto-save status, for screen readers */}
