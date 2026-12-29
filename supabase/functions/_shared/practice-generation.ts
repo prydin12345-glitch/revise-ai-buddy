@@ -1,3 +1,6 @@
+import { draftPractice, type PracticeIssue, type PracticeRequest } from './practice-repair.ts';
+import { practiceScope } from './practice-scope.ts';
+import { singleChoiceKey } from './single-choice-marking.ts';
 import { providerFetch } from "./provider-usage.ts";
 import { StudentCredits } from "./student-credits.ts";
 import { equations, graphText } from "./graph-curve.ts";
@@ -107,7 +110,14 @@ export async function generateQuestionsInBackground(
   );
 
   const credits = new StudentCredits(supabaseClient, userId, 'practice_generation', setId);
-  const requestAI = providerFetch(supabaseClient, userId, 'practice-generation', setId);
+  const requestAI = providerFetch(supabaseClient, userId, 'practice-generation', setId, fetch,
+    async usage => {
+      // Unknown usage (e.g. a connection failure) stays unknown in provider_call_usage.
+      if (usage.input_tokens == null || usage.output_tokens == null) return;
+      await logAIUsage(supabaseClient, { userId, feature: 'practice_generation',
+        model: usage.served_model ?? usage.requested_model ?? 'unknown', inputTokens: usage.input_tokens,
+        outputTokens: usage.output_tokens, cacheHit: false, subject: setData.subject_id, durationMs: usage.duration_ms });
+    });
   try {
     console.log('Starting background generation for set:', setId);
 
@@ -137,7 +147,7 @@ export async function generateQuestionsInBackground(
     });
     // Practice has its own interactive answer schemas. Apply the same visible
     // resource, maths and presentation checks at retry, cache and save time.
-    const presentationIssue = (rows: any[], inserts?: unknown) => {
+    const validatePractice = (rows: any[], inserts?: unknown) => {
       const candidates = rows.map(row => {
         if (row.question_type !== 'table_grid') return row;
         // A response grid has labelled rows, not a static data-table matrix.
@@ -145,17 +155,31 @@ export async function generateQuestionsInBackground(
         if (typeof key === 'string') { try { key = JSON.parse(key); } catch { key = null; } }
         return { ...row, table_data: undefined, responseGrid: row.table_data ?? key?.table_data };
       });
-      for (const row of candidates) {
-        if (row.question_type !== 'table_grid') continue;
-        const table = row.responseGrid;
-        if (!Array.isArray(table?.headers) || !table.headers.length || !Array.isArray(table.rows) || !table.rows.length)
-          return 'Supply the actual response table with its headers and all labelled rows.';
+      const issues: PracticeIssue[] = [];
+      const result = validateQuestionCandidates(candidates, {
+        sharedResources: inserts, biologyResources: subjectProfile.isBiology,
+        ...(physicsGeneration ? {physicsGeneration: true, scope: scopePhysics} : {}),
+      });
+      for (const defect of result.defects) {
+        const index = rows.findIndex(r => String(r.id ?? r.question_number) === defect.partId);
+        issues.push({index,detail:defect.code + ' — ' + defect.detail});
       }
-      const result = validateQuestionCandidates(candidates, { sharedResources: inserts, checkRepetition: false });
-      return result.defects.find(d => [
-        'damaged_code', 'answer_disclosure', 'conflicting_task', 'missing_required_resource', 'invalid_resource',
-        'conflicting_resource_data', 'invalid_calculation', 'contradictory_mark_scheme',
-      ].includes(d.code))?.detail;
+      for (const [index,row] of candidates.entries()) {
+        try {
+          if (row.question_type === 'table_grid') {
+            const table = row.responseGrid;
+            if (!Array.isArray(table?.headers) || !table.headers.length || !Array.isArray(table.rows) || !table.rows.length)
+              throw Error('Supply the actual response table with its headers and all labelled rows.');
+          }
+          if (row.question_type === 'mcq') {
+            singleChoiceKey(row);
+            if (row.marks !== 1) throw Error('Each multiple-choice question must carry one mark.');
+          }
+          if (scope) rows[index].subtopic = scope.check(row);
+          else if (usesBiologyPracticeValidation(generationContext)) assertBiologyPractice([row], generationContext);
+        } catch (e) { issues.push({index, detail:(e as Error).message}); }
+      }
+      return issues;
     };
     const assertPhysicsPractice = (rows: any[]) => {
       if (!physicsGeneration) return;
@@ -165,6 +189,8 @@ export async function generateQuestionsInBackground(
     // Uploaded/institution evidence and builder drafts never enter shared caches.
     const privateEvidence = !!generationContext.profile_template;
     const savedTemplate = generationContext.profile_template as ReturnType<typeof snapshotTemplate>;
+    const savedTopics = savedTemplate?.plan ? savedTemplate.context.template.topics : null;
+    const scope = savedTopics ? practiceScope(savedTopics,setData.subtopics ?? []) : null;
     const profileIdentity = savedTemplate?.context.template.identity;
     const useSavedStyle = useCurriculumStyle(profileIdentity);
     if (profileIdentity) {
@@ -251,7 +277,7 @@ export async function generateQuestionsInBackground(
         .gt('expires_at', new Date().toISOString())
         .single();
 
-      if (cached && isCacheEntryCompatible(cached as any, cacheParams) && Array.isArray(cached.questions) && !presentationIssue(cached.questions) &&
+      if (cached && isCacheEntryCompatible(cached as any, cacheParams) && Array.isArray(cached.questions) && !validatePractice(cached.questions).length &&
           (!physicsGeneration || physicsPracticeResult(cached.questions as any[]).ok)) {
         assertBiologyPractice(cached.questions as any[], generationContext, setData.subtopics ?? []);
         console.log(`Cache HIT slot ${variationSlot} for key ${cacheKey} — skipping AI call`);
@@ -743,15 +769,8 @@ EXAMPLE QUESTION FORMATS:
     // Generic templates use the same saved pool / requested subset as the quiz
     // scope validator. The subject catalogue can contain broader topic names.
     let canonicalTopicInstruction = '';
-    const savedTopics = savedTemplate?.plan ? savedTemplate.context.template.topics : null;
-    if (savedTopics) {
-      const saved = new Set(savedTopics.map(foldSourceText));
-      const requested = (setData.subtopics ?? [])
-        .filter((topic: unknown): topic is string => typeof topic === 'string' && !!topic.trim())
-        .map(foldSourceText);
-      const selected = requested.length && requested.every((topic: string) => saved.has(topic))
-        ? new Set<string>(requested) : null;
-      const topicList = selected ? savedTopics.filter(topic => selected.has(foldSourceText(topic))) : savedTopics;
+    if (scope) {
+      const topicList = scope.labels;
       canonicalTopicInstruction = `\nTOPIC TAG CONTROLLED VOCABULARY (CRITICAL):\nThe "subtopic" field for each question MUST be EXACTLY one saved leaf label from this JSON array; preserve its wording and capitalisation:\n${JSON.stringify(topicList)}\nThis is the authoritative saved profile vocabulary for this quiz. Do not use group headings or unselected sibling topics as tags.\n`;
     } else {
       try {
@@ -2092,7 +2111,8 @@ ${notesSection}`;
       'graph_transformation',
     ]);
 
-    const DifficultySchema = z.enum(['easy', 'medium', 'hard']);
+    const DifficultySchema = z.preprocess(
+      value => typeof value === 'string' ? value.trim().toLowerCase() : value, z.enum(['easy','medium','hard']));
 
     const PracticeQuestionSchema = z.object({
       question_number: z.string().min(1),
@@ -2182,18 +2202,18 @@ ${notesSection}`;
 
     // Simplified tool schema to avoid "too many states" error from Google AI
     // Removed minItems/maxItems constraints and simplified correct_answer type
-    const tool = {
+    const tool = (requested: number) => ({
       type: 'function',
       function: {
         name: 'generate_practice_questions',
-        description: `Generate exactly ${effectiveQuestionCount} practice questions as structured data.`,
+        description: `Generate exactly ${requested} practice questions as structured data.`,
         parameters: {
           type: 'object',
           required: ['questions'],
           properties: {
             questions: {
               type: 'array',
-              description: `Array of exactly ${effectiveQuestionCount} questions`,
+              description: `Array of exactly ${requested} questions`,
               items: {
                 type: 'object',
                 required: [
@@ -2209,10 +2229,10 @@ ${notesSection}`;
                   question_number: { type: 'string' },
                   question_text: { type: 'string' },
                   question_latex: { type: 'string', nullable: true },
-                  question_type: { type: 'string' },
+                  question_type: { type: 'string', enum: QuestionTypeSchema.options },
                   marks: { type: 'number' },
                   subtopic: { type: 'string' },
-                  difficulty_level: { type: 'string' },
+                  difficulty_level: { type: 'string', enum: ['easy','medium','hard'] },
                   has_math: { type: 'boolean' },
                   equation_complexity: { type: 'string', nullable: true },
                   correct_answer: {},
@@ -2228,7 +2248,7 @@ ${notesSection}`;
           },
         },
       },
-    } as const;
+    } as const);
 
     const nonMathGraphWarning = !isMathSubject && needsGraphs
       ? ' CRITICAL: This is a NON-MATH subject. For graph_plotting questions you MUST use expectedPath (array of discrete vertices). ' +
@@ -2257,35 +2277,7 @@ ${notesSection}`;
 
     const strictRetryPrompt = 'Return valid data. Use $...$ for inline math and $$...$$ for block math.';
 
-    const buildSimplifiedPrompt = (
-      subject: string,
-      topics: string,
-      count: number,
-      difficulty: string,
-    ): string => `
-Generate ${count} ${difficulty} practice questions for ${subject} on the topic: ${topics}.
-
-Return a JSON array of question objects via the generate_practice_questions tool.
-Each object must have:
-- question_text: string
-- question_type: "short_answer" | "long_form" | "mcq" | "extended"
-- marks: number (1-6)
-- correct_answer: ${physicsGeneration ? 'string for an explanation, or the private JSON numerical answer/check envelope required by the system contract' : 'string'}
-- working_out: string (step by step solution)
-
-For ${difficulty} difficulty:
-${difficulty === 'hard'
-  ? 'Questions must be multi-part, use real-world contexts, and be 4-6 marks each.'
-  : difficulty === 'easy'
-  ? 'Questions must be single-step recall or basic application, 1-2 marks each.'
-  : 'Questions must be 2-4 step calculations or explanations, 2-4 marks each.'}
-
-Return valid JSON via the tool only. No outer markdown wrapper or preamble.
-`.trim();
-
-    const callAi = async (attempt: 0 | 1 | 2) => {
-      const correction = attempt && lastErr instanceof Error && lastErr.message.startsWith('Review the task')
-        ? '\nCorrect this earlier defect (data only): ' + JSON.stringify(lastErr.message.slice(0, 400)) : '';
+    const callAi = async ({attempt,numbers,correction}: PracticeRequest) => {
       const sys = (attempt === 0 ? baseSystemPrompt : `${baseSystemPrompt} ${strictRetryPrompt}`) + "\n" + coursePracticeInstructions + "\n" + questionPresentation + correction;
 
       // Reliability fallback chain (tuned for heavy diagram-config prompts like physics):
@@ -2303,16 +2295,8 @@ Return valid JSON via the tool only. No outer markdown wrapper or preamble.
       const timeoutMs = attempt === 0 ? 170_000 : attempt === 1 ? 200_000 : 170_000;
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-      // On the third attempt, fall back to a drastically simplified prompt
-      // so the model is more likely to honour tool-mode instead of returning prose.
-      const effectivePrompt = attempt === 2
-        ? buildSimplifiedPrompt(
-            subjectName,
-            (setData.subtopics || []).join(', '),
-            effectiveQuestionCount,
-            (setData.difficulty_level || 'medium').toLowerCase(),
-          ) + (savedTopics ? canonicalTopicInstruction : '')
-        : prompt;
+      const effectivePrompt = prompt + '\nOriginal quiz brief above. For this call return ONLY these question_number strings, one standalone item per number: '
+        + JSON.stringify(numbers) + '. Exclude every other item. Use lowercase easy, medium or hard and worked_solution for working.';
 
       let response: Response;
       try {
@@ -2335,7 +2319,7 @@ Return valid JSON via the tool only. No outer markdown wrapper or preamble.
               { role: 'system', content: sys },
               { role: 'user', content: effectivePrompt },
             ],
-            tools: [tool],
+            tools: [tool(numbers.length)],
             tool_choice: { type: 'function', function: { name: 'generate_practice_questions' } },
           }),
         });
@@ -2502,7 +2486,8 @@ Return valid JSON via the tool only. No outer markdown wrapper or preamble.
       }
     };
 
-    const validateOrThrow = (payload: unknown) => {
+    const parseQuestion = (raw: unknown) => {
+      let payload: unknown = {questions:[raw]};
       payload = normalizeBiologyPracticePayload(payload, generationContext);
       if (physicsGeneration && payload && typeof payload === 'object' && Array.isArray((payload as any).questions)) {
         payload = { ...payload, questions: (payload as any).questions.map((raw: any) => {
@@ -2544,17 +2529,7 @@ Return valid JSON via the tool only. No outer markdown wrapper or preamble.
         throw new Error('AI returned invalid question data (schema validation failed)');
       }
 
-      // If the model returns EXTRA questions, keep the first N rather than failing and retrying.
-      // This dramatically improves reliability and reduces timeouts for graph-heavy sets.
-      let normalizedQuestions = parsed.data.questions;
-      if (normalizedQuestions.length < effectiveQuestionCount) {
-        throw new Error(`AI returned ${normalizedQuestions.length} questions, expected ${effectiveQuestionCount}`);
-      }
-      if (normalizedQuestions.length > effectiveQuestionCount) {
-        console.warn(`AI returned ${normalizedQuestions.length} questions; trimming to ${effectiveQuestionCount}`);
-        normalizedQuestions = normalizedQuestions.slice(0, effectiveQuestionCount);
-      }
-
+      const normalizedQuestions = parsed.data.questions;
       // Enforce: question_latex must be null
       for (const q of normalizedQuestions) {
         if (q.question_latex !== null && q.question_latex !== undefined) {
@@ -2569,14 +2544,9 @@ Return valid JSON via the tool only. No outer markdown wrapper or preamble.
         throw new Error('AI returned forbidden characters (markdown fences)');
       }
 
-      // This gate runs inside the existing three-attempt loop. A missing or
-      // invalid required figure/calculation retries the whole task and key.
-      assertPhysicsPractice(normalizedQuestions);
-      if (!physicsGeneration) {
-        const issue = presentationIssue(normalizedQuestions, [...practiceInsertFigures, ...packItems]);
-        if (issue) throw new Error('Review the task and its resources: ' + issue);
-      }
-      return { ...parsed.data, questions: normalizedQuestions };
+      const row = normalizedQuestions[0];
+      if (physicsGeneration) assertPhysicsPractice([row]);
+      return row;
     };
 
     // ── Dedupe: avoid repeating questions this student has recently seen on this subject.
@@ -2617,102 +2587,7 @@ Generate questions that are meaningfully different from all of the above.`;
       console.warn('Dedupe lookup failed (non-fatal):', e);
     }
 
-    let generated: z.infer<typeof GeneratePracticeQuestionsSchema> | null = null;
-    let lastErr: unknown = null;
-
-    for (const attempt of [0, 1, 2] as const) {
-      try {
-        const ai = await callAi(attempt);
-        const toolPayload = extractToolArgs(ai);
-        generated = validateOrThrow(toolPayload);
-        console.log(`AI generation succeeded on attempt ${attempt + 1}`);
-        break;
-      } catch (e) {
-        lastErr = e;
-        console.warn(`AI generation attempt ${attempt + 1} failed:`, e);
-        // If this isn't the last attempt, continue to next model
-        if (attempt < 2) {
-          console.log(`Retrying with next model in fallback chain...`);
-        }
-      }
-    }
-
-    if (!generated) {
-      throw lastErr instanceof Error ? lastErr : new Error('AI generation failed');
-    }
-
-    // Backslash escaping disabled — backslashes are now intentional LaTeX commands (e.g. \frac, \sqrt)
-    let questions = generated.questions;
-
-    if (!questions || !Array.isArray(questions)) {
-      throw new Error('AI response does not contain a valid questions array');
-    }
-
-    console.log(`Generated ${questions.length} questions`);
-
-    // =====================================================================
-    // MCQ FORMAT ENFORCER
-    // =====================================================================
-    // Catches cases where the AI slipped a non-MCQ question into an MCQ-only
-    // set, or under-delivered MCQ count for a mixed set.
-    if (setData.question_format === 'mcq_only') {
-      const invalidQuestions = questions.filter((q: any) =>
-        q.question_type !== 'mcq' ||
-        !Array.isArray(q.options) ||
-        q.options.length !== 4 ||
-        !q.correct_answer ||
-        !['A', 'B', 'C', 'D'].includes(String(q.correct_answer).trim().toUpperCase())
-      );
-
-      if (invalidQuestions.length > 0) {
-        console.warn(
-          `[MCQ Enforcer] ${invalidQuestions.length} questions failed MCQ validation. ` +
-          `Types: ${invalidQuestions.map((q: any) => q.question_type).join(', ')}`
-        );
-
-        // Fix questions that have valid options but wrong type
-        questions = questions.map((q: any) => {
-          if (q.question_type !== 'mcq' && Array.isArray(q.options) && q.options.length === 4) {
-            return { ...q, question_type: 'mcq' };
-          }
-          return q;
-        });
-
-        // Remove questions that still don't qualify as valid MCQ
-        const beforeCount = questions.length;
-        questions = questions.filter((q: any) =>
-          q.question_type === 'mcq' &&
-          Array.isArray(q.options) &&
-          q.options.length === 4
-        );
-
-        if (questions.length < beforeCount) {
-          console.warn(
-            `[MCQ Enforcer] Removed ${beforeCount - questions.length} unfixable non-MCQ questions`
-          );
-        }
-
-        if (questions.length < Math.floor((setData.question_count ?? 0) * 0.7)) {
-          console.error(
-            `[MCQ Enforcer] Only ${questions.length}/${setData.question_count} valid MCQ questions — ` +
-            `AI did not follow MCQ format. Consider regenerating.`
-          );
-        }
-      }
-    } else if (setData.question_format === 'mixed') {
-      const actualMcq = questions.filter((q: any) => q.question_type === 'mcq').length;
-      const expectedMcq = setData.mcq_count ?? Math.floor((setData.question_count ?? 0) / 2);
-
-      if (actualMcq === 0 && expectedMcq > 0) {
-        console.warn('[Mix Enforcer] AI returned zero MCQ questions for a mixed format request');
-      } else if (expectedMcq > 0 && actualMcq < expectedMcq * 0.5) {
-        console.warn(
-          `[Mix Enforcer] Expected ${expectedMcq} MCQ, got ${actualMcq} — AI underdelivered on MCQ count`
-        );
-      }
-    }
-
-
+    const prepareQuestions = (questions: z.infer<typeof PracticeQuestionSchema>[]) => {
     // Circuit config validation (parity with the exam extractor): repair or
     // drop unrenderable circuits before they reach a student.
     for (const q of questions as any[]) {
@@ -4113,12 +3988,16 @@ Generate questions that are meaningfully different from all of the above.`;
     }
     // ───────────────────────────────────────────────────────────────────
 
-    assertBiologyPractice(questionsToInsert, generationContext, setData.subtopics ?? []);
-    // Validate the actual saved representation after splitting, graph helpers
-    // and leak cleanup, so later rewrites cannot bypass the initial AI gate.
-    assertPhysicsPractice(questionsToInsert);
-    const issue = presentationIssue(questionsToInsert, [...practiceInsertFigures, ...packItems]);
-    if (issue) throw new Error(issue);
+    return questionsToInsert;
+    };
+
+    const questionsToInsert = await draftPractice({
+      count: effectiveQuestionCount,
+      request: async request => extractToolArgs(await callAi(request)),
+      parse: parseQuestion,
+      prepare: prepareQuestions,
+      check: rows => validatePractice(rows,[...practiceInsertFigures,...packItems]),
+    });
     if(interactiveResponses) {
       const converted=await generateResponseFormats(questionsToInsert,generationContext,responseProposalCaller(LOVABLE_API_KEY, undefined, requestAI.forPurpose('response-format')));
       console.log('[response-formats]',converted.report.join('; '));
@@ -4141,7 +4020,7 @@ Generate questions that are meaningfully different from all of the above.`;
       .from('practice_question_sets')
       .update({
         extraction_status: 'completed',
-        total_questions_generated: questions.length,
+        total_questions_generated: questionsToInsert.length,
       })
       .eq('id', setId);
 
@@ -4171,17 +4050,6 @@ Generate questions that are meaningfully different from all of the above.`;
         console.warn('Failed to cache questions:', cacheErr);
       }
     }
-
-    // ── OPTIMISATION 5: LOG USAGE ──
-    await logAIUsage(supabaseClient, {
-      userId: userId,
-      feature: 'practice_generation',
-      model: 'google/gemini-2.5-flash',
-      inputTokens: 0, // token counts not easily available from tool calls
-      outputTokens: 0,
-      cacheHit: false,
-      subject: setData.subject_id,
-    });
 
   } catch (error: any) {
     await credits.finish(false);

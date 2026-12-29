@@ -176,7 +176,7 @@ describe.each(endpoints)('%s actual Physics practice background generation', end
   });
   it.each(['figure', 'answer'] as const)('checks the actual post-processed %s before persistence', async corruptAfterValidation => {
     const result = await generate({ corruptAfterValidation });
-    expect(result.calls).toHaveLength(1); expect(result.set.extraction_status).toBe('failed'); expect(result.rows).toBeUndefined();
+    expect(result.calls).toHaveLength(3); expect(result.set.extraction_status).toBe('failed'); expect(result.rows).toBeUndefined();
     expect(result.set.extraction_error).toMatch(/invalid_resource|unverified_calculation/);
   });
   it('queries the Physics cache version so an old unmarked cache entry is excluded', async () => {

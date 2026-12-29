@@ -32,20 +32,27 @@ beforeAll(async () => {
   code = bundle.outputFiles[0].text;
 });
 
-async function savedContext() {
+const maths = ["Topic 2 – Algebra and functions", "Topic 3 – Coordinate geometry in the ( x, y ) plane"];
+async function savedContext(isMaths = false) {
+  const topics = isMaths ? maths : leaves;
   const template = templateFixture(), evidence = await ownerEvidence();
   template.identity = { ...template.identity, subject: "Business", course: "BUS101" };
+  if (isMaths) template.identity = {
+    country:"GB",educationSystem:"England",stage:"Sixth form",qualification:"A-level",
+    subject:"Mathematics",organisation:"Pearson Edexcel",course:"9MA0",component:"9MA0/01",
+    specificationVersion:"2026",tier:"not_tiered",
+  };
   template.mode = "full_mock";
-  template.topics = [...leaves];
+  template.topics = [...topics];
   // The third saved leaf deliberately has no part in the paper layout.
-  template.sections[0].groups[0].parts.forEach((part, index) => { part.topic = leaves[index]; });
-  const text = syllabus.replace("BIO101", "BUS101").replace("Cells and Enzymes", leaves.join(" and "));
+  template.sections[0].groups[0].parts.forEach((part, index) => { part.topic = topics[index]; });
+  const text = syllabus.replace("BIO101", template.identity.course).replace("Cells and Enzymes", topics.join(" and "));
   evidence.identity = template.identity;
-  evidence.facts.topics = [...leaves];
+  evidence.facts.topics = [...topics];
   evidence.documents[0].checksum = await checksum(text);
   evidence.documents[0].locations[0].text = text;
-  evidence.claims.find((claim) => claim.field === "topics")!.quote = leaves.join(" and ");
-  evidence.topicDetails = leaves.map((topic) => ({
+  evidence.claims.find((claim) => claim.field === "topics")!.quote = topics.join(" and ");
+  evidence.topicDetails = topics.map((topic) => ({
     topic, path: ["Marketing"], sources: [{ documentId: evidence.documents[0].id, page: 1, text }],
   }));
   const saved = prepareProfileSave({
@@ -54,7 +61,7 @@ async function savedContext() {
   }, template);
   const snapshot = snapshotTemplate({ ...saved.settings, profile_template: saved.context })!;
   return {
-    context_version: 2, resolved_by: "server", profile_id: "profile", subject_name: "Business",
+    context_version: 2, resolved_by: "server", profile_id: "profile", subject_name: template.identity.subject,
     exam_board: template.identity.organisation, educational_tier: template.identity.qualification,
     assessment_tier: "not_tiered", course_id: snapshot.plan!.courseId, paper_id: "Final",
     component_code: "Final", paper_contract: null, profile_template: snapshot,
@@ -80,17 +87,19 @@ function questions(topic: string, biology = false) {
 
 async function generate(options: {
   requested?: string[]; returnedTopic?: string; invalidAttempts?: number; legacy?: boolean;
+  settings?: Record<string,unknown>; maths?: boolean; reply?: (attempt:number) => unknown[];
 } = {}) {
-  const context: Record<string, any> = options.legacy ? { ...paper2Snapshot("higher", "short_practice"), profile_id: "profile" } : await savedContext();
+  const context: Record<string, any> = options.legacy ? { ...paper2Snapshot("higher", "short_practice"), profile_id: "profile" } : await savedContext(options.maths);
   const before = structuredClone(context);
   const requested = options.requested ?? [...leaves];
   const set: Record<string, any> = {
     id: "set", user_id: "owner", profile_id: "profile", subject_id: options.legacy ? "Biology" : "Business",
     exam_board: context.exam_board, educational_tier: context.educational_tier, generation_context: context,
-    question_count: 2, question_format: "written_only", difficulty_level: "mixed", notes: "", subtopics: requested,
+    question_count: 2, question_format: "written_only", difficulty_level: "mixed", notes: "", subtopics: requested, ...options.settings,
   };
   const calls: any[] = [], writes: Array<{ table: string; op: string; value: any }> = [], reads: string[] = [], errors: any[] = [];
-  const client = { from(table: string) {
+  const credits:string[]=[];
+  const client = {rpc: async (_:string, body:any) => { credits.push(body.p_status);return {error:null}; }, from(table: string) {
     let op = "select", value: any;
     const query: Record<string, any> = {};
     for (const method of ["select", "insert", "update", "upsert", "delete", "eq", "neq", "in", "ilike", "gt", "order", "limit", "single", "maybeSingle"])
@@ -124,8 +133,8 @@ async function generate(options: {
       const body = JSON.parse(request.body);
       calls.push(body);
       const rows = calls.length <= (options.invalidAttempts ?? 0) ? []
-        : questions(options.returnedTopic ?? requested[0] ?? leaves[0], options.legacy);
-      return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: {
+        : options.reply?.(calls.length) ?? questions(options.returnedTopic ?? requested[0] ?? leaves[0], options.legacy);
+      return new Response(JSON.stringify({ model:"mock-flash",usage:{prompt_tokens:123,completion_tokens:45},choices: [{ finish_reason: "stop", message: {
         tool_calls: [{ function: { name: "generate_practice_questions", arguments: JSON.stringify({ questions: rows }) } }],
       } }] }));
     },
@@ -134,7 +143,7 @@ async function generate(options: {
   await runtime.module.exports.generateQuestionsInBackground("set", "owner", set);
   expect(context).toEqual(before);
   const rows = writes.find((write) => write.table === "practice_questions" && write.op === "insert")?.value;
-  return { set, calls, writes, reads, rows, errors, context };
+  return { set, credits, calls, writes, reads, rows, errors, context };
 }
 
 function vocabulary(call: any): string[] {
@@ -163,10 +172,16 @@ describe("generic profile practice topic vocabulary through real generation", ()
     expect(result.rows.map((row: any) => row.subtopic)).toEqual([leaves[2], leaves[2]]);
   });
 
-  it.each([{ requested: ["PED"] }, { requested: [leaves[0], "PED"] }])("keeps free-text requests inside the full saved scope: $requested", async ({ requested }) => {
+  it.each([{ requested: ["PED"] }])("keeps free-text requests inside the full saved scope: $requested", async ({ requested }) => {
     const result = await generate({ requested, returnedTopic: leaves[2] });
     expect(result.set.extraction_status, JSON.stringify(result.errors)).toBe("completed");
     expect(vocabulary(result.calls[0])).toEqual(leaves);
+  });
+
+  it("keeps a free-text focus from widening explicit saved selections",async()=>{
+    const r=await generate({requested:[leaves[0],"PED"],returnedTopic:leaves[2]});
+    expect(vocabulary(r.calls[0])).toEqual([leaves[0]]);
+    expect(r.set.extraction_error).toContain("outside the selected quiz topics");
   });
 
   it.each([
@@ -181,7 +196,7 @@ describe("generic profile practice topic vocabulary through real generation", ()
     expect(result.rows).toBeUndefined();
   });
 
-  it("retains the authoritative vocabulary through the simplified third provider attempt", async () => {
+  it("retains the authoritative vocabulary through the third provider attempt", async () => {
     const result = await generate({ requested: [leaves[2]], returnedTopic: leaves[2], invalidAttempts: 2 });
     expect(result.set.extraction_status, JSON.stringify(result.errors)).toBe("completed");
     expect(result.calls).toHaveLength(3);
@@ -198,4 +213,43 @@ describe("generic profile practice topic vocabulary through real generation", ()
     expect(prompt).toContain(`do not change capitalisation:\n${topic}\n`);
     expect(result.rows.map((row: any) => row.subtopic)).toEqual([topic, topic]);
   });
+});
+
+const mathsRows = () => [
+  [String.raw`Express $\frac{x+17}{(2x-1)(x+3)}$ in partial fractions.`,String.raw`$5/(2x-1)-2/(x+3)$`],
+  ["Solve $x^2-5x+6=0$.","$x=2$ or $x=3$"],
+  ["Find the midpoint of the line segment joining $(1,2)$ and $(5,6)$.","$(3,4)$"],
+  ["Determine the gradient of a straight line perpendicular to $y=2x+7$.","$-1/2$"],
+].map(([question_text,correct_answer],i)=>({question_number:String(i+1),question_text,correct_answer,
+  marks:3, question_type:"short_answer", subtopic:maths[i<2?0:1], difficulty_level:" Medium "}));
+const mathsQuiz = {
+  maths:true, requested:maths, settings:{subject_id:"Mathematics",set_name:"Graphs and Transformations h",
+    question_count:4,written_count:4,mcq_count:0,difficulty_level:"medium",difficulty_mode:"fixed",resource_mode:"none"},
+};
+describe("targeted practice generation",()=>{
+  it("accepts capitalised difficulty and partial fractions in one call",async()=>{
+    const r=await generate({...mathsQuiz,reply:mathsRows});
+    expect(r.set.extraction_status,r.set.extraction_error).toBe("completed");
+    expect(r.rows.map((q:any)=>q.difficulty_level)).toEqual(Array(4).fill("medium"));
+    expect(r.calls).toHaveLength(1);
+    expect(r.credits).toEqual(["reserved","charged"]);
+    expect(r.writes.find(w=>w.table==="ai_usage_tracking")?.value).toMatchObject({model:"mock-flash",input_tokens:123,output_tokens:45});
+  });
+  it("repairs just an invalid scored part and preserves its neighbours",async()=>{
+    const r=await generate({...mathsQuiz,reply:n=>n===1?mathsRows().map((q,i)=>i===1?{...q,question_text:"A polynomial has degree two."}:q):[mathsRows()[1]]});
+    expect(r.set.extraction_status,r.set.extraction_error).toBe("completed");
+    expect(r.calls).toHaveLength(2);
+    expect(r.calls[1].tools[0].function.description).toContain("exactly 1");
+    expect(r.rows.map((q:any)=>q.question_number)).toEqual(["1","2","3","4"]);
+    expect(r.credits).toEqual(["reserved","charged"]);
+  });
+});
+
+it("refunds a single reservation after three rejected replies and records each provider receipt", async()=>{
+  const result=await generate({...mathsQuiz,invalidAttempts:3});
+  expect(result.set.extraction_status).toBe("failed");
+  expect(result.credits).toEqual(["reserved","refunded"]);
+  expect(result.writes.filter(w=>w.table==="provider_call_usage")).toHaveLength(3);
+  expect(result.writes.filter(w=>w.table==="ai_usage_tracking")).toHaveLength(3);
+  expect(result.rows).toBeUndefined();
 });

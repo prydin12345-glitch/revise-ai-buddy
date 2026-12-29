@@ -321,6 +321,9 @@ export interface ValidateOptions {
   physicsPlan?: PhysicsPaperPlan | null;
   /** Only the bounded repetition-repair pass may defer this whole-paper check. */
   checkRepetition?: boolean;
+  /** Practice can explicitly identify an unrelated discipline. Other
+   * callers retain the existing checks for biology resource contracts. */
+  biologyResources?: boolean;
   plan?: PaperPlan | null;
   /** Server-resolved qualification, distinct from difficulty. */
   scope?: BiologyScope;
@@ -377,7 +380,7 @@ export function validateQuestionCandidates(
     }
     const chains = groupChains.get(groupIdOf(part, index)) ?? [];
     const unambiguousChain = chains.length && chains.every(chain => JSON.stringify(chain).toLowerCase() === JSON.stringify(chains[0]).toLowerCase()) ? chains[0] : undefined;
-    biologyQuestionIssues({ ...part, question_text: displayed }, resources.chart ?? part.diagram_config ?? part.diagramConfig, unambiguousChain,
+    if (options.biologyResources !== false) biologyQuestionIssues({ ...part, question_text: displayed }, resources.chart ?? part.diagram_config ?? part.diagramConfig, unambiguousChain,
       scored && !!options.scope && isGcseBiology(options.scope))
       .forEach(issue => push(issue.code, issue.detail));
     const levelIssue = options.scope ? biologyContentIssue({ ...part, question_text: displayed }, options.scope) : null;
