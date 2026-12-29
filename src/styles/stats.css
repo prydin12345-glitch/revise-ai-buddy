@@ -1,32 +1,32 @@
 html:not(.dark) :is(.examly-stats, .stats-chart-dialog, .stats-detail-sheet) {
-  --background: 225 30% 94%;
-  --card: 225 35% 97%;
-  --foreground: 222 30% 16%;
-  --muted: 225 25% 91%;
-  --muted-foreground: 220 12% 41%;
-  --border: 225 21% 84%;
+  --background: 210 28.6% 97.3%;
+  --card: 0 0% 100%;
+  --foreground: 213 12.7% 13.9%;
+  --muted: 210 23.1% 94.9%;
+  --muted-foreground: 211 10.6% 39%;
+  --border: 208 19.5% 84.9%;
 }
 :is(.examly-stats, .stats-chart-dialog, .stats-detail-sheet) {
   --stats-panel-shadow:
-    5px 8px 18px rgb(48 65 110 / 0.11), -3px -3px 10px rgb(255 255 255 / 0.65);
-  --stats-bar-track: #e9d7e2;
-  --stats-series-1: #285ba5;
-  --stats-series-2: #995c12;
-  --stats-series-3: #15756b;
-  --stats-series-4: #745695;
-  --stats-series-5: #bb467a;
-  --stats-series-6: #536571;
+    0 0 0 1px hsl(var(--border)), 0 1px 3px rgb(31 35 40 / 0.05);
+  --stats-bar-track: #d9dfe5;
+  --stats-series-1: #0969da;
+  --stats-series-2: #8250df;
+  --stats-series-3: #1b7c83;
+  --stats-series-4: #bf3989;
+  --stats-series-5: #0a3069;
+  --stats-series-6: #59636e;
 }
 .dark :is(.examly-stats, .stats-chart-dialog, .stats-detail-sheet) {
   --stats-panel-shadow:
-    5px 8px 18px rgb(0 0 0 / 0.22), -2px -2px 7px rgb(255 255 255 / 0.025);
-  --stats-bar-track: #443046;
-  --stats-series-1: #9fbdff;
-  --stats-series-2: #ebbb76;
-  --stats-series-3: #83d8cc;
-  --stats-series-4: #cbb4e8;
-  --stats-series-5: #f0a8be;
-  --stats-series-6: #b4c9d6;
+    0 0 0 1px hsl(var(--border)), 0 1px 3px rgb(0 0 0 / 0.2);
+  --stats-bar-track: #2b374b;
+  --stats-series-1: #58a6ff;
+  --stats-series-2: #bc8cff;
+  --stats-series-3: #39c5cf;
+  --stats-series-4: #f778ba;
+  --stats-series-5: #a5d6ff;
+  --stats-series-6: #9da7b3;
 }
 .examly-stats {
   container-type: inline-size;
@@ -35,7 +35,7 @@ html:not(.dark) :is(.examly-stats, .stats-chart-dialog, .stats-detail-sheet) {
   padding-top: 0;
 }
 .examly-workspace-main:has(.examly-stats) {
-  background: hsl(225 30% 94%);
+  background: hsl(210 28.6% 97.3%);
 }
 .dark .examly-workspace-main:has(.examly-stats) {
   background: hsl(var(--background));

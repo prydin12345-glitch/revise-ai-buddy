@@ -14,12 +14,12 @@ describe('subject colour', () => {
     for (const colour of [...PRESET_COLORS, ...Object.values(SUBJECT_COLOR_MAP), '#fff', '', null, 'not a colour']) {
       const { bar, accentDark } = examColours(colour);
       expect(contrast(bar, [255, 255, 255])).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(accentDark, [23, 25, 28])).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(accentDark, [15, 22, 35])).toBeGreaterThanOrEqual(4.5);
     }
   });
 });
 
-describe('orange: working without a final answer', () => {
+describe('half filled: working without a final answer', () => {
   it('shows only while the final answer box is empty', () => {
     expect(awaitsFinalAnswer(written, 'Mathematics', text('x = 2'))).toBe(true);
     expect(awaitsFinalAnswer(written, 'Mathematics', text('x = 2', '2'))).toBe(false);

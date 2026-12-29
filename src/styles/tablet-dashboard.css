@@ -1,16 +1,16 @@
 /* Student Home responds to available width; wide touch iPads keep this layout. */
 @media screen and (min-width: 768px) {
   .examly-home-route:has(.student-home-tablet) {
-    --background: 215 25% 96%;
+    --background: 210 28.6% 97.3%;
     --card: 0 0% 100%;
-    --border: 216 19% 87%;
-    --surface-panel-2: 215 25% 97%;
+    --border: 208 19.5% 84.9%;
+    --surface-panel-2: 210 28.6% 97.3%;
   }
   .dark .examly-home-route:has(.student-home-tablet) {
-    --background: 220 17% 11%;
-    --card: 220 15% 15%;
-    --border: 220 12% 27%;
-    --surface-panel-2: 220 16% 13%;
+    --background: 219 40% 9.8%;
+    --card: 218 35.2% 13.9%;
+    --border: 218 27.1% 23.1%;
+    --surface-panel-2: 218 35.5% 12.2%;
   }
   .examly-home-route:has(.student-home-tablet) .examly-workspace-body > header,
   .examly-home-route:has(.student-home-tablet) > header {

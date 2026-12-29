@@ -1,22 +1,22 @@
 /* Subject/profile analytics. Theme surfaces come from the same workspace tokens
    as the sidebar and topbar; chart colors are presentation, never stored data. */
 :is(.subject-stats,.subject-stats-expanded,.stats-question-dialog,.stats-goal-dialog) {
-  --stats-series-1: #2877b8;
-  --stats-series-2: #a56b1b;
-  --stats-series-3: #227d73;
-  --stats-series-4: #8363ad;
-  --stats-series-5: #b85f8b;
-  --stats-series-6: #536571;
+  --stats-series-1: #0969da;
+  --stats-series-2: #8250df;
+  --stats-series-3: #1b7c83;
+  --stats-series-4: #bf3989;
+  --stats-series-5: #0a3069;
+  --stats-series-6: #59636e;
   --stats-bar-track: hsl(var(--muted));
   color: hsl(var(--foreground));
 }
 .dark :is(.subject-stats,.subject-stats-expanded,.stats-question-dialog,.stats-goal-dialog) {
-  --stats-series-1: #82bdf0;
-  --stats-series-2: #e7bb73;
-  --stats-series-3: #7ccabb;
-  --stats-series-4: #c5a5e7;
-  --stats-series-5: #e9aac7;
-  --stats-series-6: #b4c9d6;
+  --stats-series-1: #58a6ff;
+  --stats-series-2: #bc8cff;
+  --stats-series-3: #39c5cf;
+  --stats-series-4: #f778ba;
+  --stats-series-5: #a5d6ff;
+  --stats-series-6: #9da7b3;
 }
 .subject-stats {
   width: 100%;

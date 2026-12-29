@@ -126,15 +126,15 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    border: 1px solid hsl(var(--primary));
+    border: 1px solid hsl(var(--primary-solid));
     border-radius: 8px;
     padding: 8px 12px;
-    color: hsl(var(--primary-foreground));
-    background: hsl(var(--primary));
+    color: #fff;
+    background: hsl(var(--primary-solid));
     font-size: 12px;
     font-weight: 600;
   }
-  .laptop-context-action:hover { background: hsl(var(--primary) / .9); }
+  .laptop-context-action:hover { background: hsl(var(--primary-solid) / .9); }
   .laptop-context-link {
     display: inline-flex;
     min-height: 32px;

@@ -7,10 +7,11 @@
   --exam-accent: var(--exam-accent-light);
   --exam-tile: var(--exam-tile-light);
   --exam-page: hsl(var(--card));
-  --exam-done: #1b8850;
-  --exam-working: #d07a00;
-  --exam-working-text: #8f5200;
-  --exam-empty: #c9ced8;
+  --exam-done: #0969da;
+  /* Half filled: there is working, but no final answer yet. */
+  --exam-working: linear-gradient(90deg, var(--exam-done) 50%, var(--exam-empty) 50%);
+  --exam-working-text: #454c54;
+  --exam-empty: #c9d1d9;
   --exam-line: hsl(var(--border));
   --exam-box: #8d919b;
   --exam-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
@@ -19,11 +20,10 @@
 .dark .exam-paper {
   --exam-accent: var(--exam-accent-dark);
   --exam-tile: var(--exam-tile-dark);
-  --exam-page: hsl(220 10% 10%);
-  --exam-done: #5cc794;
-  --exam-working: #f0a63c;
-  --exam-working-text: #f0b45c;
-  --exam-empty: #4d5566;
+  --exam-page: hsl(var(--background));
+  --exam-done: #58a6ff;
+  --exam-working-text: #c9d1d9;
+  --exam-empty: #46536a;
   --exam-box: #737b8b;
 }
 
@@ -89,7 +89,7 @@
 }
 .exam-bar .exam-bar-timer[data-spent] span { opacity: 0.75; }
 .exam-bar .exam-bar-timer[data-urgent] { background: #fff; }
-.exam-bar .exam-bar-timer[data-urgent='soon'] { color: #8f4a00; }
+.exam-bar .exam-bar-timer[data-urgent='soon'] { color: #1f2328; }
 .exam-bar .exam-bar-timer[data-urgent='final'] { color: #b3141c; }
 
 /* ── Question strip ──────────────────────────────────────────────────── */
