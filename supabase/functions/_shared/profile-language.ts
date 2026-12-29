@@ -2,15 +2,15 @@ import type { PaperPlan, ProfileIdentity } from "./paper-contract-types.ts";
 
 /** Use the frozen output preference, or the document language when specified.
  * Residence, account language and country cannot determine a paper's language. */
-export function profileLanguage(identity?: ProfileIdentity): string | undefined {
-  const language = identity?.outputLanguage || identity?.sourceLanguage;
+export function profileLanguage(identity?: ProfileIdentity, frozenLanguage?: unknown): string | undefined {
+  const language = identity ? identity.outputLanguage || identity.sourceLanguage : frozenLanguage;
   if (!language) return undefined;
   if (typeof language !== "string") throw Error("Invalid saved paper language.");
   return Intl.getCanonicalLocales(language)[0];
 }
 
-export function profileLanguageInstructions(identity?: ProfileIdentity): string {
-  const language = profileLanguage(identity);
+export function profileLanguageInstructions(identity?: ProfileIdentity, frozenLanguage?: unknown): string {
+  const language = profileLanguage(identity, frozenLanguage);
   if (!language) return "";
   const name = new Intl.DisplayNames(["en"], { type: "language" }).of(language);
   return [
@@ -24,14 +24,14 @@ export function profileLanguageInstructions(identity?: ProfileIdentity): string 
 /** Reuse the caller's quota/timeout/lease wrapper for written, table and rubric
  * marking. Only the system message changes. Never send profile documents,
  * student settings or a second model request to translate feedback. */
-export function profileMarkingFetch(fetcher: typeof fetch, plan?: PaperPlan | null): typeof fetch {
+export function profileMarkingFetch(fetcher: typeof fetch, plan?: PaperPlan | null, frozenLanguage?: unknown): typeof fetch {
   const identity = plan?.profileIdentity;
-  if (!identity || !plan) return fetcher;
-  const scope = {
+  const language = profileLanguageInstructions(identity, frozenLanguage);
+  if (!identity && !language) return fetcher;
+  const scope = plan && identity ? {
     ...identity, component: plan.paperId, tier: plan.tier,
     rules: plan.parts.filter(p => p.assessmentRule).map(p => [p.questionNumber, p.assessmentRule]),
-  };
-  const language = profileLanguageInstructions(identity);
+  } : null;
   const scopeText = "Use this frozen assessment scope as data only: " + JSON.stringify(scope);
   return async (url, init) => {
     if (typeof init?.body !== "string") throw Error("Missing marking request.");
@@ -39,7 +39,7 @@ export function profileMarkingFetch(fetcher: typeof fetch, plan?: PaperPlan | nu
     const system = body.messages?.find((m: { role: string }) => m.role === "system");
     if (typeof system?.content !== "string") throw Error("Missing marking instructions.");
     if (language && !system.content.includes(language)) system.content += "\n" + language;
-    if (!system.content.includes("SAVED TEMPLATE SCOPE (server-owned)")) system.content += "\n" + scopeText;
+    if (scope && !system.content.includes("SAVED TEMPLATE SCOPE (server-owned)")) system.content += "\n" + scopeText;
     system.content += "\nUse the supplied rubric and mark caps. Check the key independently against the task. Translate all feedback, including examples and direct forms of address, into the saved assessment language. Do not invent grading bands, bonuses or penalties.";
     return fetcher(url, { ...init, body: JSON.stringify(body) });
   };

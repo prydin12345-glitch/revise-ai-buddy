@@ -1,3 +1,4 @@
+import { profileNeedsSetup } from '../../../supabase/functions/_shared/profile-readiness';
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -119,13 +120,14 @@ export const CurriculumPromptModal = ({
                   {profiles.map((profile) => (
                     <button
                       key={profile.id}
+                      disabled={profileNeedsSetup(profile)}
                       onClick={() => onSelectProfile(profile)}
                       className="w-full text-left p-3 rounded-lg border border-border/50 hover:bg-muted/50 transition-colors flex items-center justify-between"
                     >
                       <div>
                         <p className="font-medium text-sm">{profile.profile_name}</p>
                         <p className="text-xs text-muted-foreground">
-                          {profile.topics.length} Topics · Max {profile.question_count} Questions
+                          {profileNeedsSetup(profile) ? "Not finished" : `${profile.topics.length} Topics · Max ${profile.question_count} Questions`}
                         </p>
                       </div>
                       <Badge

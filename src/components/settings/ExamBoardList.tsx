@@ -1,9 +1,10 @@
+import { useWorkspaceQueryScope } from "@/hooks/use-workspace-query-client";
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus, Pencil, BookOpen, Loader2, Check, X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { getBoardDisplayName } from '@/lib/board-scrubber';
-import { getRegionBoards } from '@/lib/board-level-mapping';
+import { getRegionBoards, incompatibleBoard } from '@/lib/board-level-mapping';
 import { toast } from 'sonner';
 
 interface SubjectRow {
@@ -21,6 +22,7 @@ const UNASSIGNED = '__unassigned__';
 
 export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
   const navigate = useNavigate();
+  const {client} = useWorkspaceQueryScope();
   const [subjects, setSubjects] = useState<SubjectRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -72,6 +74,7 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
         .eq('id', subjectId);
       if (error) throw error;
 
+      await client.invalidateQueries({queryKey:['workspace-subjects']});
       toast.success('Exam board updated');
       setEditingId(null);
       loadSubjects();
@@ -178,8 +181,9 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
                       onClick={() => {
                         setEditingId(subject.id);
                         const board = subject.exam_board ?? '';
-                        const custom = !!board && !boardOptions.some(b => b.id === board);
-                        setEditBoard(custom ? 'other' : board);
+                        const valid = !incompatibleBoard(board, curriculumRegion);
+                        const custom = valid && !!board && !boardOptions.some(b => b.id === board);
+                        setEditBoard(custom ? 'other' : valid ? board : '');
                         setCustomBoard(custom ? board : '');
                       }}
                       className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary transition-colors"

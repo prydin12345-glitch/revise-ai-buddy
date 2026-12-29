@@ -124,13 +124,13 @@ export const AddSubjectModal = ({
         const counts: Record<string, number> = {};
         existing?.forEach((s: { exam_board: string | null }) => {
           const b = s.exam_board?.trim();
-          if (b) counts[b] = (counts[b] ?? 0) + 1;
+          if (b && regionBoards.some(option => option.id === b && b !== "other")) counts[b] = (counts[b] ?? 0) + 1;
         });
         const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
         setExamBoard(top);
       })();
     }
-  }, [open, existingColours]);
+  }, [open, existingColours, preferences?.curriculum_region]);
 
   const loadSubjects = async () => {
     const { data, error } = await supabase

@@ -49,9 +49,6 @@ export function studyDefaults(prefs?: Partial<UserPreferences> | null, country?:
 export function authorityOptions(draft: StudyDefaults) {
   const region = draft.region === CUSTOM ? draft.customRegion || CUSTOM : draft.region;
   const options = getRegionBoards(region).filter(board => board.id !== 'other').map(boardOption);
-  // A legacy default remains visible until the user deliberately changes their curriculum.
-  const current = allBoards.find(board => board.id === draft.board);
-  if (current && !options.some(o => o.id === current.id)) options.push(current);
   return options;
 }
 
@@ -75,6 +72,8 @@ export function changeStudyDefaults(draft: StudyDefaults, patch: Partial<StudyDe
     if (!authorityOptions({ ...next, board: '' }).some(b => b.id === next.board)) {
       next.board = draft.board === NO_AUTHORITY ? NO_AUTHORITY : '';
       next.customBoard = '';
+      next.level = '';
+      next.customLevel = '';
     }
   }
   if (changedCurriculum || next.board !== draft.board || next.customBoard !== draft.customBoard) {

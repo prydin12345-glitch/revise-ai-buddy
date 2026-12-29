@@ -108,3 +108,18 @@ export function accountDefaults(draft: SetupDraft): StudyDefaults {
     board: usable(board), customBoard: board.text, level: usable(level), customLevel: level.text,
   };
 }
+
+/** Never persist form sentinels or trust a draft to supply an owner. */
+export function setupRows(draft: SetupDraft) {
+  return subjectRows(draft).map(({user_id, ...row}, index) => {
+    const subject = draft.subjects[index];
+    const value = (id: string, custom: string) =>
+      (id === CUSTOM ? custom.trim() : id === NO_AUTHORITY ? '' : id) || null;
+    return {
+      ...row,
+      exam_board: value(subject.board, subject.customBoard),
+      educational_tier: value(subject.level, subject.customLevel),
+      exams: subject.exams.map(name => name.trim()).filter(Boolean),
+    };
+  });
+}

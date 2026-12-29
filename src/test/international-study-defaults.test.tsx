@@ -17,15 +17,16 @@ import { builderInitialIdentity } from "@/lib/profile-builder-resolution";
 
 const db = vi.hoisted(() => ({
   rows: {} as Record<string, Record<string, unknown>>,
-  write: vi.fn(),
+  write: vi.fn(),rpc:vi.fn(),subjects:[] as any[],
 }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    rpc:db.rpc,
     auth: { getUser: async () => ({ data: { user: { id: "local-student" } } }) },
     from: (table: string) => ({
       select: () => ({ eq: () => ({
         maybeSingle: async () => ({ data: db.rows[table] ?? null }),
-        order: async () => ({ data: [] }),
+        order: async () => ({ data: db.subjects }),
       }) }),
       upsert: async (values: Record<string, unknown>) => {
         db.write(table, values);
@@ -39,6 +40,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 afterEach(() => {
   cleanup();
   db.rows = {};
+  db.subjects=[];db.rpc.mockReset();vi.restoreAllMocks();
   db.write.mockClear();
 });
 
@@ -54,7 +56,7 @@ it("matches complete country identifiers and legacy labels only", () => {
   expect(curriculumId("International / IB")).toBe("IB");
   for (const name of ["Spain", "Argentina", "China", "Indonesia", "Ukraine", "Russia",
     "Austria", "Mauritius", "France", "Belgium", "International", "International college"]) {
-    expect(getRegionBoards(name).map(board => board.id)).toEqual(["other"]);
+    expect(getRegionBoards(name).map(board => board.id)).toEqual(["cie","ib","other"]);
     expect(detectRegionKey(name)).toBeNull();
     expect(resolveScaleId("level3", name)).toBe("percentage");
   }
@@ -144,4 +146,26 @@ it("shows source and exam languages separately and distinguishes declared tier i
   expect(screen.getByText("Source language · French")).toBeVisible();
   expect(screen.getByText("Exam language · Spanish")).toBeVisible();
   expect(screen.getByText("Tier · Not applicable")).toBeVisible();
+});
+
+it("confirms affected subject boards before changing curriculum and preserves international and custom boards",async()=>{
+  db.rows.user_preferences={curriculum_region:'GB',preferred_exam_board:'aqa',preferred_educational_level:'level3_a_level'};
+  db.subjects=['aqa','ib','cie','My University'].map((exam_board,i)=>({id:String(i),subject_name:'Subject '+i,exam_board}));
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  db.rpc.mockResolvedValue({error:null});
+  render(<MemoryRouter><PersonalizationSection/></MemoryRouter>);
+  await screen.findByLabelText("Curriculum country or system");
+  fireEvent.change(screen.getByLabelText("Curriculum country or system"),{target:{value:"FR"}});
+  const save=screen.getByRole('button',{name:"Save study preferences"});
+  fireEvent.click(save);
+  await waitFor(()=>expect(confirm).toHaveBeenCalledOnce());
+  expect(confirm.mock.calls[0][0]).toContain('Subject 0');
+  expect(db.rpc).not.toHaveBeenCalled();
+  expect(db.write).not.toHaveBeenCalled();
+  await waitFor(()=>expect(save).toBeEnabled());
+  fireEvent.click(save);
+  await waitFor(()=>expect(db.rpc).toHaveBeenCalledWith('save_curriculum_change',{
+    p_values:expect.objectContaining({curriculum_region:'FR',preferred_exam_board:null}),
+    p_clear:[{id:'0',exam_board:'aqa'}],
+  }));
 });

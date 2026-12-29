@@ -91,7 +91,7 @@ serve(async (req) => {
     const isProfileTemplate = !!gradeSet.generation_context?.profile_template?.plan;
     const plan = isProfileTemplate ? paperPlanForAttempt(gradeSet.generation_context) : null;
     const gradeSubject = String(plan?.profileIdentity?.subject ?? gradeSet.subject_id ?? '');
-    const language = profileLanguage(plan?.profileIdentity);
+    const language = profileLanguage(plan?.profileIdentity, gradeSet.generation_context?.output_language);
     const labels = markingLabels(language);
     if (isProfileTemplate) {
       if (!plan) throw new Error('Profile MCQ marking requires the protected saved template.');
@@ -134,7 +134,7 @@ serve(async (req) => {
         return response;
       };
       const result = await gradePracticeResponse(rateLimitClient,user.id,responseContract,question,responseRevision,
-        responseRubricMarker(question,responseResources(question,responseContract.definition),Deno.env.get('LOVABLE_API_KEY'),profileMarkingFetch(paidFetch, plan), language), language);
+        responseRubricMarker(question,responseResources(question,responseContract.definition),Deno.env.get('LOVABLE_API_KEY'),profileMarkingFetch(paidFetch, plan, gradeSet.generation_context?.output_language), language), language);
       await credits.finish(true);
       return new Response(JSON.stringify({...result,responseResult:result}),{headers:{...corsHeaders,'Content-Type':'application/json'}});
     }
@@ -1531,7 +1531,7 @@ serve(async (req) => {
 
     // Call Lovable AI with function calling
     await credits.reserve();
-    const markingFetch = profileMarkingFetch(requestAI, plan);
+    const markingFetch = profileMarkingFetch(requestAI, plan, gradeSet.generation_context?.output_language);
     const aiResponse = await markingFetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',
       headers: {

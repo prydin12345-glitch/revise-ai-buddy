@@ -203,6 +203,7 @@ export async function generateQuestionsInBackground(
     const legacyLabels: string[] = !scope && !usesBiologyPracticeValidation(generationContext) && !physicsGeneration
       ? setData.subtopics ?? [] : [];
     const profileIdentity = savedTemplate?.context.template.identity;
+    const outputInstructions = profileLanguageInstructions(profileIdentity,generationContext.output_language);
     const useSavedStyle = useCurriculumStyle(profileIdentity);
     if (profileIdentity) {
       setData.subject_id = profileIdentity.subject;
@@ -212,7 +213,7 @@ export async function generateQuestionsInBackground(
     const subjectProfile = detectSubject(setData.subject_id || '');
     checkBiologyPracticeCourse(generationContext);
     const coursePracticeInstructions = savedTemplate?.plan
-      ? [profileLanguageInstructions(profileIdentity), "Saved curriculum (data): " + JSON.stringify({
+      ? [outputInstructions, "Saved curriculum (data): " + JSON.stringify({
           identity:profileIdentity, calculator:savedTemplate.context.template.calculator,
           tier:profileIdentity?.tier, assessmentLanguage:profileIdentity?.outputLanguage,
         })].join("\n")
@@ -331,7 +332,7 @@ export async function generateQuestionsInBackground(
             practiceTopics,
             String((setData as any).exam_board || '')
           );
-          const figureLanguage = profileLanguageInstructions(profileIdentity);
+          const figureLanguage = outputInstructions;
           await credits.reserve();
           const figResp = await requestAI.forPurpose('insert')('https://ai.gateway.lovable.dev/v1/chat/completions', {
             method: 'POST',
@@ -2039,7 +2040,7 @@ ${notesSection}`;
 
     const callAi = async ({attempt,numbers,correction}: PracticeRequest) => {
       const targets = plan.slots.filter(slot=>numbers.includes(slot.number));
-      const sys = (attempt === 0 ? baseSystemPrompt : `${baseSystemPrompt} ${strictRetryPrompt}`) + (compact ? "" : "\n" + coursePracticeInstructions + "\n" + questionPresentation) + "\n" + correction;
+      const sys = (!profileIdentity && outputInstructions ? outputInstructions+"\n" : "") + (attempt === 0 ? baseSystemPrompt : `${baseSystemPrompt} ${strictRetryPrompt}`) + (compact ? "" : "\n" + coursePracticeInstructions + "\n" + questionPresentation) + "\n" + correction;
 
       // Keep inexpensive repairs on Flash. Only specialist/advanced requests use the Pro fallback.
       // - Attempt 1: Gemini Flash with generous timeout (handles 15-question diagram batches)

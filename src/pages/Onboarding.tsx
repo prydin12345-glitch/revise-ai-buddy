@@ -1,3 +1,6 @@
+import { clearOnboardingStatus } from "@/components/OnboardingGuard";
+import { setupComplete } from "@/lib/onboarding-status";
+import { useWorkspaceQueryScope } from "@/hooks/use-workspace-query-client";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { getSafeRedirectFromParams } from "@/lib/safe-redirect";
@@ -11,7 +14,7 @@ import { ExamNames } from "@/components/onboarding/setup/ExamNames";
 import { SetupSummary } from "@/components/onboarding/setup/SetupSummary";
 import { SubjectPicker } from "@/components/onboarding/setup/SubjectPicker";
 import TutorOnboarding from "@/components/onboarding/TutorOnboarding";
-import { accountDefaults, addSubject, emptySetup, removeSubject, subjectRows, type SetupDraft } from "@/lib/account-setup";
+import { accountDefaults, addSubject, emptySetup, removeSubject, setupRows, subjectRows, type SetupDraft } from "@/lib/account-setup";
 import { saveStudyDefaults } from "@/lib/save-study-defaults";
 import { subjectLetters } from "@/lib/subject-letters";
 import "@/styles/account.css";
@@ -32,6 +35,7 @@ const Onboarding = () => {
   const [searchParams] = useSearchParams();
   const nextPath = getSafeRedirectFromParams(searchParams, "next", "/dashboard");
   const { toast } = useToast();
+  const { client } = useWorkspaceQueryScope();
   const { primaryRole, loading: roleLoading } = useUserRole();
   const { subjects, loading: subjectsLoading, saveUserSubjects } = useSubjects();
 
@@ -45,18 +49,13 @@ const Onboarding = () => {
       } = await supabase.auth.getUser();
       if (!user) return;
 
-      const { data } = await supabase
-        .from("user_onboarding_status")
-        .select("subjects_completed, goals_completed")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      if (data?.subjects_completed && data?.goals_completed) {
+      if (await setupComplete(user.id)) {
+        clearOnboardingStatus();
         setAlreadyCompleted(true);
         navigate(nextPath, { replace: true });
       }
     };
-    checkAlreadyCompleted();
+    void checkAlreadyCompleted().catch(() => toast({title:"Could not check setup status", variant:"destructive"}));
   }, [navigate, nextPath]);
 
   useEffect(() => {
@@ -104,7 +103,7 @@ const Onboarding = () => {
     const rows = subjectRows(draft);
     const signature = JSON.stringify(rows);
     if (signature === savedRows.current) return true;
-    const saved = await saveUserSubjects(rows);
+    const saved = await saveUserSubjects(rows, primaryRole || "student");
     // The steps already show what was saved, and the message would cover the next button.
     if (saved) { savedRows.current = signature; sonnerToast.dismiss(); }
     return saved;
@@ -115,21 +114,6 @@ const Onboarding = () => {
     setSaving(true);
     try {
       if (!(await saveSubjects())) return;
-
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user) {
-        await supabase.from("user_onboarding_status").upsert(
-          {
-            user_id: user.id,
-            role: primaryRole || "student",
-            subjects_completed: true,
-            last_step: "subjects",
-          },
-          { onConflict: "user_id,role" }
-        );
-      }
 
       setExamAt(0);
       setStep("exams");
@@ -145,7 +129,7 @@ const Onboarding = () => {
     try {
       const userId = await saveStudyDefaults(accountDefaults(draft), false);
       const { error } = await supabase.from("user_onboarding_status").upsert(
-        { user_id: userId, role: "student", profile_completed: true, last_step: "profile" },
+        { user_id: userId, role: primaryRole || "student", profile_completed: true, last_step: "profile" },
         { onConflict: "user_id,role" },
       );
       if (error) throw error;
@@ -165,23 +149,15 @@ const Onboarding = () => {
         data: { user },
       } = await supabase.auth.getUser();
       if (!user) throw new Error("Not authenticated");
-      if (!(await saveSubjects())) return;
-
-      // For Codex: save each subject's exam board, level and named exams from `draft.subjects` here.
-      // See docs/account-and-set-up.md, "For Codex", item 1.
-
-      const { error } = await supabase.from("user_onboarding_status").upsert(
-        {
-          user_id: user.id,
-          role: primaryRole || "student",
-          subjects_completed: true,
-          goals_completed: true,
-          completed_at: new Date().toISOString(),
-          last_step: "goals",
-        },
-        { onConflict: "user_id,role" }
-      );
+      const {error} = await supabase.rpc("save_setup_subjects", {
+        p_role: primaryRole || "student",
+        p_finish: true,
+        p_subjects: setupRows(draft),
+      });
       if (error) throw error;
+      clearOnboardingStatus();
+      await Promise.all(["workspace-subjects","workspace-profiles"].map(key =>
+        client.invalidateQueries({queryKey:[key]})));
 
       toast({
         title: "Welcome aboard!",
@@ -202,6 +178,7 @@ const Onboarding = () => {
   };
 
   const handleTutorComplete = () => {
+    clearOnboardingStatus();
     navigate(nextPath, { replace: true });
   };
 

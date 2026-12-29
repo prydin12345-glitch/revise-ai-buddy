@@ -1,3 +1,4 @@
+import { profileLanguageInstructions } from "../_shared/profile-language.ts";
 import { providerFetch } from "../_shared/provider-usage.ts";
 import { StudentCredits } from "../_shared/student-credits.ts";
 import { questionPresentation, publicInsertNote } from "../_shared/question-presentation.ts";
@@ -525,6 +526,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
   const rawFormat = exam.exam_format;
   const formatData = Array.isArray(rawFormat) ? rawFormat[0] : rawFormat;
   const storedContext = exam.generation_context ?? null;
+  const languageNote = profileLanguageInstructions(undefined, storedContext?.output_language);
   const authoritativeTier = storedAssessmentTier(storedContext);
   const generationScope = biologyScopeFromContext(storedContext, {subject: exam.subject_id, educationalLevel: exam.qualification_level, examBoard: exam.exam_board});
   const guidedPlan = paperPlanForAttempt(storedContext, formatData?.profile_metadata?.paperBlueprint);
@@ -578,7 +580,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
           headers: { 'Authorization': `Bearer ${lovableApiKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model: 'google/gemini-2.5-flash',
-            messages: [{ role: 'user', content: figPrompt }],
+            messages: [{ role: 'user', content: [languageNote,figPrompt].filter(Boolean).join('\n') }],
             temperature: 0.4,
           }),
         });
@@ -799,7 +801,7 @@ async function processExamExtraction(draftId: string, userId: string, supabase: 
     original: detectedOriginalStructure?.parts,
     sections: detectedSections?.sections,
   });
-  const designNote = paperDesignInstructions(design);
+  const designNote = [languageNote,paperDesignInstructions(design)].filter(Boolean).join("\n");
   const { systemPrompt, userPrompt: extractionPrompt_raw } = buildPrompt({
     designNote,
     scope: generationScope,

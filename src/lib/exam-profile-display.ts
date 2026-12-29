@@ -1,3 +1,4 @@
+import { profileNeedsSetup } from '../../supabase/functions/_shared/profile-readiness';
 import {
   biologyPaperDefinition,
   buildPaperPlan,
@@ -12,6 +13,7 @@ import {
 
 export interface ProfileDisplaySource {
   profile_name: string;
+  topics?: string[];
   question_count: number;
   educational_tier: string | null;
   assessment_tier?: string | null;
@@ -90,6 +92,9 @@ export function examProfileDisplay(profile: ProfileDisplaySource) {
   ]
     .filter(Boolean)
     .join(" · ");
+  if (profileNeedsSetup(profile)) return {
+    mode: "Not finished", identity, paper: null, countLabel: "Add topics or a layout", timeLabel: null, marksLabel: null,
+  };
   const minutes = plan?.durationMinutes ?? profile.time_limit_minutes;
   const count = plan?.partCount ?? profile.question_count;
   return {

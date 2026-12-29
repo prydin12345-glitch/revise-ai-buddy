@@ -1,3 +1,4 @@
+import { setupComplete } from "@/lib/onboarding-status";
 import { useState, useEffect, Fragment } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -15,6 +16,10 @@ let onboardingStatusCache: {
   needsOnboarding: boolean;
   checkedAt: number;
 } | null = null;
+
+export function clearOnboardingStatus() {
+  onboardingStatusCache = null;
+}
 
 const CACHE_DURATION_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -76,16 +81,8 @@ export const OnboardingGuard = ({ children }: OnboardingGuardProps) => {
         return;
       }
 
-      const { data, error: statusError } = await supabase
-        .from("user_onboarding_status")
-        .select("subjects_completed, goals_completed")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
+      const requiresOnboarding = !(await setupComplete(user.id));
       if (cancelled) return;
-      if (statusError) throw statusError;
-
-      const requiresOnboarding = !data || !data.subjects_completed;
 
       // Store in cache
       onboardingStatusCache = {

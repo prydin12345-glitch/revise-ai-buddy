@@ -3,7 +3,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
-import { EXAM_BOARD_OPTIONS } from "@/lib/board-scrubber";
+import { getRegionBoards, incompatibleBoard } from "@/lib/board-level-mapping";
+import { useUserPreferences } from "@/hooks/useUserPreferences";
 import { SUBJECT_ICON_POOL, defaultIconIdFor } from "@/lib/subjectIcons";
 import { toast } from "sonner";
 
@@ -23,6 +24,9 @@ interface EditSubjectModalProps {
 }
 
 export const EditSubjectModal = ({ open, onOpenChange, subject, onSaved }: EditSubjectModalProps) => {
+  const { preferences } = useUserPreferences();
+  const boards = getRegionBoards(preferences?.curriculum_region);
+  const [custom, setCustom] = useState("");
   const [board, setBoard] = useState<string>("");
   const [colour, setColour] = useState<string>("#3B82F6");
   const [iconId, setIconId] = useState<string>("book");
@@ -30,18 +34,23 @@ export const EditSubjectModal = ({ open, onOpenChange, subject, onSaved }: EditS
 
   useEffect(() => {
     if (open) {
-      setBoard(subject.exam_board || "");
+      const available = incompatibleBoard(subject.exam_board, preferences?.curriculum_region) ? "" : subject.exam_board || "";
+      const known = getRegionBoards(preferences?.curriculum_region).some(b => b.id === available);
+      setBoard(available && !known ? "other" : available);
+      setCustom(known ? "" : available);
       setColour(subject.subject_color || "#3B82F6");
       setIconId(subject.subject_icon || defaultIconIdFor(subject.subject_name));
     }
-  }, [open, subject]);
+  }, [open, subject, preferences?.curriculum_region]);
 
   const handleSave = async () => {
+    if (!board && incompatibleBoard(subject.exam_board, preferences?.curriculum_region) &&
+        !window.confirm("Clear the previous exam board for this subject?")) return;
     setSaving(true);
     const { error } = await supabase
       .from("user_subjects")
       .update({
-        exam_board: board || null,
+        exam_board: (board === "other" ? custom.trim() : board) || null,
         subject_color: colour,
         subject_icon: iconId,
       } as any)
@@ -72,10 +81,12 @@ export const EditSubjectModal = ({ open, onOpenChange, subject, onSaved }: EditS
               className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-[13px]"
             >
               <option value="">No board set</option>
-              {EXAM_BOARD_OPTIONS.map((b: any) => (
+              {boards.map((b) => (
                 <option key={b.id} value={b.id}>{b.name}</option>
               ))}
             </select>
+            {board==="other" && <input className="h-9 w-full rounded-md border bg-background px-2.5 text-[13px]"
+              aria-label="Custom exam authority" value={custom} maxLength={180} onChange={event=>setCustom(event.target.value)} />}
             <p className="text-[11px] text-muted-foreground">
               Changing the board only affects new exams and quizzes — your profiles, attempts and history stay exactly as they are.
             </p>

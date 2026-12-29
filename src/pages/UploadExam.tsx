@@ -1,3 +1,5 @@
+import { generationDefaults } from "@/lib/generation-defaults";
+import { profileNeedsSetup } from '../../supabase/functions/_shared/profile-readiness';
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { uploadExam } from "@/lib/upload-exam";
@@ -50,28 +52,6 @@ export default function UploadExam() {
   const { examProfiles, getProfilesForSubject } = useSubjectProfiles();
   const { subjects: userSubjects } = useUserSubjects();
 
-  // Resolve subject-level exam board
-  const subjectBoard = useMemo(() => {
-    if (!subjectId) return null;
-    const match = userSubjects.find(s => s.subject_name?.toLowerCase() === subjectId.toLowerCase());
-    return match?.exam_board || null;
-  }, [subjectId, userSubjects]);
-
-  const dynamicLevels = getLevelsForBoard(examBoard || null);
-
-  // Pre-fill from preferences once loaded
-  useEffect(() => {
-    if (!prefsLoading && preferences) {
-      if (preferences.preferred_exam_board && !examBoard) {
-        setExamBoard(preferences.preferred_exam_board);
-      }
-      if (preferences.preferred_educational_level && !educationalTier) {
-        setEducationalTier(preferences.preferred_educational_level);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefsLoading, preferences]);
-
   const subjectProfiles = useMemo(
     () => (subjectId ? getProfilesForSubject(subjectId) : []),
     [subjectId, getProfilesForSubject]
@@ -90,9 +70,8 @@ export default function UploadExam() {
     ? (selectedProfile.written_question_count ?? Math.max(selectedProfile.question_count - (selectedProfile.mcq_count ?? 0), 0))
     : null;
 
-  // Effective exam board: profile > subject-level > manual selection > user preference
-  const effectiveExamBoard = selectedProfile?.exam_board || subjectBoard || examBoard || preferences?.preferred_exam_board || '';
-  const effectiveEducationalTier = selectedProfile?.educational_tier || educationalTier;
+  const {board:effectiveExamBoard,level:effectiveEducationalTier,levels:dynamicLevels} =
+    generationDefaults(userSubjects,subjectId,preferences,selectedProfile,examBoard,educationalTier);
 
   const isLockedByProfile = !!selectedProfile && !followReference;
   const showReferenceToggle = !!selectedProfile && !!file;
@@ -128,9 +107,9 @@ export default function UploadExam() {
       const generationContext = resolveProfileContext({
         subjectName: subjectId,
         profile: (selectedProfile as any) ?? null,
-        subjectExamBoard: subjectBoard,
+        subjectExamBoard: effectiveExamBoard,
         manualExamBoard: examBoard,
-        manualEducationalTier: educationalTier,
+        manualEducationalTier: effectiveEducationalTier,
         preferredExamBoard: preferences?.preferred_exam_board,
         preferredEducationalLevel: preferences?.preferred_educational_level,
       });
@@ -195,6 +174,7 @@ export default function UploadExam() {
               <Label htmlFor="subject" className="text-base font-medium">Subject</Label>
               <Select value={subjectId} onValueChange={(value) => {
                 setSubjectId(value);
+                setEducationalTier("");
                 setErrors({ ...errors, subject: "" });
                 setSelectedProfileId(null);
                 setFollowReference(false);
@@ -226,8 +206,8 @@ export default function UploadExam() {
                   </SelectTrigger>
                   <SelectContent>
                     {subjectProfiles.map((profile) => (
-                      <SelectItem key={profile.id} value={profile.id}>
-                        {profile.profile_name} — {profile.question_count}Q
+                      <SelectItem key={profile.id} value={profile.id} disabled={profileNeedsSetup(profile)}>
+                        {profile.profile_name} — {profileNeedsSetup(profile) ? "Not finished" : profile.question_count+"Q"}
                         {profile.time_limit_minutes ? `, ${profile.time_limit_minutes}min` : ''}
                       </SelectItem>
                     ))}
@@ -373,7 +353,7 @@ export default function UploadExam() {
               <CollapsibleContent className="space-y-4 pt-4">
                 <div className="space-y-2">
                   <Label htmlFor="educational-tier" className="text-base font-medium">Educational Level (Optional)</Label>
-                  <Select value={educationalTier} onValueChange={setEducationalTier}>
+                  <Select value={effectiveEducationalTier} onValueChange={setEducationalTier}>
                     <SelectTrigger className="h-11">
                       <SelectValue placeholder="Select level..." />
                     </SelectTrigger>

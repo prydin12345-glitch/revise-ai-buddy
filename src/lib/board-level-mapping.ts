@@ -73,8 +73,8 @@ export function getRegionBoards(region: string | null | undefined) {
     NZ: ['ncea', 'ib'],
     IB: ['ib'],
   };
-  if (!region) return EXAM_BOARD_OPTIONS;
-  const ids = available[curriculumId(region) ?? ''] ?? [];
+  const system = curriculumId(region);
+  const ids = [...(available[system ?? ''] ?? []), 'ib', ...(system === 'IB' ? [] : ['cie'])];
   return EXAM_BOARD_OPTIONS.filter(board => board.id === 'other' || ids.includes(board.id));
 }
 
@@ -146,4 +146,11 @@ export function getBoardMarkSchemeStyle(boardId: string): string {
   };
 
   return styles[boardId] ?? 'Use clear mark scheme with numbered points, one mark per point.';
+}
+
+/** Unknown institution names have no geographical mapping. Never erase them automatically. */
+export function incompatibleBoard(value: string | null | undefined, region: string | null | undefined) {
+  const key = value?.trim().toLowerCase();
+  const known = EXAM_BOARD_OPTIONS.find(board => board.id === key || board.name.toLowerCase() === key);
+  return !!known && !getRegionBoards(region).some(board => board.id === known.id);
 }

@@ -136,7 +136,7 @@ serve(withAIQuota('regenerate-question', async (req, requestAI) => {
       'Rewrite this one assessed task and its private answer. Maintain its planned learning objective, response type and mark value.',
       'Keep the existing booklet, question-local table or graph and any choice options. Use their exact facts and numerical values. Preserve every booklet citation in the original question.',
       'Return only JSON with question_text and correct_answer strings. For a numerical Physics task, also supply the required private calculation_checks field.',
-      profileLanguageInstructions(plan?.profileIdentity),
+      profileLanguageInstructions(plan?.profileIdentity, exam.generation_context?.output_language),
       assessmentRuleInstructions(part ? [part] : []),
       guidedStimulusInstructions(stimulus, part ? [part] : []),
       publicInsertNote(publicResources),

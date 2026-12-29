@@ -1,3 +1,4 @@
+import { profileNeedsSetup, unfinishedProfileMessage } from './profile-readiness.ts';
 import {EDEXCEL_ALEVEL_BIOLOGY_B_ID} from './assessment-tier.ts';
 import {edexcelBiologyBContentIssue} from './edexcel-alevel-biology-b-scope.ts';
 import {selectVisualAssessment,applyVisualAssessment,seededVisualRows} from './biology-visual-assessment.ts';
@@ -30,6 +31,7 @@ export interface ResolvedGenerationContext extends ResolvedPaperSelection {
   profileTemplate?: ReturnType<typeof snapshotTemplate>;
   profileApproval?: ReturnType<typeof evaluateApproval>;
   visualAssets?: SavedVisualAssessment;
+  outputLanguage?: string;
   contextVersion: number;
   subjectName: string;
   profileId: string | null;
@@ -88,13 +90,12 @@ export const resolveProfileContext = async (
       .maybeSingle();
     if (error) throw new ProfileContextError("Could not load exam profile", 500);
     if (!data) throw new ProfileContextError("Exam profile not found", 404);
+    if (profileNeedsSetup(data)) throw new ProfileContextError(unfinishedProfileMessage, 422);
     profile = data;
   }
 
   const subjectName = clean(profile?.subject_name) ?? args.subjectName;
-  const examBoard = clean(profile?.exam_board) ?? clean(args.examBoard);
-  const educationalTier =
-    clean(profile?.educational_tier) ?? clean(args.educationalTier);
+
 
   // Only a row loaded through the ownership filter can supply trusted provenance.
   let savedTemplate: ReturnType<typeof snapshotTemplate>;
@@ -129,6 +130,29 @@ export const resolveProfileContext = async (
     };
   }
 
+  // A reviewed template above is authoritative. For other new attempts,
+  // read the learner's own defaults once and freeze the exam language.
+  // Registered paper contracts already specify their own course and
+  // language conventions. Do not overlay a later account preference.
+  const [subject, preferences] = profile?.paper_blueprint?.paperContract
+    ? [{data:null,error:null}, {data:null,error:null}]
+    : await Promise.all([
+    supabase.from("user_subjects").select("exam_board,educational_tier")
+      .eq("user_id",args.userId).eq("subject_name",subjectName).maybeSingle(),
+    supabase.from("user_preferences").select("language,preferred_exam_board,preferred_educational_level")
+      .eq("user_id",args.userId).maybeSingle(),
+  ]);
+  if (subject.error || preferences.error) throw new ProfileContextError("Could not load study settings.",500);
+  const examBoard = clean(profile?.exam_board) ?? clean(subject.data?.exam_board)
+    ?? clean(args.examBoard) ?? clean(preferences.data?.preferred_exam_board);
+  const educationalTier = clean(profile?.educational_tier) ?? clean(args.educationalTier)
+    ?? clean(subject.data?.educational_tier) ?? clean(preferences.data?.preferred_educational_level);
+  const language = clean(preferences.data?.language);
+  let outputLanguage: string | undefined;
+  if (language && /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(language)) {
+    try { outputLanguage = Intl.getCanonicalLocales(language)[0]; }
+    catch { throw new ProfileContextError("Check your exam language in Settings."); }
+  }
   const lookup = { subject: subjectName, examBoard, educationalTier, courseId: profileCourseId(profile?.paper_blueprint) };
   const supported = supportsAssessmentTier(lookup);
 
@@ -159,6 +183,7 @@ export const resolveProfileContext = async (
     await seededVisualRows(plan); // Verify shipped bytes before spending any model call.
   }
   return {
+    ...(outputLanguage ? {outputLanguage} : {}),
     ...(savedTemplate ? {profileTemplate: savedTemplate} : {}),
     ...(profileApproval ? {profileApproval} : {}),
     ...(visualAssets?{visualAssets}:{}),
@@ -182,6 +207,7 @@ export const toStoredGenerationContext = (
 ): Record<string, unknown> => ({
   context_version: ctx.contextVersion,
   subject_name: ctx.subjectName,
+  ...(ctx.outputLanguage ? {output_language:ctx.outputLanguage} : {}),
   ...(ctx.physicsPaperPlan ? {physics_paper_plan:{
     ...ctx.physicsPaperPlan,
     // Shared attempts retain the checked allocation, not private upload ids.

@@ -1,3 +1,4 @@
+import { generationDefaults } from "@/lib/generation-defaults";
 import { practiceMedia } from "../../supabase/functions/_shared/practice-plan";
 import { CreditQuote } from "@/components/CreditQuote";
 import { useSetupDraft } from "@/hooks/use-setup-draft";
@@ -42,6 +43,7 @@ import { CurriculumPromptModal, TopicLimitWarning } from "@/components/exam/Curr
 import { CurriculumTopicBadge } from "@/components/exam/CurriculumTopicBadge";
 import { useExamNameValidator } from "@/hooks/useExamNameValidator";
 import { useUserPreferences } from "@/hooks/useUserPreferences";
+import { profileNeedsSetup, unfinishedProfileMessage } from "../../supabase/functions/_shared/profile-readiness";
 import { resolveProfileContext } from "@/lib/profile-context";
 import { getBoardDisplayName } from "@/lib/board-scrubber";
 import { profileTopicLabel } from "@/lib/profile-topic-presentation";
@@ -51,7 +53,7 @@ type QuestionFormat = 'written_only' | 'mcq_only' | 'mixed';
 const CreatePracticeQuestions = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { getSubjectColor, getSubjectExamBoard } = useUserSubjects();
+  const { getSubjectColor, subjects: savedSubjects } = useUserSubjects();
   const { getProfilesForSubject, getTopicsForSubject } = useSubjectProfiles();
   const { preferences, loading: prefsLoading } = useUserPreferences();
   
@@ -132,28 +134,14 @@ const CreatePracticeQuestions = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-populate board & level from user preferences
-  useEffect(() => {
-    if (!prefsLoading && preferences) {
-      if (preferences.preferred_exam_board && !examBoard) {
-        setExamBoard(preferences.preferred_exam_board);
-      }
-      if (preferences.preferred_educational_level && !educationalTier) {
-        setEducationalTier(preferences.preferred_educational_level);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefsLoading, preferences]);
 
-  const effectiveExamBoard = examBoard || preferences?.preferred_exam_board || "";
-  const effectiveEducationalTier =
-    educationalTier === "other"
-      ? customEducationalTier
-      : educationalTier || preferences?.preferred_educational_level || "";
-  const effectiveLevelOptions = getLevelsForBoard(effectiveExamBoard || null);
+
   const selectedProfile = selectedProfileId && selectedProfileId !== 'all_topics'
     ? getProfilesForSubject(subjectId).find(profile => profile.id === selectedProfileId)
     : null;
+  const {board:effectiveExamBoard,level:chosenLevel,levels:effectiveLevelOptions} =
+    generationDefaults(savedSubjects,subjectId,preferences,selectedProfile,examBoard,educationalTier);
+  const effectiveEducationalTier = chosenLevel === "other" ? customEducationalTier.trim() : chosenLevel;
   const getTopicLabel = (topic: string) => profileTopicLabel(selectedProfile, topic);
 
   // Pre-fill from weak topics navigation
@@ -196,7 +184,7 @@ const CreatePracticeQuestions = () => {
       return () => clearTimeout(timer);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefillSubtopic, prefillSource, prefillSubject, prefillProfileId, subjectId, selectedProfileId]);
+  }, [prefillSubtopic, prefillSource, prefillSubject, prefillProfileId, subjectId, selectedProfileId, getProfilesForSubject]);
 
   const handleSubjectChange = (value: string) => {
     if (value !== subjectId) {
@@ -213,12 +201,9 @@ const CreatePracticeQuestions = () => {
     setProfileMaxQuestions(null);
     setProfileTopics([]);
     
-    // Pull subject-level exam board if set
-    const subjectBoard = getSubjectExamBoard(value);
-    if (subjectBoard) {
-      setExamBoard(subjectBoard);
-    }
-    
+    setExamBoard("");
+    setEducationalTier("");
+
     // Check if user has topics/profiles for smart prompt
     const topics = getTopicsForSubject(value);
     const profiles = getProfilesForSubject(value);
@@ -235,10 +220,8 @@ const CreatePracticeQuestions = () => {
       setProfileTopics(profile.topics);
       setProfileMaxQuestions(profile.question_count);
 
-      // Inherit the profile's course context — previously only topics and the
-      // question count came across, so board and level silently reverted.
-      if (profile.exam_board) setExamBoard(profile.exam_board);
-      if (profile.educational_tier) setEducationalTier(profile.educational_tier);
+
+
     }
     setShowProfilePrompt(false);
   };
@@ -305,6 +288,13 @@ const CreatePracticeQuestions = () => {
   const effectiveWrittenCount = questionFormat === 'written_only' ? questionCount : questionFormat === 'mixed' ? questionCount - mcqCount : 0;
 
   const handleGenerate = async () => {
+    if (profileNeedsSetup(selectedProfile)) {
+      toast.error(unfinishedProfileMessage);
+      return;
+    }
+    if (selectedProfileId && selectedProfileId !== 'all_topics' && !selectedProfile) {
+      toast.error("Wait for your saved profile or choose another one."); return;
+    }
     // Validation
     if (!setName.trim()) {
       toast.error("Please enter a set name");
@@ -420,7 +410,7 @@ const CreatePracticeQuestions = () => {
         subjectName: subjectId,
         practice: true,
         profile: activeProfile as any,
-        subjectExamBoard: getSubjectExamBoard(subjectId),
+        subjectExamBoard: effectiveExamBoard,
         manualExamBoard: examBoard === "other" ? customExamBoard.trim() : effectiveExamBoard,
         manualEducationalTier: effectiveEducationalTier,
         preferredExamBoard: preferences?.preferred_exam_board,
@@ -997,7 +987,7 @@ const CreatePracticeQuestions = () => {
                       </Tooltip>
                     </TooltipProvider>
                   </div>
-                  <Select value={educationalTier || preferences?.preferred_educational_level || ""} onValueChange={setEducationalTier}>
+                  <Select value={chosenLevel} onValueChange={setEducationalTier}>
                     <SelectTrigger id="educational-tier-mobile">
                       <SelectValue placeholder="Select level..." />
                     </SelectTrigger>
@@ -1182,7 +1172,7 @@ const CreatePracticeQuestions = () => {
                       </Tooltip>
                     </TooltipProvider>
                   </div>
-                  <Select value={educationalTier || preferences?.preferred_educational_level || ""} onValueChange={setEducationalTier}>
+                  <Select value={chosenLevel} onValueChange={setEducationalTier}>
                     <SelectTrigger id="educational-tier">
                       <SelectValue placeholder="Select level..." />
                     </SelectTrigger>

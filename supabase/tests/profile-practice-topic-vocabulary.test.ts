@@ -90,10 +90,13 @@ function questions(topic: string, biology = false) {
 }
 
 async function generate(options: {
-  requested?: string[]; returnedTopic?: string; invalidAttempts?: number; legacy?: boolean;
+  manualLanguage?: string; requested?: string[]; returnedTopic?: string; invalidAttempts?: number; legacy?: boolean;
   settings?: Record<string,unknown>; course?:"fr"|"history"; maths?: boolean; reply?: (attempt:number) => unknown[];
 } = {}) {
-  const context: Record<string, any> = options.legacy ? { ...paper2Snapshot("higher", "short_practice"), profile_id: "profile" } : await savedContext(options.maths,options.course);
+  const context: Record<string, any> = options.manualLanguage ? {
+    context_version: 2, resolved_by: "server", profile_id: "profile", subject_name: "Business",
+    exam_board: "edexcel", educational_tier: "level3_a_level", output_language: options.manualLanguage,
+  } : options.legacy ? { ...paper2Snapshot("higher", "short_practice"), profile_id: "profile" } : await savedContext(options.maths,options.course);
   const before = structuredClone(context);
   const requested = options.requested ?? [...leaves];
   const set: Record<string, any> = {
@@ -321,4 +324,11 @@ it("stops before a provider call for an unavailable pack",async()=>{
   expect(r.calls).toHaveLength(0);
   expect(r.set.extraction_status).toBe("failed");
   expect(r.credits).toEqual([]);
+});
+
+it("uses the chosen language on the first manual quiz request and repair", async () => {
+  const result = await generate({manualLanguage:"fr", requested:["Market research"], invalidAttempts:1});
+  expect(result.set.extraction_status,JSON.stringify(result.errors)).toBe("completed");
+  expect(result.calls).toHaveLength(2);
+  for (const call of result.calls) expect(JSON.stringify(call.messages)).toContain("French (fr)");
 });

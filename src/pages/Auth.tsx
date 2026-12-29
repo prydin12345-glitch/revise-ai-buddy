@@ -11,6 +11,23 @@ import { toast as sonnerToast } from "sonner";
 
 const GOOGLE_REDIRECT_KEY = "examly-google-redirect";
 
+const GOOGLE_ROLE_KEY = "examly-google-signup-role";
+function clearGoogleIntent() {
+  sessionStorage.removeItem(GOOGLE_REDIRECT_KEY);
+  sessionStorage.removeItem(GOOGLE_ROLE_KEY);
+}
+
+// This is a preference only. The server consumes a one-use registration
+// created by auth.users INSERT and cannot change an existing role.
+async function finishGoogleSignup() {
+  const role = sessionStorage.getItem(GOOGLE_ROLE_KEY);
+  const {error} = await supabase.rpc("finish_google_signup", {
+    p_role: role === "teacher" || role === "tutor" ? role : "student",
+  });
+  if (error) throw error;
+  clearGoogleIntent();
+}
+
 const GoogleLogo = () => (
   <svg
     xmlns="http://www.w3.org/2000/svg"
@@ -63,14 +80,17 @@ const Auth = () => {
   const nextPath = getSafeRedirectFromParams(searchParams, "next", "");
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) {
-        const storedPath = sessionStorage.getItem(GOOGLE_REDIRECT_KEY);
-        const destination = nextPath || getSafeRedirectPath(storedPath || "", "/dashboard");
-        sessionStorage.removeItem(GOOGLE_REDIRECT_KEY);
-        navigate(destination, { replace: true });
-      }
+    let active = true;
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (!active || !session) return;
+      const storedPath = sessionStorage.getItem(GOOGLE_REDIRECT_KEY);
+      const destination = nextPath || getSafeRedirectPath(storedPath || "", "/dashboard");
+      if (storedPath || session.user.app_metadata?.provider === "google") await finishGoogleSignup();
+      if (active) navigate(destination, { replace: true });
+    }).catch(() => {
+      if (active) sonnerToast.error("We couldn’t finish signing you in. Reload to try again.");
     });
+    return () => { active = false; };
   }, [navigate, nextPath]);
 
   const handleForgotPassword = async () => {
@@ -127,7 +147,9 @@ const Auth = () => {
 
     const destination = nextPath || (mode === "signup" ? "/onboarding" : "/dashboard");
     sessionStorage.setItem(GOOGLE_REDIRECT_KEY, destination);
+    sessionStorage.setItem(GOOGLE_ROLE_KEY, mode === "signup" ? selectedRole : "student");
     setGoogleLoading(true);
+    let authenticated = false;
 
     try {
       const result = await lovable.auth.signInWithOAuth("google", {
@@ -135,7 +157,7 @@ const Auth = () => {
       });
 
       if (result.error) {
-        sessionStorage.removeItem(GOOGLE_REDIRECT_KEY);
+        clearGoogleIntent();
         toast({
           title: "Google sign-in failed",
           description: result.error instanceof Error ? result.error.message : "Please try again.",
@@ -146,10 +168,11 @@ const Auth = () => {
 
       if (result.redirected) return;
 
-      sessionStorage.removeItem(GOOGLE_REDIRECT_KEY);
+      authenticated = true;
+      await finishGoogleSignup();
       navigate(destination, { replace: true });
     } catch (error) {
-      sessionStorage.removeItem(GOOGLE_REDIRECT_KEY);
+      if (!authenticated) clearGoogleIntent();
       toast({
         title: "Google sign-in failed",
         description: error instanceof Error ? error.message : "Please try again.",

@@ -3562,6 +3562,8 @@ export type Database = {
           created_at: string
           curriculum_tag: string | null
           custom_name: string | null
+          educational_tier: string | null
+          setup_pending: boolean
           exam_board: string | null
           id: string
           is_custom: boolean | null
@@ -3579,6 +3581,8 @@ export type Database = {
           created_at?: string
           curriculum_tag?: string | null
           custom_name?: string | null
+          educational_tier?: string | null
+          setup_pending?: boolean
           exam_board?: string | null
           id?: string
           is_custom?: boolean | null
@@ -3595,6 +3599,8 @@ export type Database = {
           created_at?: string
           curriculum_tag?: string | null
           custom_name?: string | null
+          educational_tier?: string | null
+          setup_pending?: boolean
           exam_board?: string | null
           id?: string
           is_custom?: boolean | null
@@ -3786,6 +3792,9 @@ export type Database = {
       }
     }
     Functions: {
+      finish_google_signup: { Args: { p_role: string }, Returns: boolean }
+      save_setup_subjects: { Args: { p_subjects: Json, p_role: string, p_finish: boolean }, Returns: undefined }
+      save_curriculum_change: { Args: { p_values: Json, p_clear: Json }, Returns: undefined }
       acquire_profile_builder_job: {
         Args: { p_owner: string; p_request: string }
         Returns: Json

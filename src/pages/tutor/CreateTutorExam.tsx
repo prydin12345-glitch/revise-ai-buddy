@@ -1,3 +1,5 @@
+import {profileNeedsSetup, unfinishedProfileMessage} from '../../../supabase/functions/_shared/profile-readiness';
+import { generationDefaults } from "@/lib/generation-defaults";
 import { startingTimer } from "@/lib/exam-timer-defaults";
 import { CreditQuote } from "@/components/CreditQuote";
 import { useSetupDraft } from "@/hooks/use-setup-draft";
@@ -46,7 +48,7 @@ const getRandomColor = () => {
 
 export default function CreateTutorExam() {
   const navigate = useNavigate();
-  const { getSubjectColor, saveOrUpdateSubject, getSubjectExamBoard } = useUserSubjects();
+  const { getSubjectColor, saveOrUpdateSubject, subjects: savedSubjects } = useUserSubjects();
   const { getProfilesForSubject, getTopicsForSubject } = useSubjectProfiles();
   const { preferences } = useUserPreferences();
   
@@ -64,16 +66,7 @@ export default function CreateTutorExam() {
   const [examBoard, setExamBoard] = useState("");
   const [qualificationLevel] = useState("");
 
-  // Auto-populate from preferences
-  useEffect(() => {
-    if (preferences?.preferred_exam_board && !examBoard) {
-      setExamBoard(preferences.preferred_exam_board);
-    }
-    if (preferences?.preferred_educational_level && !educationalTier) {
-      setEducationalTier(preferences.preferred_educational_level);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preferences]);
+
   
   // File uploads
   const [file, setFile] = useState<File | null>(null);
@@ -85,7 +78,10 @@ export default function CreateTutorExam() {
   
   // Format settings
   const [useOriginal, setUseOriginal] = useState(true);
-  const [educationalTier, setEducationalTier] = useState("");
+  const [manualLevel, setEducationalTier] = useState("");
+  const activeProfile = getProfilesForSubject(subjectId).find(profile=>profile.id===selectedProfile);
+  const {board:chosenBoard,level:educationalTier,levels:levelOptions} =
+    generationDefaults(savedSubjects,subjectId,preferences,activeProfile,examBoard,manualLevel);
   const [customTier, setCustomTier] = useState("");
   
   // Custom exam structure
@@ -166,6 +162,8 @@ export default function CreateTutorExam() {
   const handleSubjectChange = (newSubject: string) => {
     if (selectedProfile) applyStartingTimer(null);
     setSubjectId(newSubject);
+    setExamBoard("");
+    setEducationalTier("");
     setSelectedProfile(null);
     setProfileMaxQuestions(null);
     
@@ -202,6 +200,9 @@ export default function CreateTutorExam() {
   };
 
   const handleGenerate = async () => {
+    if (selectedProfile && selectedProfile !== 'all_topics' && (!activeProfile || profileNeedsSetup(activeProfile))) {
+      toast({title:unfinishedProfileMessage,variant:"destructive"});return;
+    }
     // Validation
     if (!examName.trim()) {
       setExamNameError(true);
@@ -289,7 +290,8 @@ export default function CreateTutorExam() {
       formData.append('file', file);
       formData.append('subjectId', subjectId);
       formData.append('fileName', examName);
-      if (examBoard) formData.append('examBoard', examBoard);
+      if (chosenBoard) formData.append('examBoard', chosenBoard);
+      formData.append('educationalTier', educationalTier === 'other' ? customTier.trim() : educationalTier);
       if (qualificationLevel) formData.append('qualificationLevel', qualificationLevel);
       if (notes) formData.append('notes', notes);
       if (resourcePack) formData.append('resourcePackId', resourcePack.id);
@@ -434,7 +436,7 @@ export default function CreateTutorExam() {
 
   const setupDraft = useSetupDraft({
     item: 'create-tutor-exam',
-    values: { selectedProfile, profileMaxQuestions, examName, notes, subjectId, subjectColor, examBoard, useOriginal, educationalTier, customTier, totalQuestions, oneMarkCount, twoMarkCount, fourMarkCount, extendedCount, topicWeighting, includeDiagrams, includeMCQ, includeGraphs, timerEnabled, timerDuration, duration },
+    values: { selectedProfile, profileMaxQuestions, examName, notes, subjectId, subjectColor, examBoard, useOriginal, educationalTier:manualLevel, customTier, totalQuestions, oneMarkCount, twoMarkCount, fourMarkCount, extendedCount, topicWeighting, includeDiagrams, includeMCQ, includeGraphs, timerEnabled, timerDuration, duration },
     dirty: !!(examName.trim() || notes.trim() || subjectId),
     enabled: !generating,
     restore: values => {
@@ -579,7 +581,7 @@ export default function CreateTutorExam() {
                   <ResourcePackUploader
                     subjectId={subjectId}
                     educationalTier={educationalTier === 'other' ? customTier : educationalTier}
-                    examBoard={examBoard}
+                    examBoard={chosenBoard}
                     onPackReady={setResourcePack}
                     onPackCleared={() => setResourcePack(null)}
                     currentPack={resourcePack}
@@ -593,7 +595,7 @@ export default function CreateTutorExam() {
                   <AIResourceGenerator
                     subjectId={subjectId}
                     educationalTier={educationalTier === 'other' ? customTier : educationalTier}
-                    examBoard={examBoard}
+                    examBoard={chosenBoard}
                     subtopics={[]}
                     onPackReady={setResourcePack}
                     subjectColor={subjectColor}
@@ -694,7 +696,7 @@ export default function CreateTutorExam() {
                     <SelectValue placeholder="Select educational level..." />
                   </SelectTrigger>
                   <SelectContent className="bg-popover border-border">
-                    {getLevelsForBoard(examBoard || preferences?.preferred_exam_board).map((level) => (
+                    {levelOptions.map((level) => (
                       <SelectItem key={level.id} value={level.id}>
                         {level.label}
                       </SelectItem>

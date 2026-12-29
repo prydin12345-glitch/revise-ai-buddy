@@ -182,9 +182,9 @@ serve(async (req) => {
       if (!profilePlan) throw new Error('Profile marking requires the protected saved template.');
       biologyMarkingInstructions(examData.generation_context);
     }
-    const language = profileLanguage(profilePlan?.profileIdentity);
+    const language = profileLanguage(profilePlan?.profileIdentity, examData.generation_context?.output_language);
     const labels = markingLabels(language);
-    const markingFetch = profileMarkingFetch(paidMarkingFetch, profilePlan);
+    const markingFetch = profileMarkingFetch(paidMarkingFetch, profilePlan, examData.generation_context?.output_language);
     const isMathExam = profilePlan?.profileIdentity
       ? isMathematicsSubject(profilePlan.profileIdentity.subject)
       : examData.subject_id?.toLowerCase().includes('math') || false;

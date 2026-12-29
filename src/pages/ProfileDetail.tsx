@@ -1,3 +1,4 @@
+import { profileNeedsSetup } from '../../supabase/functions/_shared/profile-readiness';
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
@@ -216,14 +217,14 @@ export default function ProfileDetail() {
                 )}
                 <span className="text-muted-foreground/50">·</span>
                 <span className="text-11 text-muted-foreground">
-                  {profile.question_count} questions
+                  {profileNeedsSetup(profile) ? "Not finished" : `${profile.question_count} questions`}
                 </span>
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
+            <button disabled={profileNeedsSetup(profile)}
               onClick={() =>
                 navigate(`/create-practice-questions?profileId=${profileId}&subject=${encodeURIComponent(decodedSubject)}`)
               }
@@ -232,7 +233,7 @@ export default function ProfileDetail() {
               <ListChecks className="w-3.5 h-3.5" />
               Practice quiz
             </button>
-            <button
+            <button disabled={profileNeedsSetup(profile)}
               onClick={() =>
                 navigate(`/upload?profileId=${profileId}&subject=${encodeURIComponent(decodedSubject)}`)
               }

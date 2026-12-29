@@ -1,3 +1,4 @@
+import { OnboardingGuard, clearOnboardingStatus } from '@/components/OnboardingGuard';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -5,23 +6,30 @@ import Auth from '@/pages/Auth';
 import Onboarding from '@/pages/Onboarding';
 
 const mocks = vi.hoisted(() => ({
-  signUp: vi.fn(), signIn: vi.fn(), saveUserSubjects: vi.fn(), saveStudyDefaults: vi.fn(), upsert: vi.fn(), insert: vi.fn(), role: 'student',
+  complete:false, finish:vi.fn(), signUp: vi.fn(), signIn: vi.fn(), saveUserSubjects: vi.fn(), saveStudyDefaults: vi.fn(), upsert: vi.fn(), insert: vi.fn(), role: 'student',
 }));
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: {
+    rpc:mocks.finish,
     auth: {
+      onAuthStateChange:vi.fn(),
       getSession: async () => ({ data: { session: null } }),
       getUser: async () => ({ data: { user: { id: 'u1', email: 'sam@example.com', user_metadata: { first_name: 'Sam', last_name: 'Lee' } } } }),
       signUp: mocks.signUp, signInWithPassword: mocks.signIn,
     },
     from: (table: string) => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }),
+      select: () => ({ eq: async () => ({data:mocks.complete ? [{
+        subjects_completed:true, goals_completed:mocks.role!=='tutor', tutor_profile_completed:mocks.role==='tutor',
+        last_step:mocks.role==='tutor'?'tutor_profile':'goals',
+      }] : []}) }),
       upsert: async (row: unknown) => { mocks.upsert(table, row); return { error: null }; },
       insert: async (row: unknown) => { mocks.insert(table, row); return { error: null }; },
     }),
   },
 }));
 vi.mock('@/integrations/lovable', () => ({ lovable: { auth: { signInWithOAuth: vi.fn() } } }));
+vi.mock('@/components/onboarding/TutorOnboarding',()=>({default:({onComplete}:{onComplete:()=>void})=>
+  <button onClick={()=>{mocks.complete=true;onComplete();}}>Finish tutor setup</button>}));
 vi.mock('@/hooks/useUserRole', () => ({ useUserRole: () => ({ primaryRole: mocks.role, loading: false }) }));
 vi.mock('@/hooks/useSubjects', () => ({
   useSubjects: () => ({
@@ -46,8 +54,10 @@ const type = (label: string, value: string) => fireEvent.change(screen.getByLabe
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.role = 'student';
+  mocks.complete=false; clearOnboardingStatus();
   mocks.signUp.mockResolvedValue({ data: { user: { id: 'u1' }, session: null }, error: null });
   mocks.saveUserSubjects.mockResolvedValue(true);
+  mocks.finish.mockResolvedValue({error:null});
   mocks.saveStudyDefaults.mockResolvedValue('u1');
   window.scrollTo = vi.fn() as never;
 });
@@ -148,10 +158,12 @@ describe('setting up', () => {
     type('Colour', '20');
     press('Go to Examly');
     expect(await screen.findByText('Dashboard page')).toBeInTheDocument();
-    expect(mocks.saveUserSubjects).toHaveBeenCalledTimes(2);
-    expect(mocks.saveUserSubjects.mock.calls[1][0][0].subject_color).not.toBe(before);
+    expect(mocks.finish).toHaveBeenCalledWith('save_setup_subjects',expect.objectContaining({
+      p_role:'student',p_finish:true,p_subjects:[expect.objectContaining({subject_name:'Biology',exams:expect.arrayContaining(['Practical'])}),expect.anything()],
+    }));
+    expect(mocks.finish.mock.calls[0][1].p_subjects[0].subject_color).not.toBe(before);
     expect(mocks.insert).not.toHaveBeenCalled();
-    expect(mocks.upsert).toHaveBeenLastCalledWith('user_onboarding_status', expect.objectContaining({ subjects_completed: true, goals_completed: true }));
+    expect(mocks.upsert).toHaveBeenLastCalledWith('user_onboarding_status', expect.objectContaining({role:'student',profile_completed:true}));
   });
 
   it('saves subjects once when nothing changes, and stays put when saving fails', async () => {
@@ -181,4 +193,24 @@ describe('setting up', () => {
     type('Colour', '148');
     expect(screen.getByText(/^Very close to Music\./)).toBeInTheDocument();
   });
+});
+
+it.each(['teacher','student','tutor'])('rechecks the guarded dashboard immediately after %s setup',async role=>{
+  mocks.role=role;
+  mocks.finish.mockImplementationOnce(async()=>{mocks.complete=true;return {error:null}});
+  render(<MemoryRouter initialEntries={['/dashboard']}><Routes>
+    <Route path="/dashboard" element={<OnboardingGuard><p>Dashboard ready</p></OnboardingGuard>}/>
+    <Route path="/onboarding" element={<Onboarding/>}/>
+  </Routes></MemoryRouter>);
+  if(role==='tutor'){
+    fireEvent.click(await screen.findByText('Finish tutor setup'));
+  } else {
+    fireEvent.click(await screen.findByRole('checkbox',{name:'Biology'}));
+    press('Continue');
+    await screen.findByLabelText('Exam board');
+    press('Skip for now');
+    press('Go to Examly');
+    await waitFor(()=>expect(mocks.finish).toHaveBeenCalledWith('save_setup_subjects',expect.objectContaining({p_role:role})));
+  }
+  expect(await screen.findByText('Dashboard ready')).toBeInTheDocument();
 });
