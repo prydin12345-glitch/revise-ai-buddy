@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PaperLibrary } from '@/components/library/PaperLibrary';
 import { WorkspaceContext, WorkspaceStore } from '@/hooks/use-workspace-session';
-import { emptyReason, folderNote, folderSummary, inLibraryTab, libraryScores, paperDate, paperFolders, paperStage, progressBlocks, type LibraryPaper, type LibraryTab } from '@/lib/paper-library-model';
+import { compareLastAccessed, emptyReason, folderNote, folderSummary, inLibraryTab, libraryScores, paperDate, paperFolders, paperStage, progressBlocks, type LibraryPaper, type LibraryTab } from '@/lib/paper-library-model';
 import { TOO_CLOSE, wheelDistance, wheelPointFor } from '@/lib/setup-colours';
 
 const paper = (id: string, subject: string, stage: LibraryPaper['stage'] = 'todo'): LibraryPaper => ({ id, subject, title: `Paper ${id}`, stage });
@@ -40,6 +40,18 @@ describe('library folders', () => {
     expect(shown('starred', { starred: true })).toBe(true);
     expect((['all', 'todo', 'starred', 'archive'] as const).map(tab => shown(tab, { archived: true, starred: true }))).toEqual([false, false, false, true]);
   });
+  it('keeps live AI marking out of To do and Marked', () => {
+    const stage = paperStage({ published: true, finished: false, waiting: true });
+    expect(stage).toBe('waiting');
+    const item = {stage, archived:false, starred:false};
+    expect(inLibraryTab('all',item)).toBe(true);
+    expect(inLibraryTab('todo',item)).toBe(false);
+    expect(inLibraryTab('marked',item)).toBe(false);
+  });
+  it('sorts instants newest first, including same-day visits, legacy dates and missing values', () => {
+    const times = ['2026-02-01T05:00:00Z', '2026-02-01T04:00:00Z', '31/01/2026', '05/01/2026', 'Never'];
+    expect([...times].reverse().sort(compareLastAccessed)).toEqual(times);
+  });
   it('takes scores for the right kind of paper only', () => {
     const row = { subject: 'Biology', title: '', date: '2026-12-01', profileId: null, profileName: '', score: 71.6, earnedMarks: 43, totalMarks: 60 };
     const { scores, waiting } = libraryScores({ attempts: [{ ...row, id: 'a', source: 'exam' }, { ...row, id: 'b', source: 'quiz' }], pending: [{ id: 'c', source: 'exam', subject: 'Biology', profileId: null, date: '' }] }, 'exam');
@@ -64,13 +76,31 @@ describe('opening a folder', () => {
     const papers = all.filter(item => inLibraryTab(tab, { stage: item.stage, archived: false, starred: false }) && item.title.includes(search));
     return <PaperLibrary kind="exam" papers={papers} subjects={subjects} tab={tab} onTab={setTab} search={search} onSearch={setSearch} searched={search} filtered={false} onClearFilters={vi.fn()} todoFirst tools={null} notice={null} loading={false} ready renderPaper={item => <article aria-label={item.title} />} onCreate={onCreate} />;
   }
+  function HistoryControls() {
+    const navigate = useNavigate();
+    const location = useLocation();
+    return <><span data-testid="address">{location.pathname + location.search}</span>
+      <button onClick={() => navigate(-1)}>Back</button><button onClick={() => navigate(1)}>Forward</button></>;
+  }
   beforeEach(() => {
     vi.useFakeTimers(); vi.stubGlobal('scrollTo', vi.fn());
-    render(<WorkspaceContext.Provider value={{ ownerId: 'alice', ready: true, store: new WorkspaceStore('alice', 1) }}><MemoryRouter initialEntries={['/my-exams']}><Library /></MemoryRouter></WorkspaceContext.Provider>);
+    render(<WorkspaceContext.Provider value={{ ownerId: 'alice', ready: true, store: new WorkspaceStore('alice', 1) }}><MemoryRouter initialEntries={['/my-exams']}><Library /><HistoryControls /></MemoryRouter></WorkspaceContext.Provider>);
   });
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
   const openFolder = (name: string) => { fireEvent.click(screen.getByRole('button', { name })); act(() => { vi.advanceTimersByTime(400); }); };
 
+  it('restores folder and shelf on Back and Forward and carries the subject across tabs', () => {
+    openFolder('Biology, 1 paper');
+    expect(screen.getByTestId('address')).toHaveTextContent('/my-exams?subject=Biology');
+    fireEvent.click(screen.getByText('Back'));
+    expect(screen.getByRole('button', {name: 'Biology, 1 paper'})).toHaveFocus();
+    fireEvent.click(screen.getByText('Forward'));
+    expect(screen.getByRole('region', {name:'Biology'})).toBeVisible();
+    fireEvent.click(screen.getByText('Quizzes'));
+    expect(screen.getByTestId('address')).toHaveTextContent('/quizzes?subject=Biology');
+    fireEvent.click(screen.getByText('All folders'));
+    expect(screen.getByTestId('address').textContent).toBe('/quizzes');
+  });
   it('opens one subject at a time and returns focus to its folder', () => {
     openFolder('Biology, 1 paper');
     const folder = screen.getByRole('region', { name: 'Biology' });

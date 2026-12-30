@@ -61,6 +61,13 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
 const choose = (name: string) => fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name }));
 
 describe('paper fronts', () => {
+  it('shows a pending AI grade without a progress meter or stale result', () => {
+    open(<ExamCard exam={exam} progress={{...progress, submissionStatus:'marking'}} subjectColor="#246746" waiting
+      score={{earned:10,total:20,percent:50,date:'2026-01-01'}} />);
+    expect(screen.getByText('Being marked')).toBeVisible();
+    expect(screen.queryByText('4 of 20')).toBeNull();
+    expect(screen.queryByText('50%')).toBeNull();
+  });
   it('keeps star, archive and delete in one menu, apart from opening the paper', () => {
     const onDelete = vi.fn(), onArchive = vi.fn();
     open(<ExamCard exam={exam} progress={{ ...progress, examState: 'not-started', timeRemaining: 'No timer' }} subjectColor="#246746" favourite={favourite} actions={{ pending: false, onDelete, onArchive }} />);

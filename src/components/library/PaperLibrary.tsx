@@ -1,7 +1,8 @@
 import { Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MyWorkTabBar } from '@/components/shared/MyWorkTabBar';
-import { useRetainedState } from '@/hooks/use-workspace-session';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { statsSubjectKey } from '@/lib/subject-profile-stats';
 import { emptyReason, folderNote, folderSummary, LIBRARY_TABS, paperFolders, type FolderSubject, type LibraryPaper, type LibraryTab, type PaperFolder } from '@/lib/paper-library-model';
 import { ClosedFolder, EmptyFolder, OpenFolder } from './PaperFolder';
 
@@ -22,35 +23,55 @@ interface Props<T extends LibraryPaper> {
 
 /** Papers filed in subject folders. Shared by exams and quizzes; the pages own the data and every action. */
 export function PaperLibrary<T extends LibraryPaper>({ kind, papers, subjects, tab, onTab, search, onSearch, searched, filtered, onClearFilters, todoFirst, tools, notice, loading, ready, renderPaper, onCreate }: Props<T>) {
-  const [openKey, setOpenKey] = useRetainedState<string | null>('library:folder', null);
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const subject = params.get('subject');
+  const openKey = subject ? statsSubjectKey(subject) : null;
+  const previous = useRef(openKey);
   const [opening, setOpening] = useState<string | null>(null);
   const timer = useRef<number>();
   const back = useRef<HTMLButtonElement>(null);
   const shelf = useRef<HTMLDivElement>(null);
-  const focusNext = useRef<string | null>(null);
+
 
   const query = searched.trim(), searching = !!query;
   const folders = useMemo(() => paperFolders(papers, subjects, todoFirst), [papers, subjects, todoFirst]);
   const open = folders.find(folder => folder.key === openKey);
   const shown = folders.filter(folder => folder.papers.length);
 
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => {
+    setOpening(null);
+    return () => window.clearTimeout(timer.current);
+  }, [location.key]);
   // Keep the keyboard where the student is: on the back button, or on the folder they just left.
   useEffect(() => {
-    const target = focusNext.current;
-    focusNext.current = null;
-    if (target === 'back') back.current?.focus({ preventScroll: true });
+    if (previous.current === openKey) return;
+    const target = previous.current;
+    previous.current = openKey;
+    if (openKey) back.current?.focus({ preventScroll: true });
     else if (target) [...shelf.current?.querySelectorAll<HTMLElement>('[data-folder]') ?? []].find(item => item.dataset.folder === target)?.focus();
   }, [openKey]);
 
-  const show = (key: string) => {
+  const show = (folder: PaperFolder<T>) => {
     if (opening) return;
-    const finish = () => { focusNext.current = 'back'; setOpening(null); setOpenKey(key); window.scrollTo({ top: 0 }); };
+    const finish = () => {
+      const next = new URLSearchParams(params);
+      next.set('subject', folder.name);
+      setParams(next, { state: { fromShelf: true } });
+      window.scrollTo({ top: 0 });
+    };
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return finish();
-    setOpening(key);
+    setOpening(folder.key);
     timer.current = window.setTimeout(finish, 300);
   };
-  const close = () => { focusNext.current = openKey; setOpenKey(null); };
+  const close = () => {
+    if (location.state?.fromShelf) return navigate(-1);
+    // Direct links and tab changes may have no shelf entry behind them.
+    const next = new URLSearchParams(params);
+    next.delete('subject');
+    setParams(next, { replace: true });
+  };
 
   const createLabel = kind === 'quiz' ? 'Create quiz' : 'Create exam';
   const nothing = (subject?: typeof open) => (
@@ -88,7 +109,7 @@ export function PaperLibrary<T extends LibraryPaper>({ kind, papers, subjects, t
           </OpenFolder>
         ) : shown.length ? (
           <div ref={shelf} className="pl-folders">
-            {shown.map(folder => <ClosedFolder key={folder.key} folder={folder} note={folderNote(folder.papers, tab, searching)} opening={opening === folder.key} onOpen={() => show(folder.key)} />)}
+            {shown.map(folder => <ClosedFolder key={folder.key} folder={folder} note={folderNote(folder.papers, tab, searching)} opening={opening === folder.key} onOpen={() => show(folder)} />)}
           </div>
         ) : nothing()}
     </div>

@@ -1,4 +1,5 @@
 import { getExamNavigationUrl, getExamState, getMarkingStep, type MarkingStep } from "@/lib/exam-navigation";
+import { compareLastAccessed } from "@/lib/paper-library-model";
 import { examLibraryQuery } from "@/lib/library-navigation-data";
 import { workspaceQueryClient } from "@/lib/workspace-query-client";
 import { PaperLibrary } from "@/components/library/PaperLibrary";
@@ -56,6 +57,7 @@ export interface ExamProgress {
   percentComplete: number;
   timeRemaining: string;
   lastAccessed: string;
+  submissionStatus?: string | null;
   markingStep?: MarkingStep;
   examState: 'not-started' | 'in-progress' | 'completed';
 }
@@ -96,7 +98,9 @@ const MyExams = () => {
 
   // Tab, sort, search state
   const [activeTab, setActiveTab] = useRetainedState<LibraryTab>("exams:activeTab", 'all');
-  const [sortBy, setSortBy] = useRetainedState<SortType>("exams:sortBy", 'last-accessed');
+  // The initial view prioritises unfinished work. An explicit sort orders the entire folder.
+  const [chosenSort, setSortBy] = useRetainedState<SortType | null>("exams:sortBy", null);
+  const sortBy = chosenSort ?? 'last-accessed';
   const [searchQuery, setSearchQuery] = useRetainedState("exams:searchQuery", '');
   const [debouncedSearch, setDebouncedSearch] = useRetainedState("exams:debouncedSearch", '');
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
@@ -376,7 +380,7 @@ const MyExams = () => {
 
   // Marks come from the shared statistics, which only include released ones.
   const { scores, waiting } = useMemo(() => libraryScores(stats, 'exam'), [stats]);
-  const stageOf = useCallback((exam: Exam) => paperStage({ published: exam.status === 'published', finished: completedExamIds.includes(exam.id), waiting: waiting.has(exam.id) }), [completedExamIds, waiting]);
+  const stageOf = useCallback((exam: Exam) => paperStage({ published: exam.status === 'published', finished: completedExamIds.includes(exam.id), waiting: examProgress.get(exam.id)?.submissionStatus === "marking" || (completedExamIds.includes(exam.id) && waiting.has(exam.id)) }), [completedExamIds, examProgress, waiting]);
 
   const getFilteredExamsByTab = useCallback(() => exams.filter(exam =>
     inLibraryTab(activeTab, { stage: stageOf(exam), archived: exam.status === 'archived', starred: favouriteExamIds.includes(exam.id) })
@@ -411,7 +415,7 @@ const MyExams = () => {
     if (filters.status.length > 0) {
       filtered = filtered.filter(e => {
         if (filters.status.includes('active') && e.status === 'published') return true;
-        if (filters.status.includes('in-progress') && examStates.get(e.id) === 'in-progress') return true;
+        if (filters.status.includes('in-progress') && examStates.get(e.id) === 'in-progress' && stageOf(e) !== 'waiting') return true;
         if (filters.status.includes('finished') && completedExamIds.includes(e.id)) return true;
         return false;
       });
@@ -430,20 +434,15 @@ const MyExams = () => {
     }
 
     return filtered;
-  }, [debouncedSearch, filters, completedExamIds, examStates]);
+  }, [debouncedSearch, filters, completedExamIds, examStates, stageOf]);
 
   const sortedExams = useMemo(() => {
     const filtered = applyFilters(getFilteredExamsByTab());
 
     return [...filtered].sort((a, b) => {
       switch (sortBy) {
-        case 'last-accessed': {
-          const aProgress = examProgress.get(a.id);
-          const bProgress = examProgress.get(b.id);
-          const aDate = aProgress?.lastAccessed === 'Never' ? new Date(0) : new Date(aProgress?.lastAccessed || 0);
-          const bDate = bProgress?.lastAccessed === 'Never' ? new Date(0) : new Date(bProgress?.lastAccessed || 0);
-          return bDate.getTime() - aDate.getTime();
-        }
+        case 'last-accessed':
+          return compareLastAccessed(examProgress.get(a.id)?.lastAccessed, examProgress.get(b.id)?.lastAccessed);
         case 'created':
           return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
         case 'title':
@@ -482,7 +481,7 @@ const MyExams = () => {
         searched={debouncedSearch}
         filtered={activeFilters > 0}
         onClearFilters={clearFilters}
-        todoFirst={sortBy === 'last-accessed'}
+        todoFirst={!chosenSort}
         loading={loading && !loaded}
         ready={loaded || !loadError}
         notice={loadError && <LoadError message={loadError} onRetry={() => void loadExams()} />}
@@ -522,7 +521,7 @@ const MyExams = () => {
             subjectColor={folder.colour}
             subjectName={folder.name}
             score={scores.get(exam.id)}
-            waiting={waiting.has(exam.id)}
+            waiting={stageOf(exam) === "waiting"}
             isArchived={exam.status === 'archived'}
             actions={exam.user_id === ownerId ? { canArchive: ['published', 'archived'].includes(exam.status), pending: itemActions.pending.has(exam.id), onDelete: () => itemActions.requestDelete(exam), onArchive: () => void itemActions.archive(exam) } : undefined}
             favourite={{ selected: favouriteExamIds.includes(exam.id), pending: favouriteAction.pending.has(exam.id), failed: favouriteAction.failed.has(exam.id), onToggle: () => void favouriteAction.toggle(exam.id) }}

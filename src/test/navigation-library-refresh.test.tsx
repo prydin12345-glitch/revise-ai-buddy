@@ -63,14 +63,13 @@ const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = n
 let store: WorkspaceStore, client: QueryClient;
 
 function open(kind: 'exam' | 'quiz') {
-  return render(<QueryClientProvider client={client}><WorkspaceContext.Provider value={{ ownerId: 'alice', ready: true, store }}><MemoryRouter initialEntries={[kind === 'exam' ? '/my-exams' : '/quizzes']}>{kind === 'exam' ? <MyExams /> : <MyQuizzes />}</MemoryRouter></WorkspaceContext.Provider></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><WorkspaceContext.Provider value={{ ownerId: 'alice', ready: true, store }}><MemoryRouter initialEntries={[kind === 'exam' ? '/my-exams?subject=Biology' : '/quizzes?subject=Biology']}>{kind === 'exam' ? <MyExams /> : <MyQuizzes />}</MemoryRouter></WorkspaceContext.Provider></QueryClientProvider>);
 }
 
 beforeEach(() => {
   vi.clearAllMocks(); localStorage.clear(); localStorage.setItem('practice_sets_recovered', 'true');
   fake.recover = false; fake.publication = null; fake.updates = [];
   store = new WorkspaceStore('alice', 1); client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  store.set('library:folder', 'biology', null);
   store.set('exams:loaded', true, false); store.set('exams:exams', [exam], []); store.set('exams:examProgress', new Map([['paper', progress]]), new Map());
   store.set('quizzes:loaded', true, false); store.set('quizzes:practiceSets', [quiz], []);
 });

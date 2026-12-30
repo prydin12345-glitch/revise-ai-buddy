@@ -54,7 +54,7 @@ export const ExamCard = ({
   const levelLabel = exam.qualification_level
     ? LEVEL_DISPLAY_NAMES[exam.qualification_level] ?? exam.qualification_level
     : null;
-  const finished = progress.examState === "completed", underWay = progress.examState === "in-progress" && !progress.markingStep;
+  const finished = waiting || progress.examState === "completed", underWay = !waiting && progress.examState === "in-progress" && !progress.markingStep;
   const topics = exam.exam_topics.map(topic => topic.topic_name).filter(Boolean).slice(0, 4).join(", ");
   const questions = progress.totalQuestions > 0 ? `${progress.totalQuestions} questions` : null;
   const marks = progress.totalMarks ? `${progress.totalMarks} marks` : null;
@@ -68,8 +68,8 @@ export const ExamCard = ({
       facts={[marks, time ?? questions].filter((fact): fact is string => !!fact)}
       state={isArchived ? "Archived" : exam.status !== "published" ? "Not ready" : progress.markingStep ? markingStepLabel(progress.markingStep)
         : finished ? (waiting ? "Being marked" : "Completed") : underWay ? (progress.totalQuestions > 0 ? `${progress.questionsCompleted} of ${progress.totalQuestions}` : "In progress") : "Not started"}
-      date={paperDate(score?.date ?? (finished && progress.lastAccessed !== "Never" ? progress.lastAccessed : exam.created_at))}
-      score={isArchived ? undefined : score}
+      date={paperDate((waiting ? undefined : score?.date) ?? (finished && progress.lastAccessed !== "Never" ? progress.lastAccessed : exam.created_at))}
+      score={isArchived || waiting ? undefined : score}
       progress={underWay && !isArchived ? { done: progress.questionsCompleted, total: progress.totalQuestions } : undefined}
       subjectColor={subjectColor}
       archived={isArchived}

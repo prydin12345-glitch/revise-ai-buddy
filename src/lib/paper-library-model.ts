@@ -15,7 +15,7 @@ export interface LibraryPaper { id: string; subject: string; title: string; stag
 
 export function paperStage({ published, finished, waiting }: { published: boolean; finished: boolean; waiting: boolean }): PaperStage {
   if (!published) return 'draft';
-  return finished ? (waiting ? 'waiting' : 'marked') : 'todo';
+  return waiting ? 'waiting' : finished ? 'marked' : 'todo';
 }
 
 export function inLibraryTab(tab: LibraryTab, { stage, archived, starred }: { stage: PaperStage; archived: boolean; starred: boolean }): boolean {
@@ -84,11 +84,22 @@ export function emptyReason(tab: LibraryTab, { subject, search, filtered }: { su
   return `Papers you make${subject ? ` for ${subject}` : ''} go in here.`;
 }
 
-/** "Today", "3 days ago", then a date. Also reads the dd/mm/yyyy dates the library query returns. */
-export function paperDate(value: string | null | undefined, now = new Date()): string {
+/** "Today", "3 days ago", then a date. Also reads the dd/mm/yyyy dates from older snapshots. */
+function libraryDate(value?: string | null) {
   const uk = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value ?? '');
   const date = uk ? new Date(Number(uk[3]), Number(uk[2]) - 1, Number(uk[1])) : value ? new Date(value) : null;
-  if (!date || Number.isNaN(date.getTime())) return '';
+  return date && Number.isFinite(date.getTime()) ? date : null;
+}
+
+export function compareLastAccessed(a?: string, b?: string) {
+  const left = libraryDate(a), right = libraryDate(b);
+  if (!left || !right) return Number(!!right) - Number(!!left);
+  return right.getTime() - left.getTime();
+}
+
+export function paperDate(value: string | null | undefined, now = new Date()): string {
+  const date = libraryDate(value);
+  if (!date) return '';
   const day = (at: Date) => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
   const days = Math.round((day(now) - day(date)) / 86_400_000);
   if (days === 0) return 'Today';

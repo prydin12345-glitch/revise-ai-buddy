@@ -495,6 +495,18 @@ describe("account-scoped workspace reads", () => {
     expect(fixture.invoke).not.toHaveBeenCalled();
   });
 
+  it("retains a live AI claim and its precise access time even without a score", async () => {
+    const instant = "2026-10-29T16:30:01Z";
+    fixture.execute = call => {
+      if (call.table === "exams") return {data:[{id:"paper",status:"published"}],error:null};
+      if (call.table === "exam_submission_metadata") return {data:[{exam_id:"paper",status:"marking",last_accessed_at:instant}],error:null};
+      return responseFor(call);
+    };
+    const library = await examLibraryQuery(storeFor()).queryFn();
+    expect(library.progressMap.get("paper")).toMatchObject({submissionStatus:"marking",lastAccessed:instant});
+    expect(library.completedExamIds).toEqual([]);
+  });
+
   it("does not request dependent class data when no active groups exist", async () => {
     const store = storeFor();
     const result = await workspaceQueryClient(store).fetchQuery(classesQuery(store));

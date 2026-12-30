@@ -1,3 +1,4 @@
+import { compareLastAccessed } from "@/lib/paper-library-model";
 import { quizLibraryQuery } from "@/lib/library-navigation-data";
 import { workspaceQueryClient } from "@/lib/workspace-query-client";
 import { PaperLibrary } from "@/components/library/PaperLibrary";
@@ -215,9 +216,7 @@ const MyQuizzes = () => {
       case 'date_created':
         return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
       case 'last_accessed':
-        const aAccessed = progressMap[a.id]?.last_accessed_at || a.created_at;
-        const bAccessed = progressMap[b.id]?.last_accessed_at || b.created_at;
-        return new Date(bAccessed).getTime() - new Date(aAccessed).getTime();
+        return compareLastAccessed(progressMap[a.id]?.last_accessed_at, progressMap[b.id]?.last_accessed_at);
       case 'progress':
         const aProgress = progressMap[a.id]?.questions_attempted || 0;
         const bProgress = progressMap[b.id]?.questions_attempted || 0;
