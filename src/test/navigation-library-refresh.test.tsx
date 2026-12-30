@@ -28,6 +28,7 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: {
       update: (value: unknown) => { payload = value; return chain; },
       eq: (key: string, value: unknown) => { filters[key] = value; return chain; },
       gte: () => chain,
+      maybeSingle: async () => ({data: {home_subject_order: {sort:'mine', keys:['art','bio']}},error:null}),
       then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => {
         if (payload) {
           fake.updates.push({ table, payload, filters });
@@ -45,7 +46,10 @@ vi.mock('@/lib/library-navigation-data', () => ({
   quizLibraryQuery: (store: WorkspaceStore) => ({ queryKey: ['workspace-library', 'quiz', store.get('library:revision', 0)], queryFn: fake.readQuiz }),
 }));
 vi.mock('@/hooks/use-toast', () => ({ toast: fake.toast }));
-vi.mock('@/hooks/useUserSubjects', () => ({ useUserSubjects: () => ({ subjects: [], getSubjectColor: () => '#246746' }) }));
+vi.mock('@/hooks/useUserSubjects', () => ({ useUserSubjects: () => ({ subjects: [
+  {id:'bio',subject_name:'Biology',subject_color:'#246746'},
+  {id:'art',subject_name:'Art',subject_color:'#663399'},
+], getSubjectColor: () => '#246746' }) }));
 vi.mock('@/hooks/useSubjectProfileStats', () => ({ useSubjectProfileStats: () => ({ data: { attempts: [], pending: [] } }) }));
 vi.mock('@/hooks/useStudentPDF', () => ({ useStudentPDF: () => ({ generateStudentPDF: vi.fn() }) }));
 vi.mock('@/components/student/StudentPDFDownloadModal', () => ({ StudentPDFDownloadModal: () => null }));
@@ -62,8 +66,8 @@ const quizSnapshot = (rows = [quiz]) => ({ sets: rows, progressMap: {}, totalMar
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
 let store: WorkspaceStore, client: QueryClient;
 
-function open(kind: 'exam' | 'quiz') {
-  return render(<QueryClientProvider client={client}><WorkspaceContext.Provider value={{ ownerId: 'alice', ready: true, store }}><MemoryRouter initialEntries={[kind === 'exam' ? '/my-exams?subject=Biology' : '/quizzes?subject=Biology']}>{kind === 'exam' ? <MyExams /> : <MyQuizzes />}</MemoryRouter></WorkspaceContext.Provider></QueryClientProvider>);
+function open(kind: 'exam' | 'quiz', folder = '?subject=Biology') {
+  return render(<QueryClientProvider client={client}><WorkspaceContext.Provider value={{ ownerId: 'alice', ready: true, store }}><MemoryRouter initialEntries={[(kind === 'exam' ? '/my-exams' : '/quizzes') + folder]}>{kind === 'exam' ? <MyExams /> : <MyQuizzes />}</MemoryRouter></WorkspaceContext.Provider></QueryClientProvider>);
 }
 
 beforeEach(() => {
@@ -76,6 +80,24 @@ beforeEach(() => {
 afterEach(() => { cleanup(); client.clear(); workspaceQueryClient(store).clear(); localStorage.clear(); });
 
 describe('opened library refresh and prepared navigation data', () => {
+  it.each(['exam','quiz'] as const)('uses the account order on the %s shelf', async kind => {
+    fake.readExam.mockResolvedValue(examSnapshot([exam,{...exam,id:'sketch',subject_id:'Art'}]));
+    fake.readQuiz.mockResolvedValue(quizSnapshot([quiz,{...quiz,id:'sketch',subject_id:'Art'}]));
+    open(kind, '');
+    await waitFor(() => expect(screen.getAllByRole('button', {name:/^(Art|Biology),/}).map(b=>b.dataset.folder)).toEqual(['art','biology']));
+  });
+
+  it('removes an AI marking claim from To do while keeping the paper in All', async () => {
+    fake.readExam.mockResolvedValue({...examSnapshot(),progressMap:new Map([['paper',{...progress,examState:'in-progress',submissionStatus:'marking'}]])});
+    open('exam');
+    await waitFor(() => expect(store.get<Map<string,any>>('exams:examProgress',new Map()).get('paper')?.submissionStatus).toBe('marking'));
+    expect(screen.getByRole('article')).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'To do'}));
+    expect(screen.queryByRole('article')).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Marked'}));
+    expect(screen.queryByRole('article')).toBeNull();
+  });
+
   it('replaces a prepared draft snapshot after confirmed quiz recovery', async () => {
     localStorage.removeItem('practice_sets_recovered'); fake.recover = true;
     const publication = deferred<unknown>(); fake.publication = publication.promise;

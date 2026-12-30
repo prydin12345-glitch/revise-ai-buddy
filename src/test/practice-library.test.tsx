@@ -87,6 +87,10 @@ describe('paper fronts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Biological diversity' }));
     expect(screen.getByLabelText('path')).toHaveTextContent('/exam/exam-1/cover');
   });
+  it('keeps the original duration available after completion', () => {
+    open(<ExamCard exam={exam} progress={{...progress, examState:'completed', timeRemaining:'Completed', durationMinutes:90}} subjectColor="#246746" />);
+    expect(screen.getByText('90min')).toBeVisible();
+  });
   it('shows a mark only when it is given a released one', () => {
     const done = { ...progress, questionsCompleted: 20, percentComplete: 100, timeRemaining: 'Completed', examState: 'completed' as const };
     const view = open(<ExamCard exam={exam} progress={done} subjectColor="#246746" waiting />);

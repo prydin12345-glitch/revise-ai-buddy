@@ -97,6 +97,8 @@ export const examLibraryQuery = (store: WorkspaceStore) => boundedQuery({
               totalMarks: plan?.choiceSections?.length ? plan.totalMarks : sumLibraryMarks(questionsData.filter(q => q.itemId === exam.id)),
               percentComplete,
               timeRemaining,
+              durationMinutes: timer?.enabled && timer.duration_minutes && timer.duration_minutes > 0
+                ? timer.duration_minutes : undefined,
               lastAccessed,
               submissionStatus: submission?.status,
               examState: state,

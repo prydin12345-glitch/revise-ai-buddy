@@ -4,7 +4,7 @@ import { MemoryRouter, useNavigate, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PaperLibrary } from '@/components/library/PaperLibrary';
 import { WorkspaceContext, WorkspaceStore } from '@/hooks/use-workspace-session';
-import { compareLastAccessed, emptyReason, folderNote, folderSummary, inLibraryTab, libraryScores, paperDate, paperFolders, paperStage, progressBlocks, type LibraryPaper, type LibraryTab } from '@/lib/paper-library-model';
+import { inPaperDateRange, compareLastAccessed, emptyReason, folderNote, folderSummary, inLibraryTab, libraryScores, paperDate, paperFolders, paperStage, progressBlocks, type LibraryPaper, type LibraryTab } from '@/lib/paper-library-model';
 import { TOO_CLOSE, wheelDistance, wheelPointFor } from '@/lib/setup-colours';
 
 const paper = (id: string, subject: string, stage: LibraryPaper['stage'] = 'todo'): LibraryPaper => ({ id, subject, title: `Paper ${id}`, stage });
@@ -51,6 +51,12 @@ describe('library folders', () => {
   it('sorts instants newest first, including same-day visits, legacy dates and missing values', () => {
     const times = ['2026-02-01T05:00:00Z', '2026-02-01T04:00:00Z', '31/01/2026', '05/01/2026', 'Never'];
     expect([...times].reverse().sort(compareLastAccessed)).toEqual(times);
+  });
+  it('includes the entire final local day and excludes unvisited papers', () => {
+    const range = {start:'2026-01-31',end:'2026-01-31'};
+    expect(inPaperDateRange(new Date(2026,0,31,23,59,59).toISOString(),range)).toBe(true);
+    expect(inPaperDateRange(new Date(2026,1,1).toISOString(),range)).toBe(false);
+    expect(inPaperDateRange('Never',range)).toBe(false);
   });
   it('takes scores for the right kind of paper only', () => {
     const row = { subject: 'Biology', title: '', date: '2026-12-01', profileId: null, profileName: '', score: 71.6, earnedMarks: 43, totalMarks: 60 };

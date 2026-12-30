@@ -1,9 +1,8 @@
 import { getExamNavigationUrl, getExamState, getMarkingStep, type MarkingStep } from "@/lib/exam-navigation";
-import { compareLastAccessed } from "@/lib/paper-library-model";
 import { examLibraryQuery } from "@/lib/library-navigation-data";
 import { workspaceQueryClient } from "@/lib/workspace-query-client";
 import { PaperLibrary } from "@/components/library/PaperLibrary";
-import { inLibraryTab, libraryScores, paperStage, type LibraryPaper, type LibraryTab } from "@/lib/paper-library-model";
+import { compareLastAccessed, inPaperDateRange, inLibraryTab, libraryScores, paperStage, type LibraryPaper, type LibraryTab } from "@/lib/paper-library-model";
 import { useSubjectProfileStats } from "@/hooks/useSubjectProfileStats";
 import { LibraryDeleteDialog } from "@/components/shared/LibraryDeleteDialog";
 import { useLibraryItemActions } from "@/hooks/use-library-item-actions";
@@ -28,7 +27,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFo
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { useUserSubjects } from "@/hooks/useUserSubjects";
+import { useLibrarySubjects } from "@/hooks/useLibrarySubjects";
 import { useRetainedState, useWorkspaceSession } from "@/hooks/use-workspace-session";
 import { RefreshableList } from "@/components/shared/RefreshableList";
 import { LoadError } from "@/components/shared/ListFeedback";
@@ -55,6 +54,7 @@ export interface ExamProgress {
   totalQuestions: number;
   totalMarks?: number | null;
   percentComplete: number;
+  durationMinutes?: number;
   timeRemaining: string;
   lastAccessed: string;
   submissionStatus?: string | null;
@@ -73,7 +73,7 @@ const SORT_OPTIONS: { value: SortType; label: string }[] = [
 
 const MyExams = () => {
   const navigate = useNavigate();
-  const { subjects } = useUserSubjects();
+  const subjects = useLibrarySubjects();
   const { data: stats } = useSubjectProfileStats();
   const { generateStudentPDF } = useStudentPDF();
   const [exams, setExams] = useRetainedState<Exam[]>("exams:exams", []);
@@ -380,7 +380,14 @@ const MyExams = () => {
 
   // Marks come from the shared statistics, which only include released ones.
   const { scores, waiting } = useMemo(() => libraryScores(stats, 'exam'), [stats]);
-  const stageOf = useCallback((exam: Exam) => paperStage({ published: exam.status === 'published', finished: completedExamIds.includes(exam.id), waiting: examProgress.get(exam.id)?.submissionStatus === "marking" || (completedExamIds.includes(exam.id) && waiting.has(exam.id)) }), [completedExamIds, examProgress, waiting]);
+  const stageOf = useCallback((exam: Exam) => {
+    const finished = completedExamIds.includes(exam.id);
+    return paperStage({
+      published: exam.status === 'published',
+      finished,
+      waiting: examProgress.get(exam.id)?.submissionStatus === 'marking' || (finished && waiting.has(exam.id)),
+    });
+  }, [completedExamIds, examProgress, waiting]);
 
   const getFilteredExamsByTab = useCallback(() => exams.filter(exam =>
     inLibraryTab(activeTab, { stage: stageOf(exam), archived: exam.status === 'archived', starred: favouriteExamIds.includes(exam.id) })
@@ -422,19 +429,14 @@ const MyExams = () => {
     }
 
     if (filters.dateRange.start || filters.dateRange.end) {
-      filtered = filtered.filter(e => {
-        const examDate = new Date(e.created_at);
-        const startDate = filters.dateRange.start ? new Date(filters.dateRange.start) : null;
-        const endDate = filters.dateRange.end ? new Date(filters.dateRange.end) : null;
-
-        if (startDate && examDate < startDate) return false;
-        if (endDate && examDate > endDate) return false;
-        return true;
-      });
+      filtered = filtered.filter(e => inPaperDateRange(
+        filters.dateType === 'accessed' ? examProgress.get(e.id)?.lastAccessed : e.created_at,
+        filters.dateRange,
+      ));
     }
 
     return filtered;
-  }, [debouncedSearch, filters, completedExamIds, examStates, stageOf]);
+  }, [debouncedSearch, filters, completedExamIds, examStates, examProgress, stageOf]);
 
   const sortedExams = useMemo(() => {
     const filtered = applyFilters(getFilteredExamsByTab());

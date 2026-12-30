@@ -31,7 +31,7 @@ export function libraryScores(stats: Pick<SubjectProfileStatsData, 'attempts' | 
   return { scores, waiting: new Set(stats.pending.filter(row => row.source === kind).map(row => row.id)) };
 }
 
-export interface FolderSubject { subject_name: string; subject_color: string; subject_icon?: string | null; previous_names?: string[] }
+export interface FolderSubject { id?: string; subject_id?: string | null; subject_name: string; subject_color: string; subject_icon?: string | null; previous_names?: string[] }
 export interface PaperFolder<T extends LibraryPaper = LibraryPaper> { key: string; name: string; colour: string; art: string | null; papers: T[] }
 
 const RANK: Record<PaperStage, number> = { todo: 0, waiting: 1, marked: 2, draft: 3 };
@@ -39,7 +39,7 @@ const RANK: Record<PaperStage, number> = { todo: 0, waiting: 1, marked: 2, draft
 /** One folder per subject, in the student's order. Work in a subject they have not added gets a free colour. */
 export function paperFolders<T extends LibraryPaper>(papers: T[], subjects: FolderSubject[], todoFirst: boolean): PaperFolder<T>[] {
   const folders = subjects.map(subject => ({ key: statsSubjectKey(subject.subject_name), name: subject.subject_name, colour: subject.subject_color, art: subject.subject_icon ?? null,
-    names: [subject.subject_name, ...subject.previous_names ?? []].map(statsSubjectKey), papers: [] as T[] }));
+    names: [subject.subject_name, subject.id, subject.subject_id, ...subject.previous_names ?? []].filter((v): v is string => !!v).map(statsSubjectKey), papers: [] as T[] }));
   papers.forEach(paper => {
     const name = paper.subject?.trim() || 'Other', wanted = statsSubjectKey(name);
     let folder = folders.find(item => item.names.includes(wanted));
@@ -95,6 +95,14 @@ export function compareLastAccessed(a?: string, b?: string) {
   const left = libraryDate(a), right = libraryDate(b);
   if (!left || !right) return Number(!!right) - Number(!!left);
   return right.getTime() - left.getTime();
+}
+
+/** Native date inputs are inclusive calendar days in the viewer's time zone. */
+export function inPaperDateRange(value: string | undefined, range: { start: string; end: string }) {
+  const date = libraryDate(value);
+  if (!date) return false;
+  const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+  return (!range.start || range.start <= day) && (!range.end || day <= range.end);
 }
 
 export function paperDate(value: string | null | undefined, now = new Date()): string {

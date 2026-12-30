@@ -1,8 +1,7 @@
-import { compareLastAccessed } from "@/lib/paper-library-model";
 import { quizLibraryQuery } from "@/lib/library-navigation-data";
 import { workspaceQueryClient } from "@/lib/workspace-query-client";
 import { PaperLibrary } from "@/components/library/PaperLibrary";
-import { inLibraryTab, libraryScores, paperStage, type LibraryPaper, type LibraryTab } from "@/lib/paper-library-model";
+import { compareLastAccessed, inLibraryTab, libraryScores, paperStage, type LibraryPaper, type LibraryTab } from "@/lib/paper-library-model";
 import { useSubjectProfileStats } from "@/hooks/useSubjectProfileStats";
 import { LibraryDeleteDialog } from "@/components/shared/LibraryDeleteDialog";
 import { useLibraryItemActions } from "@/hooks/use-library-item-actions";
@@ -14,7 +13,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { ArrowUpDown, ListFilter } from "lucide-react";
 import { PracticeSetCard } from "@/components/practice/PracticeSetCard";
-import { useUserSubjects } from "@/hooks/useUserSubjects";
+import { useLibrarySubjects } from "@/hooks/useLibrarySubjects";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { EXAM_BOARD_OPTIONS } from "@/lib/board-scrubber";
 import { useRetainedState, useWorkspaceSession } from "@/hooks/use-workspace-session";
@@ -55,7 +54,7 @@ const SORT_OPTIONS: { value: SortType; label: string }[] = [
 
 const MyQuizzes = () => {
   const navigate = useNavigate();
-  const { subjects } = useUserSubjects();
+  const subjects = useLibrarySubjects();
   const { data: stats } = useSubjectProfileStats();
   const [practiceSets, setPracticeSets] = useRetainedState<PracticeSet[]>("quizzes:practiceSets", []);
   const { ownerId, ready, store } = useWorkspaceSession();

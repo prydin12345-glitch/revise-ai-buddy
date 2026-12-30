@@ -58,8 +58,9 @@ export const ExamCard = ({
   const topics = exam.exam_topics.map(topic => topic.topic_name).filter(Boolean).slice(0, 4).join(", ");
   const questions = progress.totalQuestions > 0 ? `${progress.totalQuestions} questions` : null;
   const marks = progress.totalMarks ? `${progress.totalMarks} marks` : null;
-  // The library only knows how much time is left before an exam is finished or locked.
-  const time = finished || progress.markingStep ? null : progress.timeRemaining && progress.timeRemaining !== "No timer" ? progress.timeRemaining : "No timer";
+  const time = finished || progress.markingStep
+    ? progress.durationMinutes ? `${progress.durationMinutes}min` : null
+    : progress.timeRemaining || "No timer";
   return (
     <LibraryPaperCard
       subject={subjectName ?? exam.subject_id}

@@ -233,6 +233,11 @@ describe("practice profile topic presentation", () => {
     expect(row.profile_id).toBe(saved.id);
   });
 
+  it("preselects a library folder without requiring a profile", async () => {
+    open("/create-practice-questions?subject=Biology");
+    await waitFor(() => expect(screen.getByRole("combobox", {name:"Subject"})).toHaveValue("Biology"));
+  });
+
   it("resolves aliases from the deep-linked profile without changing its subject or profile ID", async () => {
     open("/create-practice-questions?subject=Biology&profileId=biology-profile");
     await screen.findByRole("button", { name: alias });
