@@ -1,7 +1,9 @@
 import { Archive, ArchiveRestore, MoreHorizontal, Star, Trash2 } from 'lucide-react';
 import type { CSSProperties } from 'react';
+import { ScoreRing } from './ScoreRing';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { progressBlocks, type PaperScore } from '@/lib/paper-library-model';
+import { liftPaper } from '@/lib/paper-lift';
 import { subjectLook } from '@/lib/subject-look';
 
 export interface FavouriteProps { selected: boolean; pending: boolean; failed: boolean; onToggle: () => void; }
@@ -33,7 +35,7 @@ export function LibraryPaperCard({ subject, title, summary, facts, state, date, 
   const longest = Math.max(0, ...title.split(/[\s-]+/).map(word => word.length));
   return (
     <article className="pl-paper" style={style} data-archived={archived || undefined} aria-label={title} aria-busy={busy || undefined}>
-      <button type="button" className="pl-paper-open" onClick={onOpen} aria-label={`Open ${title}`} aria-disabled={archived || undefined}>
+      <button type="button" className="pl-paper-open" onClick={event => { liftPaper(event.currentTarget, { title, subject, colour: subjectColor }); onOpen(); }} aria-label={`Open ${title}`} aria-disabled={archived || undefined}>
         <span className="pl-paper-subject">{subject}</span>
         <h3 title={title} data-long={longest > 9 || title.length > 34 || undefined}>{title}</h3>
         {summary && <span className="pl-paper-summary">{summary}</span>}
@@ -46,10 +48,7 @@ export function LibraryPaperCard({ subject, title, summary, facts, state, date, 
             <b>{score ? `${mark(score.earned)} of ${mark(score.total)}` : state}</b>
             {date && !progress && <small>{date}</small>}
           </span>
-          {score && <span className="pl-ring">
-            <svg viewBox="0 0 70 52" preserveAspectRatio="none" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M50 7C35 1 12 5 6 19c-6 15 10 27 31 27 20 0 31-11 28-24C62 9 43 3 24 8" /></svg>
-            {score.percent}%
-          </span>}
+          {score && <ScoreRing percent={score.percent} className="pl-ring" />}
         </span>
       </button>
       {favourite?.selected && <Star className="pl-paper-star" role="img" aria-label="Starred" />}

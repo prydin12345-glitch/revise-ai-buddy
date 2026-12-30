@@ -3,8 +3,6 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ExamCard } from '@/components/exam/ExamCard';
 import { PracticeSetCard } from '@/components/practice/PracticeSetCard';
-import { ExamPaperCoverStatic } from '@/components/exam/ExamPaperCoverStatic';
-import { QuizPaperCoverStatic } from '@/components/practice/QuizPaperCoverStatic';
 import { MyWorkTabBar } from '@/components/shared/MyWorkTabBar';
 import { workspaceSidebarItems, isSidebarDestinationActive, sidebarDestinationPath } from '@/lib/workspace-sidebar-navigation';
 
@@ -136,11 +134,5 @@ describe('paper fronts', () => {
     open(<ExamCard exam={{ ...exam, title }} progress={progress} subjectColor="#246746" />);
     expect(screen.getByRole('button', { name: `Open ${title}` })).toBeVisible();
     expect(screen.getByRole('heading', { name: title })).toHaveAttribute('title', title);
-  });
-  it('leaves topics and instructions on both detailed covers', () => {
-    render(<><ExamPaperCoverStatic examName={exam.title} subjectId="Biology" subjectColor="#246746" boardLabel="OCR" levelLabel="A-Level" totalQuestions={20} timerEnabled durationMinutes={90} topics={['Biodiversity and conservation']} /><QuizPaperCoverStatic setName={quiz.set_name} subjectId="Biology" subjectColor="#246746" boardLabel="OCR" levelLabel="A-Level" totalQuestions={10} difficulty="medium" subtopics={['Hardy–Weinberg']} /></>);
-    expect(screen.getByText('Biodiversity and conservation')).toBeVisible();
-    expect(screen.getByText('Hardy–Weinberg')).toBeVisible();
-    expect(screen.getAllByText('Information for candidates')).toHaveLength(2);
   });
 });

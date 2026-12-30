@@ -4,14 +4,11 @@ import { hasAppHistory } from "@/lib/workspace-navigation";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
-import { QuizPaperCoverStatic } from "@/components/practice/QuizPaperCoverStatic";
+import { PaperPage } from "@/components/exam/PaperPage";
+import { useSubjectProfileStats } from "@/hooks/useSubjectProfileStats";
+import { libraryScores, paperFolders } from "@/lib/paper-library-model";
+import { quizPageWords } from "@/lib/paper-page-model";
 import { Button } from "@/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -36,16 +33,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { getBoardDisplayName } from "@/lib/board-scrubber";
 import { LEVEL_DISPLAY_NAMES } from "@/lib/board-level-mapping";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Star,
-  Download,
-  Edit2,
-  Trash2,
-  Loader2,
-  Eye,
-} from "lucide-react";
 
 interface PracticeSet {
   id: string;
@@ -64,21 +51,11 @@ interface PracticeSet {
 
 type QuizState = "not-started" | "in-progress" | "completed";
 
-const formatDate = (iso?: string | null) => {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (isNaN(d.getTime()) || d.getTime() < 86400000) return "—";
-  return d.toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-};
-
 const QuizCover = () => {
   const { setId } = useParams<{ setId: string }>();
   const navigate = useNavigate();
-  const { subjects, getSubjectColor } = useUserSubjects();
+  const { subjects, isLoading: subjectsLoading } = useUserSubjects();
+  const { data: stats } = useSubjectProfileStats();
   const { generateStudentPDF } = useStudentPDF();
 
   const [loading, setLoading] = useState(true);
@@ -170,15 +147,7 @@ const QuizCover = () => {
     else navigate("/quizzes");
   };
 
-  const subjectColor = set ? getSubjectColor(set.subject_id) : "#3B82F6";
-  const boardLabel = set?.exam_board ? getBoardDisplayName(set.exam_board) : "Generic style";
-  const levelLabel = set?.educational_tier
-    ? LEVEL_DISPLAY_NAMES[set.educational_tier] ?? set.educational_tier
-    : "Not set";
-
   const totalQuestions = set?.question_count ?? 0;
-  const percentComplete =
-    totalQuestions > 0 ? (questionsAttempted / totalQuestions) * 100 : 0;
 
   const quizState: QuizState = completedAt
     ? "completed"
@@ -194,10 +163,6 @@ const QuizCover = () => {
       navigate(`/practice-questions/${set.id}/take`);
     }
   };
-
-  const continueLabel =
-    quizState === "completed" ? "Review" : quizState === "in-progress" ? "Continue" : "Start";
-  const ContinueIcon = quizState === "completed" ? Eye : ArrowRight;
 
   const handleToggleFavourite = async () => {
     if (!set) return;
@@ -249,173 +214,36 @@ const QuizCover = () => {
     await generateStudentPDF({ contentType: "practice", contentId: set.id });
   };
 
-  if (loading || !set) {
-    return (
-      <DashboardLayout>
-        <div className="flex justify-center py-20">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        </div>
-      </DashboardLayout>
-    );
-  }
-
-  const difficulty = set.difficulty_level || set.difficulty_mode || "Medium";
+  // The same folder rules as the library, so the paper keeps its subject's name and colour.
+  const folder = set && !subjectsLoading ? paperFolders([{ id: set.id, subject: set.subject_id, title: set.set_name, stage: "todo" }], subjects, false).find(item => item.papers.length) : undefined;
 
   return (
     <DashboardLayout>
-      <TooltipProvider delayDuration={200}>
-        <div className="max-w-6xl mx-auto space-y-6">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={goBack}
-            className="gap-2 -ml-2"
-            aria-label="Back to Practice Quizzes"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Practice Quizzes
-          </Button>
+      <PaperPage
+        paper={loading || !set || !folder ? null : {
+          title: set.set_name || "Untitled quiz",
+          subject: folder.name, colour: folder.colour, art: folder.art,
+          level: [set.educational_tier && (LEVEL_DISPLAY_NAMES[set.educational_tier] ?? set.educational_tier), set.exam_board && `${getBoardDisplayName(set.exam_board)} style`].filter((text): text is string => !!text),
+          topics: set.subtopics || [],
+          starred: isFavourite,
+          words: quizPageWords({
+            createdAt: set.created_at, state: quizState,
+            questions: totalQuestions, answered: questionsAttempted,
+            difficulty: set.difficulty_level || set.difficulty_mode || "Medium",
+            completedAt, secondsSpent: timeSpentSec, lastOpened: lastAccessed,
+            score: libraryScores(stats, "quiz").scores.get(set.id),
+          }),
+        }}
+        backLabel="Practice library"
+        onBack={goBack}
+        onStart={continueRoute}
+        onStar={handleToggleFavourite}
+        onPdf={() => setPdfOpen(true)}
+        onEdit={() => setEditOpen(true)}
+        onDelete={() => { if (set) itemActions.requestDelete({ ...set, title: set.set_name }); }}
+      />
 
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 lg:gap-8 items-start">
-            <div className="max-w-xl w-full mx-auto lg:mx-0">
-              <QuizPaperCoverStatic
-                setName={set.set_name}
-                subjectId={set.subject_id}
-                subjectColor={subjectColor}
-                boardLabel={boardLabel}
-                levelLabel={levelLabel}
-                totalQuestions={totalQuestions}
-                difficulty={difficulty}
-                subtopics={set.subtopics || []}
-              />
-            </div>
-
-            <aside className="rounded-lg border border-border bg-card p-5 space-y-5">
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Progress
-                  </span>
-                  <span className="text-sm font-semibold tabular-nums">
-                    {Math.round(percentComplete)}%
-                  </span>
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{
-                      width: `${Math.max(0, Math.min(100, percentComplete))}%`,
-                      backgroundColor:
-                        quizState === "completed" ? "hsl(var(--success))" : subjectColor,
-                    }}
-                  />
-                </div>
-                <p className="text-xs text-muted-foreground mt-2">
-                  {questionsAttempted} of {totalQuestions || "—"} questions
-                </p>
-              </div>
-
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-                <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Created
-                  </dt>
-                  <dd className="font-medium mt-0.5">{formatDate(set.created_at)}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Last opened
-                  </dt>
-                  <dd className="font-medium mt-0.5">{lastAccessed}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Board
-                  </dt>
-                  <dd className="font-medium mt-0.5 truncate">{boardLabel}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Level
-                  </dt>
-                  <dd className="font-medium mt-0.5 truncate">{levelLabel}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Difficulty
-                  </dt>
-                  <dd className="font-medium mt-0.5 capitalize truncate">{difficulty}</dd>
-                </div>
-                {timeSpentSec > 0 && (
-                  <div>
-                    <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                      Time spent
-                    </dt>
-                    <dd className="font-medium mt-0.5">
-                      {Math.floor(timeSpentSec / 60)} min
-                    </dd>
-                  </div>
-                )}
-              </dl>
-
-              <div className="border-t border-border pt-4 space-y-1">
-                <button
-                  type="button"
-                  onClick={handleToggleFavourite}
-                  className="w-full flex items-center gap-3 px-2 py-2 rounded-md text-sm hover:bg-muted transition-colors"
-                >
-                  <Star
-                    className={`w-4 h-4 ${
-                      isFavourite ? "fill-yellow-400 text-yellow-400" : "text-muted-foreground"
-                    }`}
-                  />
-                  {isFavourite ? "Remove from favourites" : "Add to favourites"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPdfOpen(true)}
-                  className="w-full flex items-center gap-3 px-2 py-2 rounded-md text-sm hover:bg-muted transition-colors"
-                >
-                  <Download className="w-4 h-4 text-muted-foreground" />
-                  Download as PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditOpen(true)}
-                  className="w-full flex items-center gap-3 px-2 py-2 rounded-md text-sm hover:bg-muted transition-colors"
-                >
-                  <Edit2 className="w-4 h-4 text-muted-foreground" />
-                  Edit details
-                </button>
-                <button
-                  type="button"
-                  onClick={() => itemActions.requestDelete({ ...set, title: set.set_name })}
-                  className="w-full flex items-center gap-3 px-2 py-2 rounded-md text-sm text-destructive hover:bg-destructive/10 transition-colors"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  Delete quiz
-                </button>
-              </div>
-
-              <div className="border-t border-border pt-4 flex justify-end">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      onClick={continueRoute}
-                      aria-label={continueLabel}
-                      className="h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-md flex items-center justify-center transition-all hover:scale-105 hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <ContinueIcon className="w-6 h-6" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>{continueLabel}</TooltipContent>
-                </Tooltip>
-              </div>
-            </aside>
-          </div>
-        </div>
-
+      {!loading && set && <>
         {/* Edit Dialog */}
         <Dialog open={editOpen} onOpenChange={setEditOpen}>
           <DialogContent>
@@ -467,7 +295,7 @@ const QuizCover = () => {
                 />
               </div>
             </div>
-            <DialogFooter>
+            <DialogFooter className="gap-2 sm:gap-0">
               <Button variant="outline" onClick={() => setEditOpen(false)}>
                 Cancel
               </Button>
@@ -488,7 +316,7 @@ const QuizCover = () => {
           contentTitle={set.set_name}
           onDownload={handlePDFDownload}
         />
-      </TooltipProvider>
+      </>}
     </DashboardLayout>
   );
 };
