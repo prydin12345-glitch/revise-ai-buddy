@@ -148,6 +148,20 @@
       "when": 1798568694822,
       "tag": "0020_practice_quiz_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798589689409,
+      "tag": "0021_subject_setup",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798589701781,
+      "tag": "0022_google_signup",
+      "breakpoints": true
     }
   ]
 }

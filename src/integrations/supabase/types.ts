@@ -1468,6 +1468,22 @@ export type Database = {
         }
         Relationships: []
       }
+      pending_google_signups: {
+        Row: {
+          created_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       practice_question_answers: {
         Row: {
           accuracy_marks: number | null
@@ -3562,10 +3578,12 @@ export type Database = {
           created_at: string
           curriculum_tag: string | null
           custom_name: string | null
+          educational_tier: string | null
           exam_board: string | null
           id: string
           is_custom: boolean | null
           proficiency_estimate: number | null
+          setup_pending: boolean
           subject_category: string | null
           subject_color: string
           subject_icon: string | null
@@ -3579,10 +3597,12 @@ export type Database = {
           created_at?: string
           curriculum_tag?: string | null
           custom_name?: string | null
+          educational_tier?: string | null
           exam_board?: string | null
           id?: string
           is_custom?: boolean | null
           proficiency_estimate?: number | null
+          setup_pending?: boolean
           subject_category?: string | null
           subject_color?: string
           subject_icon?: string | null
@@ -3595,10 +3615,12 @@ export type Database = {
           created_at?: string
           curriculum_tag?: string | null
           custom_name?: string | null
+          educational_tier?: string | null
           exam_board?: string | null
           id?: string
           is_custom?: boolean | null
           proficiency_estimate?: number | null
+          setup_pending?: boolean
           subject_category?: string | null
           subject_color?: string
           subject_icon?: string | null
@@ -3994,6 +4016,7 @@ export type Database = {
         }
         Returns: Json
       }
+      finish_google_signup: { Args: { p_role: string }; Returns: boolean }
       finish_language_assessment: {
         Args: {
           p_exam_id: string
@@ -4120,6 +4143,10 @@ export type Database = {
         }
         Returns: Json
       }
+      save_curriculum_change: {
+        Args: { p_clear: Json; p_values: Json }
+        Returns: undefined
+      }
       save_exam_progress_secure: {
         Args: { p_exam_id: string; p_remaining?: number; p_user_id: string }
         Returns: undefined
@@ -4151,6 +4178,10 @@ export type Database = {
           p_user_id: string
         }
         Returns: Json
+      }
+      save_setup_subjects: {
+        Args: { p_finish: boolean; p_role: string; p_subjects: Json }
+        Returns: undefined
       }
       user_owns_exam: {
         Args: { _exam_id: string; _user_id: string }
