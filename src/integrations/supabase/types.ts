@@ -365,6 +365,13 @@ export type Database = {
             referencedRelation: "exams"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "exam_assignments_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
+          },
         ]
       }
       exam_format: {
@@ -446,6 +453,13 @@ export type Database = {
             referencedRelation: "exams"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "exam_format_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: true
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
+          },
         ]
       }
       exam_generation_checkpoints: {
@@ -484,6 +498,13 @@ export type Database = {
             isOneToOne: true
             referencedRelation: "exams"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "exam_generation_checkpoints_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: true
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
           },
         ]
       }
@@ -660,6 +681,13 @@ export type Database = {
             referencedRelation: "exams"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "exam_question_drafts_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
+          },
         ]
       }
       exam_questions: {
@@ -787,6 +815,13 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "exam_questions_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
+          },
+          {
             foreignKeyName: "exam_questions_profile_id_fkey"
             columns: ["profile_id"]
             isOneToOne: false
@@ -828,6 +863,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "exams"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "exam_specifications_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
           },
         ]
       }
@@ -913,6 +955,13 @@ export type Database = {
             referencedRelation: "exams"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "exam_submissions_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
+          },
         ]
       }
       exam_timer: {
@@ -943,6 +992,13 @@ export type Database = {
             referencedRelation: "exams"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "exam_timer_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: true
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
+          },
         ]
       }
       exam_topics: {
@@ -972,6 +1028,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "exams"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "exam_topics_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
           },
         ]
       }
@@ -1230,6 +1293,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "exams"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "favourite_exams_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
           },
         ]
       }
@@ -2056,6 +2126,13 @@ export type Database = {
             referencedRelation: "exams"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "question_feedback_threads_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
+          },
         ]
       }
       question_generation_cache: {
@@ -2589,6 +2666,13 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "revision_tasks_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
+          },
+          {
             foreignKeyName: "revision_tasks_generated_from_goal_id_fkey"
             columns: ["generated_from_goal_id"]
             isOneToOne: false
@@ -2759,6 +2843,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "exams"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_answers_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
           },
           {
             foreignKeyName: "student_answers_question_id_fkey"
@@ -3365,6 +3456,7 @@ export type Database = {
           enable_ai_suggestions: boolean | null
           font_size: string | null
           high_contrast_mode: boolean | null
+          home_subject_order: Json | null
           id: string
           in_app_notifications: boolean | null
           language: string | null
@@ -3390,6 +3482,7 @@ export type Database = {
           enable_ai_suggestions?: boolean | null
           font_size?: string | null
           high_contrast_mode?: boolean | null
+          home_subject_order?: Json | null
           id?: string
           in_app_notifications?: boolean | null
           language?: string | null
@@ -3414,6 +3507,7 @@ export type Database = {
           enable_ai_suggestions?: boolean | null
           font_size?: string | null
           high_contrast_mode?: boolean | null
+          home_subject_order?: Json | null
           id?: string
           in_app_notifications?: boolean | null
           language?: string | null
@@ -3582,6 +3676,7 @@ export type Database = {
           exam_board: string | null
           id: string
           is_custom: boolean | null
+          previous_names: string[]
           proficiency_estimate: number | null
           setup_pending: boolean
           subject_category: string | null
@@ -3601,6 +3696,7 @@ export type Database = {
           exam_board?: string | null
           id?: string
           is_custom?: boolean | null
+          previous_names?: string[]
           proficiency_estimate?: number | null
           setup_pending?: boolean
           subject_category?: string | null
@@ -3619,6 +3715,7 @@ export type Database = {
           exam_board?: string | null
           id?: string
           is_custom?: boolean | null
+          previous_names?: string[]
           proficiency_estimate?: number | null
           setup_pending?: boolean
           subject_category?: string | null
@@ -3719,6 +3816,13 @@ export type Database = {
             referencedRelation: "exams"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "exam_questions_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
+          },
         ]
       }
       exam_submission_metadata: {
@@ -3773,7 +3877,24 @@ export type Database = {
             referencedRelation: "exams"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "exam_submissions_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
+          },
         ]
+      }
+      student_exam_progress: {
+        Row: {
+          answered_count: number | null
+          exam_id: string | null
+          question_count: number | null
+          student_id: string | null
+        }
+        ComputedFields: never
+        Relationships: []
       }
       student_profiles_safe: {
         Row: {
@@ -4111,6 +4232,17 @@ export type Database = {
       }
       record_profile_builder_usage: {
         Args: { p_owner: string; p_request: string; p_usage: Json }
+        Returns: undefined
+      }
+      rename_home_subject: {
+        Args: {
+          p_board: string
+          p_colour: string
+          p_icon: string
+          p_id: string
+          p_name: string
+          p_old: string
+        }
         Returns: undefined
       }
       reserve_ai_request: {

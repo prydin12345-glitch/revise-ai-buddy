@@ -162,6 +162,27 @@
       "when": 1798589701781,
       "tag": "0022_google_signup",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798645730977,
+      "tag": "0023_dashboard_progress",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798645737753,
+      "tag": "0024_subject_colours",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798645745904,
+      "tag": "0025_rename_subject",
+      "breakpoints": true
     }
   ]
 }
