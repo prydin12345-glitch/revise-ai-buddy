@@ -57,3 +57,14 @@ export function inkOn(hex: string): string {
   const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   return 1.05 / (luminance + 0.05) >= 4.5 ? '#ffffff' : '#0f1623';
 }
+
+/** The closest place on the wheel to a colour saved earlier, so older colours can be shown and compared too. */
+export function wheelPointFor(hex: string): WheelPoint {
+  const value = /^#[0-9a-f]{6}$/i.test(hex) ? hex : '#3b82f6';
+  const [r, g, b] = [1, 3, 5].map(at => parseInt(value.slice(at, at + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), range = max - min;
+  const lightness = (max + min) / 2;
+  const saturation = range ? range / (1 - Math.abs(2 * lightness - 1)) : 0;
+  const sixth = !range ? 0 : max === r ? ((g - b) / range + 6) % 6 : max === g ? (b - r) / range + 2 : (r - g) / range + 4;
+  return { hue: Math.round(sixth * 60) % 360, strength: Math.min(1, Math.max(0, (saturation - 0.2) / 0.62)) };
+}

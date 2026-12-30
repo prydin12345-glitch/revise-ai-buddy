@@ -199,3 +199,35 @@
     padding-inline: 0;
   }
 }
+
+/* Students get the side menu on laptops and sideways iPads, and the bottom bar on phones and upright iPads.
+   Staff pages keep their own breakpoint above. */
+@media screen and (min-width: 1101px), screen and (min-width: 1001px) and (orientation: landscape) {
+  .examly-workspace[data-workspace="student"] { --mobile-navigation-height: 0px; }
+  .examly-workspace[data-workspace="student"] :is(.examly-workspace-sidebar, .examly-desktop-quick-actions) { display: block; }
+  .examly-workspace[data-workspace="student"] :is(.examly-workspace-menu, .examly-bottom-nav) { display: none; }
+  .examly-workspace[data-workspace="student"] .examly-workspace-body { margin-left: 16rem; }
+  .examly-workspace[data-workspace="student"][data-menu="closed"] .examly-workspace-body { margin-left: 4rem; }
+  .examly-workspace[data-workspace="student"][data-menu="open"] .examly-topbar-name { visibility: hidden; }
+  .examly-workspace[data-workspace="student"] .examly-workspace-main { padding-bottom: 2rem; }
+}
+@media screen and (max-width: 1000px), screen and (max-width: 1100px) and (orientation: portrait) {
+  .examly-workspace[data-workspace="student"] .examly-create-menu { display: none; }
+}
+@media screen {
+  .examly-workspace[data-workspace="student"] .examly-workspace-sidebar nav :is([aria-current="page"], button) { min-height: 46px; font-size: 15px; font-weight: 600; }
+  .examly-workspace[data-workspace="student"] .examly-workspace-sidebar button { border-left-width: 0 !important; }
+
+  /* The new dashboard runs edge to edge, with a clear top bar over the banner. */
+  .examly-home-route:has(.student-home) { --background: 0 0% 100%; --sidebar-background: 210 28.6% 97.3%; --border: 208 19.5% 84.9%; --surface-panel-2: 210 28.6% 97.3%; }
+  .dark .examly-home-route:has(.student-home) { --background: 219 40% 9.8%; --card: 218 35.2% 13.9%; --border: 218 27.1% 23.1%; --surface-panel-2: 218 35.5% 12.2%; --sidebar-background: 218 35.5% 12.2%; }
+  .examly-workspace.examly-home-route:has(.student-home) .examly-workspace-body { position: relative; }
+  .examly-workspace.examly-home-route:has(.student-home) .examly-workspace-body > header { position: absolute; inset: 0 0 auto; border-color: transparent; background: transparent; }
+  .examly-workspace.examly-home-route:has(.student-home) .examly-workspace-main { max-width: none; padding: 0 0 var(--mobile-navigation-height, 0px); }
+  .examly-home-route:has(.student-home) .examly-workspace-body > header :is(.examly-topbar-name) span { font-family: Archivo, Manrope, sans-serif; font-size: 22px; font-stretch: 125%; font-weight: 800; letter-spacing: -.025em; }
+  /* Solid buttons, so they stay readable over the picture. */
+  .examly-home-route:has(.student-home) .examly-workspace-body > header > div > div:last-child > button:not(.examly-create-menu) { width: 44px; height: 44px; padding: 0; border: 1px solid hsl(var(--input)); border-radius: 8px; background: hsl(var(--card)); }
+  .examly-home-route:has(.student-home) .examly-workspace-body > header > div > div:last-child > button:last-of-type { border-radius: 50%; }
+  .examly-home-route:has(.student-home) .examly-workspace-body > header > div > div:last-child > button:last-of-type span { border: 0; background: transparent; }
+  .examly-home-route:has(.student-home) .examly-workspace-body > header a > span { min-height: 36px; border-color: hsl(var(--border)); background: hsl(var(--card)); font-size: 14px; }
+}

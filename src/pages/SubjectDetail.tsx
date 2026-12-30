@@ -299,6 +299,7 @@ const SubjectDetail = () => {
           open={editSubjectOpen}
           onOpenChange={setEditSubjectOpen}
           subject={subject as any}
+          others={subjects.filter(item => item.id !== subject.id).map(item => ({ name: item.subject_name, colour: item.subject_color }))}
           onSaved={() => refetchSubjects()}
         />
 
