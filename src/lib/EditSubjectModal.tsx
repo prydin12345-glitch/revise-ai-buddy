@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { SubjectPicture, SubjectTint } from "@/components/dashboard/home/SubjectPicture";
 import { supabase } from "@/integrations/supabase/client";
 import { getRegionBoards, incompatibleBoard } from "@/lib/board-level-mapping";
-import { useTheme } from "@/hooks/useTheme";
+import { useDarkMode } from "@/hooks/use-dark-mode";
 import { useUserPreferences } from "@/hooks/useUserPreferences";
 import { inkOn, TOO_CLOSE, wheelDistance, wheelHex, wheelName, wheelPointAt, wheelPointFor, wheelPosition, type WheelPoint } from "@/lib/setup-colours";
 import { matchedArtId, NO_ART, SUBJECT_ART } from "@/lib/subject-art";
@@ -35,7 +35,7 @@ const at = (point: WheelPoint) => { const { x, y } = wheelPosition(point); retur
 
 export const EditSubjectModal = ({ open, onOpenChange, subject, others = [], onSaved }: EditSubjectModalProps) => {
   const { preferences } = useUserPreferences();
-  const { theme } = useTheme();
+  const dark = useDarkMode();
   const tint = `edit-tint-${useId().replace(/[^a-z0-9]/gi, "")}`;
   const boards = getRegionBoards(preferences?.curriculum_region);
   const [name, setName] = useState(subject.subject_name);
@@ -95,7 +95,7 @@ export const EditSubjectModal = ({ open, onOpenChange, subject, others = [], onS
   // A clash that was already saved is pointed out, but does not stop the exam board or picture being changed.
   const blocked = !name.trim() || /[/%]/.test(name) || !!near && colour !== (subject.subject_color || "#3B82F6");
 
-  const look = subjectLook(colour, theme === "dark");
+  const look = subjectLook(colour, dark);
   const own = SUBJECT_ART.some(art => art.id === picture) ? picture : null;
   const shown = picture === NO_ART ? NO_ART : own ?? matchedArtId(subject.subject_name);
 

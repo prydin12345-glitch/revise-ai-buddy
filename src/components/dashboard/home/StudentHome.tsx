@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { useStatsDrilldown } from '@/hooks/useStatsDrilldown';
 import { useRetainedState } from '@/hooks/use-workspace-session';
-import { useTheme } from '@/hooks/useTheme';
+import { useDarkMode } from '@/hooks/use-dark-mode';
 import type { StatsSection } from '@/lib/dashboard-stats';
 import { homeScope, nextExam, nextPaper, orderedSubjects, studyLabel, type HomeExamState, type HomeSubject, type SubjectSort } from '@/lib/student-home-model';
 import { subjectLook } from '@/lib/subject-look';
@@ -32,7 +32,7 @@ export interface StudentHomeProps {
 
 export function StudentHome(props: StudentHomeProps) {
   const { subjects, stats, statsLoading, statsError, streak, classes, announcements, drilldown, ownerId } = props;
-  const { theme } = useTheme();
+  const dark = useDarkMode();
   const { stacked, perRow } = useHomeLayout();
   const uid = useId().replace(/[^a-z0-9]/gi, '');
   const [arrangement, arrange] = useHomeOrder(ownerId, props.savedOrder);
@@ -43,7 +43,7 @@ export function StudentHome(props: StudentHomeProps) {
   const underWay = nextExam(ordered.flatMap(item => item.exams.filter(exam => exam.state === 'progress')));
   const subject = ordered.find(item => item.key === picked) ?? ordered.find(item => underWay && item.exams.includes(underWay)) ?? ordered[0] ?? null;
 
-  const looks = useMemo(() => new Map(subjects.map(item => [item.key, subjectLook(item.colour, theme === 'dark')])), [subjects, theme]);
+  const looks = useMemo(() => new Map(subjects.map(item => [item.key, subjectLook(item.colour, dark)])), [subjects, dark]);
   const tints = useMemo(() => new Map(subjects.map((item, index) => [item.key, `sh-tint-${uid}-${index}`])), [subjects, uid]);
 
   const wanted = subject ? exams[subject.key] : undefined;

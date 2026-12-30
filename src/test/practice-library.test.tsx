@@ -51,58 +51,87 @@ describe('shared Practice Library navigation', () => {
   });
 });
 
-describe('compact paper covers', () => {
-  it('keeps icon actions separate from opening the paper and labels unlimited time explicitly', () => {
+// Placing the floating menu is Radix's job and is very slow in jsdom, so the tests use a plain one.
+vi.mock('@/components/ui/dropdown-menu', () => ({
+  DropdownMenu: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div role="menu">{children}</div>,
+  DropdownMenuItem: ({ children, onSelect, disabled }: { children: React.ReactNode; onSelect?: () => void; disabled?: boolean }) => <button role="menuitem" disabled={disabled} onClick={onSelect}>{children}</button>,
+}));
+const choose = (name: string) => fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name }));
+
+describe('paper fronts', () => {
+  it('shows a pending AI grade without a progress meter or stale result', () => {
+    open(<ExamCard exam={exam} progress={{...progress, submissionStatus:'marking'}} subjectColor="#246746" waiting
+      score={{earned:10,total:20,percent:50,date:'2026-01-01'}} />);
+    expect(screen.getByText('Being marked')).toBeVisible();
+    expect(screen.queryByText('4 of 20')).toBeNull();
+    expect(screen.queryByText('50%')).toBeNull();
+  });
+  it('keeps an in-flight self-to-AI review on the review route', () => {
+    open(<ExamCard exam={exam} progress={{...progress, submissionStatus:'marking', markingStep:'upgrading'}} subjectColor="#246746" waiting />);
+    expect(screen.getByText('Being marked')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Biological diversity' }));
+    expect(screen.getByLabelText('path')).toHaveTextContent('/exam/exam-1/review');
+  });
+  it('keeps star, archive and delete in one menu, apart from opening the paper', () => {
     const onDelete = vi.fn(), onArchive = vi.fn();
-    open(<ExamCard exam={exam} progress={{ ...progress, timeRemaining: 'No timer' }} subjectColor="#246746" favourite={favourite} actions={{ pending: false, onDelete, onArchive }} />);
-    expect(screen.getByText('Unlimited')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Favourite' }).querySelector('span')).toHaveClass('sr-only');
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Biological diversity' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Archive Biological diversity' }));
-    expect(onDelete).toHaveBeenCalledOnce(); expect(onArchive).toHaveBeenCalledOnce();
+    open(<ExamCard exam={exam} progress={{ ...progress, examState: 'not-started', timeRemaining: 'No timer' }} subjectColor="#246746" favourite={favourite} actions={{ pending: false, onDelete, onArchive }} />);
+    expect(screen.getByText('No timer')).toBeVisible();
+    choose('Add star');
+    choose('Archive');
+    choose('Delete');
+    expect(favourite.onToggle).toHaveBeenCalledOnce(); expect(onArchive).toHaveBeenCalledOnce(); expect(onDelete).toHaveBeenCalledOnce();
     expect(screen.getByLabelText('path')).toHaveTextContent('/my-exams');
   });
-  it('keeps exam metadata, real progress and cover navigation without repeating the masthead or topics', () => {
+  it('shows the subject, topics, marks, time and real progress, and never an empty detail', () => {
     open(<ExamCard exam={exam} progress={progress} subjectColor="#246746" favourite={favourite} />);
     expect(screen.getByRole('heading', { name: exam.title })).toBeVisible();
-    expect(screen.getByText('OCR')).toBeVisible();
-    expect(screen.getByText('A-Level')).toBeVisible();
-    expect(screen.queryByText('Biology')).not.toBeInTheDocument();
-    expect(screen.getByText('45min')).toBeVisible();
-    expect(screen.getByText('Number of marks:')).toBeVisible();
-    expect(screen.getByText('70')).toBeVisible();
+    for (const text of ['Biology', 'Biodiversity and conservation', '70 marks', '45min', '4 of 20']) expect(screen.getByText(text)).toBeVisible();
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '20');
-    expect(screen.queryByText('Biodiversity and conservation')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Modelled on|Practice paper|Examly/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Not set|—/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open Biological diversity' }));
     expect(screen.getByLabelText('path')).toHaveTextContent('/exam/exam-1/cover');
   });
-  it('preserves the archived guard while still allowing the existing favourite action', () => {
+  it('keeps the original duration available after completion', () => {
+    open(<ExamCard exam={exam} progress={{...progress, examState:'completed', timeRemaining:'Completed', durationMinutes:90}} subjectColor="#246746" />);
+    expect(screen.getByText('90min')).toBeVisible();
+  });
+  it('shows a mark only when it is given a released one', () => {
+    const done = { ...progress, questionsCompleted: 20, percentComplete: 100, timeRemaining: 'Completed', examState: 'completed' as const };
+    const view = open(<ExamCard exam={exam} progress={done} subjectColor="#246746" waiting />);
+    expect(screen.getByText('Being marked')).toBeVisible();
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
+    view.rerender(<MemoryRouter><ExamCard exam={exam} progress={done} subjectColor="#246746" score={{ percent: 73, earned: 51.25, total: 70, date: '2026-10-05' }} /></MemoryRouter>);
+    expect(screen.getByText('73%')).toBeVisible();
+    expect(screen.getByText('51.3 of 70')).toBeVisible();
+    expect(screen.getByText('20 questions')).toBeVisible();
+  });
+  it('does not open an archived paper, but can still star it', () => {
     open(<ExamCard exam={exam} progress={progress} subjectColor="#246746" isArchived favourite={favourite} />);
     expect(screen.getByRole('button', { name: 'Open Biological diversity' })).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Open Biological diversity' }));
     expect(screen.getByLabelText('path')).toHaveTextContent('/my-exams');
-    fireEvent.click(screen.getByRole('button', { name: 'Favourite' }));
+    choose('Add star');
     expect(favourite.onToggle).toHaveBeenCalledOnce();
   });
-  it('retains quiz calculations, difficulty and its existing cover route', () => {
+  it('keeps quiz progress, estimated time and its cover route', () => {
     open(<PracticeSetCard set={quiz} progress={quizProgress} subjectColor="#246746" favourite={favourite} />, '/quizzes');
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
-    expect(screen.getByText('~20m')).toBeVisible();
-    expect(screen.getByText('medium')).toBeVisible();
-    expect(screen.queryByText('Hardy–Weinberg')).not.toBeInTheDocument();
+    for (const text of ['~20 min', '10 questions', '4 of 10', 'Hardy–Weinberg']) expect(screen.getByText(text)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Open Population genetics' }));
     expect(screen.getByLabelText('path')).toHaveTextContent('/quizzes/quiz-1/cover');
   });
-  it('locks an in-flight favourite and exposes failed saving with its retry action', () => {
+  it('locks the menu while saving and offers another try when a star fails', () => {
     const view = open(<ExamCard exam={exam} progress={progress} subjectColor="#246746" favourite={{ ...favourite, pending: true, selected: true }} />);
-    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: `More for ${exam.title}` })).toBeDisabled();
+    expect(screen.getByRole('img', { name: 'Starred' })).toBeInTheDocument();
     view.rerender(<MemoryRouter><ExamCard exam={exam} progress={progress} subjectColor="#246746" favourite={{ ...favourite, failed: true }} /></MemoryRouter>);
-    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t save your favourite');
-    fireEvent.click(screen.getByRole('button', { name: 'Favourite' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t save your star');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(favourite.onToggle).toHaveBeenCalledOnce();
   });
-  it('keeps the full title accessible even when its visual summary is clamped', () => {
+  it('keeps the full title accessible even when it is cut short on screen', () => {
     const title = 'An extended exam title covering unfamiliar biological contexts and experimental investigation';
     open(<ExamCard exam={{ ...exam, title }} progress={progress} subjectColor="#246746" />);
     expect(screen.getByRole('button', { name: `Open ${title}` })).toBeVisible();

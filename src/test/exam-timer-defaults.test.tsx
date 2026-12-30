@@ -105,6 +105,10 @@ it('starts from the profile, or 60 minutes without one', () => {
 });
 
 describe('Create exam', () => {
+  it('preselects a library folder without requiring a profile', async () => {
+    render(<MemoryRouter initialEntries={['/upload?subject=History']}><CreateExam /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByRole('combobox', {name:'Subject'})).toHaveValue('History'));
+  });
   const start = () => {
     render(<MemoryRouter><CreateExam /></MemoryRouter>);
     fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'Mock one' } });

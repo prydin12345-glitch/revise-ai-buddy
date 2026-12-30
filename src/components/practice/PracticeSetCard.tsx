@@ -1,5 +1,5 @@
-import { LibraryPaperCard, type LibraryCardActions } from "@/components/shared/LibraryPaperCard";
-import type { FavouriteProps } from "@/components/shared/FavouriteControl";
+import { LibraryPaperCard, type FavouriteProps, type LibraryCardActions } from "@/components/shared/LibraryPaperCard";
+import { paperDate, type PaperScore } from "@/lib/paper-library-model";
 import { useNavigate } from "react-router-dom";
 import { getBoardDisplayName } from "@/lib/board-scrubber";
 import { LEVEL_DISPLAY_NAMES } from "@/lib/board-level-mapping";
@@ -32,42 +32,38 @@ interface PracticeSetCardProps {
   set: PracticeSet;
   progress: PracticeSetProgress;
   subjectColor: string;
+  /** The subject's current name, when it has been renamed. */
+  subjectName?: string;
+  score?: PaperScore;
 }
 
-export const PracticeSetCard = ({ set, progress, subjectColor, favourite, actions, totalMarks }: PracticeSetCardProps) => {
+export const PracticeSetCard = ({ set, progress, subjectColor, subjectName, favourite, actions, totalMarks, score }: PracticeSetCardProps) => {
   const navigate = useNavigate();
 
-  const percentComplete =
-    set.question_count > 0
-      ? (progress.questions_attempted / set.question_count) * 100
-      : 0;
-  const isCompleted = !!progress.completed_at;
+  const isCompleted = !!progress.completed_at, isArchived = set.status === "archived";
+  const underWay = !isCompleted && progress.questions_attempted > 0;
 
   const boardLabel = set.exam_board ? getBoardDisplayName(set.exam_board) : null;
   const levelLabel = set.educational_tier
     ? LEVEL_DISPLAY_NAMES[set.educational_tier] ?? set.educational_tier
     : null;
-  const difficulty = set.difficulty_level || set.difficulty_mode || "Medium";
   const estimatedTime = set.question_count * 2;
 
   return (
     <LibraryPaperCard
+      subject={subjectName ?? set.subject_id}
       title={set.set_name || "Untitled quiz"}
-      board={boardLabel || ""}
-      level={levelLabel || ""}
-      totalMarks={totalMarks}
-      questions={set.question_count}
-      timeLabel="Est. time"
-      time={`~${estimatedTime}m`}
-      difficulty={difficulty}
-      progress={percentComplete}
-      state={set.status === "archived" ? "Archived" : isCompleted ? "Completed" : progress.questions_attempted > 0 ? "In progress" : "Not started"}
-      completed={isCompleted}
+      summary={(set.subtopics ?? []).filter(Boolean).slice(0, 4).join(", ") || [boardLabel, levelLabel].filter(Boolean).join(", ")}
+      facts={[totalMarks ? `${totalMarks} marks` : `${set.question_count} questions`, `~${estimatedTime} min`]}
+      state={isArchived ? "Archived" : isCompleted ? "Completed" : underWay ? `${progress.questions_attempted} of ${set.question_count}` : "Not started"}
+      date={paperDate(isCompleted ? score?.date ?? progress.completed_at : set.created_at)}
+      score={isArchived ? undefined : score}
+      progress={underWay && !isArchived ? { done: progress.questions_attempted, total: set.question_count } : undefined}
       subjectColor={subjectColor}
       favourite={favourite}
-      archived={set.status === "archived"}
+      archived={isArchived}
       actions={actions}
-      onOpen={() => { if (set.status !== "archived") navigate(`/quizzes/${set.id}/cover`); }}
+      onOpen={() => { if (!isArchived) navigate(`/quizzes/${set.id}/cover`); }}
     />
   );
 };

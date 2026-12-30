@@ -6,7 +6,6 @@ import { wheelHex } from '@/lib/setup-colours';
 const { update } = vi.hoisted(() => ({ update: vi.fn() }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { from: () => ({ update: (values: unknown) => { update(values); return { eq: async () => ({ error: null }) }; } }) } }));
 vi.mock('@/hooks/useUserPreferences', () => ({ useUserPreferences: () => ({ preferences: {} }) }));
-vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'dark' }) }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const colour = (hue: number) => wheelHex({ hue, strength: 0.85 });

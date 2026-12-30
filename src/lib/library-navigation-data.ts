@@ -89,14 +89,7 @@ export const examLibraryQuery = (store: WorkspaceStore) => boundedQuery({
               }
             }
 
-            // Format last accessed
-            let lastAccessed = "Never";
-            if (submission?.last_accessed_at) {
-              lastAccessed = new Date(submission.last_accessed_at).toLocaleDateString('en-GB');
-            } else if (submission?.exam_started_at) {
-              lastAccessed = new Date(submission.exam_started_at).toLocaleDateString('en-GB');
-            }
-
+            const lastAccessed = submission?.last_accessed_at || submission?.exam_started_at || "Never";
             const plan = biologyPaperDisplay(exam.generation_context)?.plan;
             progressMap.set(exam.id, {
               questionsCompleted,
@@ -104,7 +97,10 @@ export const examLibraryQuery = (store: WorkspaceStore) => boundedQuery({
               totalMarks: plan?.choiceSections?.length ? plan.totalMarks : sumLibraryMarks(questionsData.filter(q => q.itemId === exam.id)),
               percentComplete,
               timeRemaining,
+              durationMinutes: timer?.enabled && timer.duration_minutes && timer.duration_minutes > 0
+                ? timer.duration_minutes : undefined,
               lastAccessed,
+              submissionStatus: submission?.status,
               examState: state,
               ...(markingStep && { markingStep }),
             });

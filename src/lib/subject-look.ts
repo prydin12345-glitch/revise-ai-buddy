@@ -29,6 +29,7 @@ export interface SubjectLook {
   /** Banner glow. */ glow: string;
   /** Banner base. */ base: string;
   /** `ink` as the bare `H S% L%` that theme variables hold. */ inkHsl: string;
+  /** A paper folder in this colour: its back, edge, lower half, and a brighter pair for the empty drawing. */ folder: { back: string; edge: string; deep: string; lift: string; shine: string };
   /** Picture shading, from shadow to highlight, one table per channel. */ tables: [string, string, string];
 }
 
@@ -55,6 +56,13 @@ export function subjectLook(hex: string, dark: boolean): SubjectLook {
     inkHsl: bareHsl(ink),
     glow: css(dark ? mix(NAVY, colour, 0.52) : mix(WHITE, colour, 0.2)),
     base: css(dark ? mix(NAVY, colour, 0.17) : mix(WHITE, colour, 0.05)),
+    folder: {
+      back: css(dark ? mix(colour, NAVY, 0.5) : mix(colour, WHITE, 0.45)),
+      edge: css(mix(colour, dark ? NAVY : WHITE, 0.35)),
+      deep: css(dark ? mix(colour, NAVY, 0.7) : mix(colour, WHITE, 0.84)),
+      lift: css(dark ? mix(colour, NAVY, 0.22) : mix(colour, WHITE, 0.38)),
+      shine: css(mix(colour, WHITE, dark ? 0.22 : 0.15)),
+    },
     tables: [table(0), table(1), table(2)],
   };
 }
