@@ -1,4 +1,4 @@
-export type WorkspaceTab = 'home' | 'practice' | 'create' | 'subjects' | 'students' | 'profile';
+export type WorkspaceTab = 'home' | 'practice' | 'create' | 'subjects' | 'students' | 'more';
 
 export function workspaceDestinations(tutor = false): readonly { key: WorkspaceTab; label: string; path: string | null }[] {
   return [
@@ -8,13 +8,15 @@ export function workspaceDestinations(tutor = false): readonly { key: WorkspaceT
     tutor
       ? { key: 'students', label: 'Students', path: '/tutor/students' }
       : { key: 'subjects', label: 'Subjects', path: '/my-subjects' },
-    { key: 'profile', label: 'Profile', path: '/settings' },
+    { key: 'more', label: 'More', path: null },
   ] as const;
 }
 
 export function activeWorkspaceTab(path: string, tutor = false): WorkspaceTab | undefined {
   if (path === '/dashboard') return 'home';
-  if (path.startsWith('/settings')) return 'profile';
+  if (path.startsWith('/settings') || (tutor
+    ? /^\/tutor\/(feedback|progress)(\/|$)/.test(path)
+    : /^\/(my-classes|stats)(\/|$)/.test(path))) return 'more';
   if (/^\/my-subjects(\/|$)/.test(path)) return 'subjects';
   if (tutor && /^\/tutor\/students(\/|$)/.test(path)) return 'students';
   if (tutor && /^\/tutor\/(exams|practice)(\/|$)/.test(path)) return 'practice';
@@ -25,7 +27,7 @@ export function activeWorkspaceTab(path: string, tutor = false): WorkspaceTab | 
 
 /** Remember library pages, never an active exam or an unfinished setup flow. */
 export function isWorkspaceListRoute(path: string, tutor = false): boolean {
-  return workspaceDestinations(tutor).some(tab => tab.path === path)
+  return path === '/settings' || workspaceDestinations(tutor).some(tab => tab.path === path)
     || path === (tutor ? '/tutor/practice' : '/quizzes');
 }
 

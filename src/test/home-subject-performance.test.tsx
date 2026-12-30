@@ -116,4 +116,3 @@ describe("Home subject-scoped topic performance", () => {
     expect(result.current.topics).toEqual([]);
   });
 });
-

@@ -157,7 +157,6 @@
   /* Keep these above xl utility specificity on wide touch-only iPads. */
   .examly-workspace .examly-workspace-sidebar, .examly-workspace .examly-desktop-create, .examly-workspace .examly-desktop-quick-actions { display: none; }
   .examly-workspace .examly-workspace-body { margin-left: 0; }
-  .examly-workspace .examly-workspace-menu { display: inline-flex; }
   .examly-workspace .examly-bottom-nav { display: block; padding-bottom: env(safe-area-inset-bottom, 0px); padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px); }
   .examly-workspace .examly-workspace-main { padding-bottom: calc(var(--mobile-navigation-height) + 1.5rem); }
   html[data-keyboard-open="true"] .examly-bottom-nav { display: none; }
@@ -200,18 +199,17 @@
   }
 }
 
-/* Students get the side menu on laptops and sideways iPads, and the bottom bar on phones and upright iPads.
-   Staff pages keep their own breakpoint above. */
-@media screen and (min-width: 1101px), screen and (min-width: 1001px) and (orientation: landscape) {
+/* Keep the bottom controls on touch tablets in both orientations. */
+@media screen and (min-width: 1101px) and (pointer: fine), screen and (min-width: 1001px) and (orientation: landscape) and (pointer: fine) {
   .examly-workspace[data-workspace="student"] { --mobile-navigation-height: 0px; }
   .examly-workspace[data-workspace="student"] :is(.examly-workspace-sidebar, .examly-desktop-quick-actions) { display: block; }
-  .examly-workspace[data-workspace="student"] :is(.examly-workspace-menu, .examly-bottom-nav) { display: none; }
+  .examly-workspace[data-workspace="student"] .examly-bottom-nav { display: none; }
   .examly-workspace[data-workspace="student"] .examly-workspace-body { margin-left: 16rem; }
   .examly-workspace[data-workspace="student"][data-menu="closed"] .examly-workspace-body { margin-left: 4rem; }
   .examly-workspace[data-workspace="student"][data-menu="open"] .examly-topbar-name { visibility: hidden; }
   .examly-workspace[data-workspace="student"] .examly-workspace-main { padding-bottom: 2rem; }
 }
-@media screen and (max-width: 1000px), screen and (max-width: 1100px) and (orientation: portrait) {
+@media screen and (pointer: coarse), screen and (max-width: 1000px), screen and (max-width: 1100px) and (orientation: portrait) {
   .examly-workspace[data-workspace="student"] .examly-create-menu { display: none; }
 }
 @media screen {

@@ -36,11 +36,10 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
   useWorkspaceScroll();
   useKeyboardViewport();
   const [createOpen, setCreateOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     const stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
-    // Sideways iPads start with the slim menu, so the page keeps its width.
+    // Narrow laptops start with the slim menu.
     return stored === null ? window.innerWidth < 1280 : stored === 'true';
   });
   const navigate = useNavigate();
@@ -257,16 +256,6 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
           <div className="h-full flex items-center justify-between gap-1 px-2 sm:gap-4 sm:px-4 lg:px-6">
             {/* Left: navigation menu + logo */}
             <div className="flex items-center gap-1 sm:gap-3 flex-1">
-              <ResponsiveActionSheet open={menuOpen} onOpenChange={setMenuOpen} title="Workspace menu" description="Your other Examly tools and account controls."
-                trigger={<Button variant="ghost" size="icon" className="examly-workspace-menu xl:hidden shrink-0" aria-label="Open workspace menu"><Menu className="h-5 w-5" /></Button>}>
-                <div className="grid gap-1">
-                  {navItems.map(item => <Button key={item.path} variant="ghost" className="justify-start min-h-11" aria-current={isSidebarDestinationActive(location.pathname, item.path) ? "page" : undefined} onClick={() => { setMenuOpen(false); navigate(navPath(item.path)); }}><item.icon className="h-5 w-5 mr-3" />{item.label}</Button>)}
-                  <Separator className="my-2" />
-                  <Button variant="ghost" className="justify-start" onClick={() => { setMenuOpen(false); navigate("/settings"); }}><User className="h-5 w-5 mr-3" />Profile & settings</Button>
-                  <Button variant="ghost" className="justify-start" onClick={toggleTheme}>{theme === "light" ? <Moon className="h-5 w-5 mr-3" /> : <Sun className="h-5 w-5 mr-3" />}{theme === "light" ? "Dark mode" : "Light mode"}</Button>
-                  <Button variant="ghost" className="justify-start text-destructive" onClick={handleLogout}><LogOut className="h-5 w-5 mr-3" />Log out</Button>
-                </div>
-              </ResponsiveActionSheet>
               <div className="examly-topbar-name flex items-center">
                 <span className="text-xl font-bold text-foreground">Exam</span>
                 <span className="text-xl font-bold text-primary">ly</span>
@@ -395,7 +384,10 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
         <main className="examly-workspace-main mx-auto w-full max-w-[1440px] p-4 md:px-6 md:py-8 xl:px-8 xl:pb-8 overflow-x-clip">{children}</main>
       </div>
 
-      <MobileBottomNav tutor={primaryRole === 'tutor'} onCreate={() => setCreateOpen(true)} />
+      <MobileBottomNav tutor={primaryRole === 'tutor'} onCreate={() => setCreateOpen(true)}>
+        <Button variant="ghost" className="justify-start" onClick={toggleTheme}>{theme === "light" ? <Moon className="h-5 w-5 mr-3" /> : <Sun className="h-5 w-5 mr-3" />}{theme === "light" ? "Dark mode" : "Light mode"}</Button>
+        <Button variant="ghost" className="justify-start text-destructive" onClick={handleLogout}><LogOut className="h-5 w-5 mr-3" />Log out</Button>
+      </MobileBottomNav>
       <ResponsiveActionSheet open={createOpen} onOpenChange={setCreateOpen} title="Create" description="Choose an existing Examly activity." returnFocus={() => document.querySelector<HTMLButtonElement>('[data-workspace-create]')?.focus()}
         trigger={<button type="button" className="hidden" tabIndex={-1} aria-hidden="true" />}>
         <div className="grid gap-2">
