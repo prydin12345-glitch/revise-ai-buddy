@@ -26,7 +26,8 @@ beforeAll(async()=>{
  create table subjects(id uuid primary key,name text);
  create table student_groups(id int primary key,tutor_id uuid,subjects_covered jsonb,settings jsonb);
  create table group_members(group_id int,student_id uuid default auth.uid(),is_active boolean default true);
- insert into user_subjects(subject_name,subject_color) values ('History','#1122dd'),('Music','#1122dd');
+ insert into user_subjects(subject_name,subject_color,created_at) values
+   ('History','#1122dd','2025-01-01'),('Music','#1122dd','2025-01-02');
  `);
  await migrate('20261230150000_dashboard_progress');
  await migrate('20261230151000_subject_colours');
