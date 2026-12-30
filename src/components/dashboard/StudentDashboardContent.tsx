@@ -1,3 +1,4 @@
+import { classSubjectLabels } from "@/lib/class-subjects";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -43,7 +44,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
     if (!dash?.classesRaw) return [];
     return dash.classesRaw.map((g) => {
       const subjectTag =
-        (Array.isArray(g.subjects_covered) && (g.subjects_covered as any)[0]?.name) || g.name;
+        classSubjectLabels(g.subjects_covered, userSubjects)[0]?.name || g.name;
       return {
         id: g.id,
         title: g.name,
@@ -57,7 +58,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
         glyph: GLYPHS[g.index % GLYPHS.length],
       };
     });
-  }, [dash, getSubjectColor]);
+  }, [dash, getSubjectColor, userSubjects]);
 
   const subjects = useMemo(
     () => buildHomeSubjects({ subjects: userSubjects, profiles: examProfiles, exams: allExams, practiceSets, classSubjects: classes.map(item => item.subjectTag) }),
@@ -94,6 +95,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
       <StudentHome
         firstName={(dash?.userName || userEmail.split("@")[0]).split(" ")[0]}
         ownerId={ownerId}
+        savedOrder={dash?.savedOrder}
         subjects={subjects}
         streak={dash?.currentStreak || 0}
         stats={stats.data}

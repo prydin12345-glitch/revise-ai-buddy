@@ -13,8 +13,9 @@ export interface SubmissionRow {
   marking_method?: string | null;
   exams?: { title: string; subject_id: string; grade_released: boolean | null; profile_id?: string | null; exam_board?: string | null; qualification_level?: string | null } | null;
 }
-export interface PracticeRow { id: string; completed_at: string | null; time_spent_seconds?: number | null }
-export interface TaskRow { id: string; date: string; duration?: number | null; updated_at?: string; is_completed?: boolean }
+export interface StudyLink { subject_id: string; profile_id?: string | null }
+export interface PracticeRow { practice_question_sets?: StudyLink | null; id: string; completed_at: string | null; time_spent_seconds?: number | null }
+export interface TaskRow { subject?: string; exams?: StudyLink | null; practice_question_sets?: StudyLink | null; id: string; date: string; duration?: number | null; updated_at?: string; is_completed?: boolean }
 const validTimestamp = (value?: string | null): value is string => !!value && isValid(parseISO(value));
 
 // A retry/self-to-AI upgrade supersedes an older grade. Select the latest
@@ -57,15 +58,15 @@ export function examItems(rows: SubmissionRow[]): ExamItem[] {
 export function studySessionsFromRows(exams: SubmissionRow[], practice: PracticeRow[], tasks: TaskRow[]): StudySession[] {
   const sessions: StudySession[] = [];
   const seen = new Set<string>();
-  const add = (id: string | null, date: string | null, duration: number | null | undefined, source: StudySession['source']) => {
+  const add = (id: string | null, date: string | null, duration: number | null | undefined, source: StudySession['source'], link?: StudyLink | null, subject = link?.subject_id) => {
     const key = `${source}:${id}`;
     if (!id || seen.has(key) || !validTimestamp(date) || typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return;
     seen.add(key);
-    sessions.push({ id, date, duration, source });
+    sessions.push({ id, date, duration, source, ...(subject ? { subject, profileId:link?.profile_id ?? null } : {}) });
   };
-  exams.forEach(row => add(row.id, row.submitted_at, (row.time_taken_seconds ?? 0) / 60, 'exam'));
-  practice.forEach(row => add(row.id, row.completed_at, (row.time_spent_seconds ?? 0) / 60, 'practice'));
-  tasks.filter(row => row.is_completed !== false).forEach(row => add(row.id, row.date, row.duration, 'revision'));
+  exams.forEach(row => add(row.id, row.submitted_at, (row.time_taken_seconds ?? 0) / 60, 'exam', row.exams));
+  practice.forEach(row => add(row.id, row.completed_at, (row.time_spent_seconds ?? 0) / 60, 'practice', row.practice_question_sets));
+  tasks.filter(row => row.is_completed !== false).forEach(row => add(row.id, row.date, row.duration, 'revision', row.exams ?? row.practice_question_sets, row.subject));
   // A tutor's responded_at is neither a student review event nor a measured duration.
   // Keep the feedback category in the UI, but do not fabricate review minutes.
   return sessions;

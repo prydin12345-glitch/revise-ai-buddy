@@ -35,7 +35,7 @@ function WordPicker({ label, value, options, onChange, colour }: { label: string
 
 type Show = 'all' | 'done' | 'progress' | 'marking';
 type Sort = 'recent' | 'oldest' | 'high' | 'low' | 'subject';
-interface Line { id: string; title: string; subject: string; at: number; score: number | null; state: string; show: Show }
+interface Line { profileId?: string | null; id: string; title: string; subject: string; at: number; score: number | null; state: string; show: Show }
 
 function ExamLines({ lines, loading, onOpen }: { lines: Line[]; loading: boolean; onOpen(id: string): void }) {
   const [search, setSearch] = useState('');
@@ -130,20 +130,20 @@ export function NumbersDialog({ drilldown, subjects, looks, stats, statsLoading,
   const belongs = (name: string) => !current || statsSubjectKey(name) === statsSubjectKey(current.name);
 
   const lines = useMemo<Line[]>(() => {
-    const inScope = (id: string, name: string) => {
+    const inScope = (id: string, name: string, profileId?: string | null) => {
       const found = owner.get(id);
       if (!current) return true;
       if (found ? found.subject.key !== current.key : statsSubjectKey(name) !== statsSubjectKey(current.name)) return false;
-      return chosen === ALL || found?.exam.profileId === chosen;
+      return chosen === ALL || (profileId ?? found?.exam.profileId) === chosen;
     };
     const finished = drilldown.completedExams.map((exam: ExamItem): Line => ({
-      id: exam.id, title: exam.title, subject: owner.get(exam.id)?.subject.name ?? exam.subject, at: isValid(parseISO(exam.dateTaken)) ? Date.parse(exam.dateTaken) : 0,
+      id: exam.id, profileId:exam.profileId, title: exam.title, subject: owner.get(exam.id)?.subject.name ?? exam.subject, at: isValid(parseISO(exam.dateTaken)) ? Date.parse(exam.dateTaken) : 0,
       score: exam.isReleased ? Math.round(exam.score) : null, state: exam.status === 'marking_failed' ? 'Marking stopped' : 'Being marked', show: exam.isReleased ? 'done' : 'marking',
     }));
     const listed = new Set(finished.map(line => line.id));
     const started = [...owner.values()].filter(({ exam }) => exam.state === 'progress' && !listed.has(exam.id))
       .map(({ subject: item, exam }): Line => ({ id: exam.id, title: exam.title, subject: item.name, at: exam.usedAt, score: null, state: 'In progress', show: 'progress' }));
-    return [...started, ...finished].filter(line => inScope(line.id, line.subject));
+    return [...started, ...finished].filter(line => inScope(line.id, line.subject, line.profileId));
   }, [drilldown.completedExams, owner, current, chosen]);
 
   const scores = useMemo<ScoreData>(() => ({
@@ -155,10 +155,9 @@ export function NumbersDialog({ drilldown, subjects, looks, stats, statsLoading,
   }), [drilldown.scores, current, chosen, owner]);
 
   const sessions = useMemo<StudySession[]>(() => !current ? drilldown.studySessions
-    : stats.study.filter(row => belongs(row.subject) && (chosen === ALL || row.profileId === chosen))
-      .map((row, index) => ({ id: String(index), date: row.date, duration: row.hours * 60, source: row.source === 'quiz' ? 'practice' : row.source })),
+    : drilldown.studySessions.filter(row => row.subject && belongs(row.subject) && (chosen === ALL || row.profileId === chosen)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [drilldown.studySessions, stats.study, current, chosen]);
+    [drilldown.studySessions, current, chosen]);
 
   const style = look ? { '--sh-ink': look.ink, '--sh-ink-hsl': look.inkHsl } as CSSProperties : undefined;
   return (

@@ -6,7 +6,9 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Loader2, Users, ArrowLeft } from "lucide-react";
-import { getSubjectColor } from "@/utils/subjectColors";
+import { useUserSubjects } from "@/hooks/useUserSubjects";
+import { classSubjectLabels } from "@/lib/class-subjects";
+import { classColour } from "@/lib/setup-colours";
 
 interface JoinClassModalProps {
   open: boolean;
@@ -35,6 +37,7 @@ const LEVEL_LABELS: Record<string, string> = {
 };
 
 export const JoinClassModal = ({ open, onOpenChange, onSuccess, initialInviteCode = '' }: JoinClassModalProps) => {
+  const { subjects } = useUserSubjects();
   const [inviteCode, setInviteCode] = useState(initialInviteCode);
   const [loading, setLoading] = useState(false);
   const [preview, setPreview] = useState<ClassPreview | null>(null);
@@ -92,14 +95,15 @@ export const JoinClassModal = ({ open, onOpenChange, onSuccess, initialInviteCod
       const subjectsCovered = Array.isArray(group.subjects_covered)
         ? (group.subjects_covered as string[])
         : [];
-      const subjectName = settings.subject_name || subjectsCovered[0] || "";
+      const label = classSubjectLabels(settings.subject_name ? [settings.subject_name] : subjectsCovered, subjects)[0];
+      const subjectName = label?.name ?? "";
 
       setPreview({
         id: group.group_id,
         name: group.group_name,
         description: group.description,
         subjectName,
-        subjectColor: getSubjectColor(subjectName, settings.subject_color),
+        subjectColor: label?.color ?? classColour(subjects.map(s => s.subject_color), settings.subject_color),
         level: settings.educational_level || null,
         examBoard: settings.exam_board || null,
         memberCount: Number(group.member_count) || 0,

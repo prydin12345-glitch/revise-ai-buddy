@@ -44,8 +44,14 @@ const START_HUES = [214, 148, 278, 24, 328, 184, 50, 0, 198, 88, 248, 306];
 /** The first starting colour that is easy to tell apart from the ones in use. */
 export function nextWheelPoint(used: WheelPoint[]): WheelPoint {
   const options = START_HUES.map(hue => ({ hue, strength: 0.82 }));
-  return options.find(option => used.every(point => wheelDistance(point, option) > TOO_CLOSE))
-    ?? options[used.length % options.length];
+  // Match the database allocator, including hex quantisation near the boundary.
+  for (const strength of [1, 0.6, 0.3, 0]) {
+    for (let hue = 0; hue < 360; hue += 10) options.push({hue, strength});
+  }
+  return options.find(option => {
+    const saved = wheelPointFor(wheelHex(option));
+    return used.every(point => wheelDistance(point, saved) >= TOO_CLOSE);
+  }) ?? options[0];
 }
 
 /** Black or white, whichever reads better on the colour. */
@@ -67,4 +73,15 @@ export function wheelPointFor(hex: string): WheelPoint {
   const saturation = range ? range / (1 - Math.abs(2 * lightness - 1)) : 0;
   const sixth = !range ? 0 : max === r ? ((g - b) / range + 6) % 6 : max === g ? (b - r) / range + 2 : (r - g) / range + 4;
   return { hue: Math.round(sixth * 60) % 360, strength: Math.min(1, Math.max(0, (saturation - 0.2) / 0.62)) };
+}
+
+export function hasColourClash(colours: string[]) {
+  const points = colours.map(wheelPointFor);
+  return points.some((point,i) => points.slice(0,i).some(other => wheelDistance(other,point) < TOO_CLOSE));
+}
+
+export function classColour(used: string[], preferred?: string) {
+  if (preferred && /^#[0-9a-f]{6}$/i.test(preferred) &&
+    used.every(hex => wheelDistance(wheelPointFor(hex),wheelPointFor(preferred)) >= TOO_CLOSE)) return preferred;
+  return wheelHex(nextWheelPoint(used.map(wheelPointFor)));
 }

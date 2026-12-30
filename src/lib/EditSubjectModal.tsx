@@ -26,7 +26,7 @@ interface EditSubjectModalProps {
   };
   /** The student's other subjects, so two subjects never look the same. */
   others?: { name: string; colour: string }[];
-  onSaved: () => void;
+  onSaved: (renamed?: string) => void;
 }
 
 /** Strength 1 sits this far from the centre of the wheel. */
@@ -38,6 +38,7 @@ export const EditSubjectModal = ({ open, onOpenChange, subject, others = [], onS
   const { theme } = useTheme();
   const tint = `edit-tint-${useId().replace(/[^a-z0-9]/gi, "")}`;
   const boards = getRegionBoards(preferences?.curriculum_region);
+  const [name, setName] = useState(subject.subject_name);
   const [custom, setCustom] = useState("");
   const [board, setBoard] = useState<string>("");
   const [colour, setColour] = useState<string>("#3B82F6");
@@ -48,6 +49,7 @@ export const EditSubjectModal = ({ open, onOpenChange, subject, others = [], onS
 
   useEffect(() => {
     if (open) {
+      setName(subject.subject_name);
       const available = incompatibleBoard(subject.exam_board, preferences?.curriculum_region) ? "" : subject.exam_board || "";
       const known = getRegionBoards(preferences?.curriculum_region).some(b => b.id === available);
       setBoard(available && !known ? "other" : available);
@@ -62,22 +64,24 @@ export const EditSubjectModal = ({ open, onOpenChange, subject, others = [], onS
     if (!board && incompatibleBoard(subject.exam_board, preferences?.curriculum_region) &&
         !window.confirm("Clear the previous exam board for this subject?")) return;
     setSaving(true);
-    const { error } = await supabase
-      .from("user_subjects")
-      .update({
-        exam_board: (board === "other" ? custom.trim() : board) || null,
-        subject_color: colour,
-        subject_icon: picture,
-      } as any)
-      .eq("id", subject.id);
+    const nextBoard = (board === "other" ? custom.trim() : board) || null;
+    const renamed = name.trim() !== subject.subject_name;
+    const {error} = renamed
+      ? await supabase.rpc("rename_home_subject", {
+          p_id:subject.id, p_old:subject.subject_name, p_name:name.trim(),
+          p_colour:colour, p_icon:picture, p_board:nextBoard,
+        })
+      : await supabase.from("user_subjects").update({
+          exam_board:nextBoard, subject_color:colour, subject_icon:picture,
+        }).eq("id", subject.id);
     setSaving(false);
     if (error) {
-      toast.error("Couldn't save changes. Try again.");
+      toast.error(error.message?.includes("already in use") ? "That subject name is already in use." : "Couldn’t save changes. Check the name and colour and try again.");
       return;
     }
     toast.success("Subject updated");
     onOpenChange(false);
-    onSaved();
+    onSaved(renamed ? name.trim() : undefined);
   };
 
   const pick = (next: WheelPoint) => { setPoint(next); setColour(wheelHex(next)); };
@@ -87,9 +91,9 @@ export const EditSubjectModal = ({ open, onOpenChange, subject, others = [], onS
   };
   const placed = useMemo(() => others.map(other => ({ ...other, point: wheelPointFor(other.colour) })), [others]);
   const letters = useMemo(() => subjectLetters([subject.subject_name, ...others.map(other => other.name)]), [subject.subject_name, others]);
-  const near = placed.find(other => wheelDistance(other.point, point) < TOO_CLOSE);
+  const near = placed.find(other => wheelDistance(other.point, wheelPointFor(colour)) < TOO_CLOSE);
   // A clash that was already saved is pointed out, but does not stop the exam board or picture being changed.
-  const blocked = !!near && colour !== (subject.subject_color || "#3B82F6");
+  const blocked = !name.trim() || /[/%]/.test(name) || !!near && colour !== (subject.subject_color || "#3B82F6");
 
   const look = subjectLook(colour, theme === "dark");
   const own = SUBJECT_ART.some(art => art.id === picture) ? picture : null;
@@ -107,6 +111,9 @@ export const EditSubjectModal = ({ open, onOpenChange, subject, others = [], onS
             <span><b>{subject.subject_name}</b><strong>Paper 1</strong></span>
           </div>
 
+          <label className="es-field">Subject name
+            <input className="es-input" value={name} maxLength={120} onChange={event => setName(event.target.value)} />
+          </label>
           <label className="es-field">Exam board
             <select value={board} onChange={(e) => setBoard(e.target.value)}>
               <option value="">No board set</option>

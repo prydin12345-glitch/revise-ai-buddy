@@ -1,3 +1,4 @@
+import { useHomeOrder } from '@/hooks/useHomeOrder';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -21,7 +22,7 @@ const ALL = 'all';
 const STATE: Record<HomeExamState, string> = { progress: 'Part done', new: 'Not started', marking: 'Being marked', done: '' };
 
 export interface StudentHomeProps {
-  firstName: string; ownerId: string | null; subjects: HomeSubject[]; streak: number;
+  savedOrder?: unknown; firstName: string; ownerId: string | null; subjects: HomeSubject[]; streak: number;
   stats: SubjectProfileStatsData; statsLoading: boolean; statsError: boolean; onRetryStats(): void;
   classes: ClassItem[]; announcements: Announcement[]; drilldown: ReturnType<typeof useStatsDrilldown>;
   onOpenExam(id: string): void; onReviewExam(id: string): void; onOpenQuiz(id: string): void;
@@ -29,28 +30,12 @@ export interface StudentHomeProps {
   onViewLibrary(): void; onAddSubject(): void; onOpenSubject(name: string): void; onOpenClass(id: string): void; onJoinClass(): void;
 }
 
-/** The order is kept on this device for each account until it can be saved with the account. */
-const orderKey = (ownerId: string | null) => `examly:home-subject-order:${ownerId ?? 'guest'}`;
-interface SavedOrder { keys: string[]; sort: SubjectSort }
-function readOrder(ownerId: string | null): SavedOrder {
-  try {
-    const saved = JSON.parse(localStorage.getItem(orderKey(ownerId)) ?? 'null') as Partial<SavedOrder> | null;
-    return { keys: Array.isArray(saved?.keys) ? saved.keys.filter(key => typeof key === 'string') : [], sort: (['mine', 'az', 'recent', 'low'] as const).find(sort => sort === saved?.sort) ?? 'mine' };
-  } catch { return { keys: [], sort: 'mine' }; }
-}
-
 export function StudentHome(props: StudentHomeProps) {
   const { subjects, stats, statsLoading, statsError, streak, classes, announcements, drilldown, ownerId } = props;
   const { theme } = useTheme();
   const { stacked, perRow } = useHomeLayout();
   const uid = useId().replace(/[^a-z0-9]/gi, '');
-  const [arrangement, setArrangement] = useState(() => readOrder(ownerId));
-  useEffect(() => { setArrangement(readOrder(ownerId)); }, [ownerId]);
-  const arrange = (next: SavedOrder) => {
-    setArrangement(next);
-    try { localStorage.setItem(orderKey(ownerId), JSON.stringify(next)); } catch { /* The order still holds for this visit. */ }
-  };
-
+  const [arrangement, arrange] = useHomeOrder(ownerId, props.savedOrder);
   const ordered = useMemo(() => orderedSubjects(subjects, arrangement.keys), [subjects, arrangement.keys]);
   // Start on the subject with work under way, or the first in the student's own order.
   const [picked, setPicked] = useRetainedState<string | null>('dashboard:home-subject', null);

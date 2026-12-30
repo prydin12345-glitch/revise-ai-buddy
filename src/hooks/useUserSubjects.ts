@@ -13,6 +13,7 @@ interface UserSubject {
   subject_id?: string | null;
   exam_board?: string | null;
   educational_tier?: string | null;
+  previous_names?: string[];
 }
 
 export const useUserSubjects = () => {

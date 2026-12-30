@@ -276,7 +276,7 @@ const MyClasses = () => {
         </div>
       </Tabs>
     </div>
-    <JoinClassModal open={joinModalOpen} onOpenChange={setJoinModalOpen} onSuccess={loadStudentClasses} />
+    <JoinClassModal open={joinModalOpen} onOpenChange={setJoinModalOpen} onSuccess={() => { void client.invalidateQueries({queryKey:["workspace-subjects"]}); void loadStudentClasses(); }} />
     {leaveConfirmation}
   </DashboardLayout>;
 };

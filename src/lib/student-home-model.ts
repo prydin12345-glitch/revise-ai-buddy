@@ -29,7 +29,7 @@ export interface HomeSubject {
 }
 
 interface SavedSubject {
-  id: string; subject_name: string; subject_color: string; subject_id?: string | null; subject_icon?: string | null;
+  previous_names?: string[]; id: string; subject_name: string; subject_color: string; subject_id?: string | null; subject_icon?: string | null;
   exam_board?: string | null; educational_tier?: string | null;
 }
 /** Optional counts the dashboard query does not return yet. The progress bar appears once it does. */
@@ -76,7 +76,7 @@ export function buildHomeSubjects({ subjects, profiles, exams, practiceSets, cla
   const groups = subjects.map(subject => ({
     key: subject.id, name: subject.subject_name, colour: subject.subject_color, board: subject.exam_board ?? null, art: subject.subject_icon ?? null,
     level: subject.educational_tier ? formatEducationalTier(subject.educational_tier) || null : null,
-    names: [subject.subject_name, subject.id, subject.subject_id].filter((name): name is string => !!name).map(statsSubjectKey),
+    names: [subject.subject_name, subject.id, subject.subject_id, ...subject.previous_names ?? []].filter((name): name is string => !!name).map(statsSubjectKey),
     exams: [] as ExamWithSubmission[], sets: [] as PracticeSetWithProgress[],
   }));
   // Work set by a teacher can belong to a subject the student has not added. It still needs a place here,
@@ -129,8 +129,8 @@ export function homeScope(stats: SubjectProfileStatsData, subject: string, paper
   const scoped = selectSubjectProfileStats(stats, { subjectId: saved.id, ...(paper ? { profileId: paper.profileId ?? UNPROFILED_STATS_ID } : {}) }, now);
   const last = scoped.attempts.filter(row => row.source === 'exam' && (!paper || paper.profileId || row.id === paper.exam?.id))
     .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))[0];
-  // Revision tasks belong to the subject as a whole, not to one exam.
-  const revision = paper ? [] : stats.study.filter(row => row.source === 'revision' && statsSubjectKey(row.subject) === statsSubjectKey(subject) && Number.isFinite(row.hours) && row.hours > 0);
+  // Linked revision is already counted in the profile study days.
+  const revision = paper ? [] : stats.study.filter(row => row.source === 'revision' && !row.profileId && statsSubjectKey(row.subject) === statsSubjectKey(subject) && Number.isFinite(row.hours) && row.hours > 0);
   const days = scoped.studyDays.map(day => ({ key: day.key, name: day.day, minutes: Math.round((day.total +
     revision.filter(row => dayKey(row.date) === day.key).reduce((sum, row) => sum + row.hours, 0)) * 60) }));
   return {
@@ -139,7 +139,7 @@ export function homeScope(stats: SubjectProfileStatsData, subject: string, paper
       .sort((a, b) => b.earned / b.available - a.earned / a.available || a.name.localeCompare(b.name)),
     days, weekMinutes: days.reduce((sum, day) => sum + day.minutes, 0),
     lastScore: last ? Math.round(last.score) : null,
-    studyHours: stats.study.filter(row => row.source !== 'revision' && statsSubjectKey(row.subject) === statsSubjectKey(subject)
+    studyHours: stats.study.filter(row => (row.source !== 'revision' || !paper || !!row.profileId) && statsSubjectKey(row.subject) === statsSubjectKey(subject)
       && (!paper || (row.profileId ?? null) === paper.profileId)).reduce((sum, row) => sum + (Number.isFinite(row.hours) ? row.hours : 0), 0),
   };
 }

@@ -119,25 +119,34 @@ export function WorkCard({ subject, exams, quizzes, empty, onOpenExam, onOpenQui
   onOpenExam(id: string): void; onOpenQuiz(id: string): void; onViewAll(): void;
 }) {
   const [marked, setMarked] = useState(false);
+  const [page,setPage] = useState(0);
   const order = { progress: 0, marking: 1, new: 2, done: 3 };
   const todo = [
     ...exams.filter(exam => exam.state !== 'done').map(exam => ({ rank: order[exam.state], row: <WorkRow key={exam.id} title={exam.title} note={examNote(exam)} action={exam.action} onClick={() => onOpenExam(exam.id)} /> })),
     ...quizzes.filter(quiz => !quiz.done).map(quiz => ({ rank: quiz.attempted ? 0 : 2, row: <WorkRow key={quiz.id} title={quiz.title} note={quizNote(quiz)} action={quiz.attempted ? 'Carry on' : 'Start'} onClick={() => onOpenQuiz(quiz.id)} /> })),
     ...empty.map(paper => ({ rank: 4, row: <WorkRow key={paper.id} title={paper.name} note="Exam, not set up yet" action="Set up" onClick={paper.onSetUp} /> })),
-  ].sort((a, b) => a.rank - b.rank).slice(0, ROWS).map(item => item.row);
+  ].sort((a, b) => a.rank - b.rank).map(item => item.row);
   const done = [
     ...exams.filter(exam => exam.state === 'done').map(exam => <WorkRow key={exam.id} title={exam.title} note={examNote(exam)} tag={`${exam.score}%`} action="See results" onClick={() => onOpenExam(exam.id)} />),
     ...quizzes.filter(quiz => quiz.done).map(quiz => <WorkRow key={quiz.id} title={quiz.title} note={quizNote(quiz)} action="See answers" onClick={() => onOpenQuiz(quiz.id)} />),
-  ].slice(0, ROWS);
-  const rows = marked ? done : todo;
+  ];
+  const all = marked ? done : todo;
+  const pages = Math.ceil(all.length/ROWS);
+  const at = Math.max(0, Math.min(page, pages-1));
+  const rows = all.slice(at*ROWS, (at+1)*ROWS);
   return (
     <section className="sh-card sh-list" aria-label={`${subject} exams and quizzes`}>
       <div className="sh-list-head">
         <h2>{subject} exams and quizzes</h2>
-        <span role="group" aria-label="Show">{[false, true].map(value => <button key={String(value)} type="button" aria-pressed={marked === value} onClick={() => setMarked(value)}>{value ? 'Marked' : 'To do'}</button>)}</span>
+        <span role="group" aria-label="Show">{[false, true].map(value => <button key={String(value)} type="button" aria-pressed={marked === value} onClick={() => {setMarked(value); setPage(0);}}>{value ? 'Marked' : 'To do'}</button>)}</span>
       </div>
       {rows.length ? rows : <p className="sh-empty is-row">{marked ? 'Your marked work will show here.' : 'Nothing to do here right now.'}</p>}
-      <div className="sh-list-foot"><button type="button" className="sh-link" onClick={onViewAll}>See all in Practice Library</button></div>
+      <div className="sh-list-foot flex items-center justify-between"><button type="button" className="sh-link" onClick={onViewAll}>See all in Practice Library</button>
+        {pages > 1 && <div className="sh-stepper flex">
+          <button type="button" aria-label="Previous work" disabled={!at} onClick={()=>setPage(at-1)}><ChevronLeft aria-hidden="true"/></button>
+          <button type="button" aria-label="More work" disabled={at+1>=pages} onClick={()=>setPage(at+1)}><ChevronRight aria-hidden="true"/></button>
+        </div>}
+      </div>
     </section>
   );
 }

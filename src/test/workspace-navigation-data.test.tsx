@@ -449,6 +449,23 @@ describe("account-scoped workspace reads", () => {
     expect(fixture.calls.filter(call => ["student_answers", "exam_submission_metadata", "question_feedback_threads"].includes(call.table)).every(call => hasFilter(call, "student_id", "alice"))).toBe(true);
   });
 
+  it("loads old quizzes and measured progress without downloading student answers", async () => {
+    fixture.execute = call => {
+      if (call.table === "exams") return {data:[{id:"paper",status:"published",total_questions_extracted:99}],error:null};
+      if (call.table === "exam_submission_metadata") return {data:[{exam_id:"paper",status:"in_progress",time_remaining_seconds:2280}],error:null};
+      if (call.table === "student_exam_progress") return {data:[{exam_id:"paper",answered_count:4,question_count:12}],error:null};
+      if (call.table === "practice_question_sets") {
+        const page = Number(call.steps.find(step=>step[0]==="range")?.[1]);
+        return {data:Array.from({length:page===0?500:1},(_,i)=>({id:String(page+i),subject_id:"History"})),error:null};
+      }
+      return responseFor(call);
+    };
+    const dashboard = await studentDashboardQuery("alice").queryFn();
+    expect(dashboard.practiceSets).toHaveLength(501);
+    expect(dashboard.allExams[0]).toMatchObject({answered_count:4,total_questions_extracted:12,submission:{time_remaining_seconds:2280}});
+    expect(fixture.calls.some(call=>call.table==="student_answers")).toBe(false);
+  });
+
   it.each([
     ["submitted", "pending", "Choose marking method", "live?mode=student"],
     ["submitted", "self", "Resume self-marking", "self-mark"],
