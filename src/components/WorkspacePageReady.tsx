@@ -7,7 +7,6 @@ import { useLocation } from "react-router-dom";
 import { useWorkspaceSession } from "@/hooks/use-workspace-session";
 import { workspaceQueryClient } from "@/lib/workspace-query-client";
 import { rolesQuery, subjectsQuery, profilesQuery } from "@/lib/workspace-summary-queries";
-import { examStatsQuery } from "@/lib/exam-stats-query";
 import { studentDashboardQuery } from "@/lib/student-dashboard-query";
 import { subjectAverageQuery } from "@/lib/subject-average-query";
 import { subjectProfileStatsQuery } from "@/lib/subject-profile-stats-query";
@@ -32,7 +31,7 @@ export function WorkspacePageReady({ children }: { children: ReactNode }) {
   const roles = client.getQueryData<Array<{ role: string; metadata?: unknown }>>(["workspace-roles"]);
   const primaryRole = roles?.find(role => (role.metadata as { is_primary?: boolean })?.is_primary === true)?.role || roles?.[0]?.role;
   if (pathname === "/dashboard" && roles && primaryRole !== "tutor" && primaryRole !== "teacher") {
-    reads.push({ ...examStatsQuery(store), optional: true });
+    reads.push({ ...subjectProfileStatsQuery(store), optional: true });
     if (applicationClient) reads.push({ ...studentDashboardQuery(ownerId, store.generation), client: applicationClient });
   }
   if (pathname === "/my-exams" && !store.get("exams:loaded", false)) reads.push(examLibraryQuery(store));

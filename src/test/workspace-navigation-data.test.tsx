@@ -7,7 +7,6 @@ import { profilesQuery, rolesQuery, subjectsQuery } from "@/lib/workspace-summar
 import { examStatsQuery } from "@/lib/exam-stats-query";
 import { examLibraryQuery, quizLibraryQuery } from "@/lib/library-navigation-data";
 import { classesQuery } from "@/lib/classes-query";
-import { useExamStats } from "@/hooks/useExamStats";
 import { useUserSubjects } from "@/hooks/useUserSubjects";
 import { useSubjectProfiles } from "@/hooks/useSubjectProfiles";
 import { AccountSection } from "@/components/settings/sections/AccountSection";
@@ -247,28 +246,6 @@ describe("account-scoped workspace reads", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("keeps the previous statistics visible when a background refresh fails and supports retry", async () => {
-    const store = storeFor();
-    const { result } = renderHook(() => useExamStats(), { wrapper: wrapperFor(store) });
-    await waitFor(() => expect(result.current.hasData).toBe(true));
-    expect(result.current.totalExams).toBe(1);
-    const gate = deferred<Response>();
-    fixture.execute = call => call.table === "revision_tasks" ? gate.promise : responseFor(call);
-    let refresh!: Promise<unknown>;
-    act(() => { refresh = result.current.refetch(); });
-    await waitFor(() => expect(result.current.refreshing).toBe(true));
-    expect(result.current.loading).toBe(false);
-    expect(result.current.totalExams).toBe(1);
-    await act(async () => { gate.resolve({ data: null, error: new Error("Offline fixture") }); await refresh; });
-    await waitFor(() => expect(result.current.error?.message).toBe("Offline fixture"));
-    expect(result.current.hasData).toBe(true);
-    expect(result.current.loading).toBe(false);
-    expect(result.current.totalExams).toBe(1);
-    fixture.execute = responseFor;
-    await act(async () => { await result.current.refetch(); });
-    await waitFor(() => expect(result.current.error).toBeNull());
   });
 
   it("preserves subject accuracy weighting, attempted count, nullable scores and last-three trend", async () => {

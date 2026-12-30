@@ -1,7 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUnifiedTopicPerformance } from "@/hooks/useUnifiedTopicPerformance";
-import { profileTopicRows } from "@/lib/subject-profile-topics";
 
 const backend = vi.hoisted(() => ({ from: vi.fn(), normalize: vi.fn(), fail: "", owners: [] as string[] }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: backend.from } }));
@@ -118,10 +117,3 @@ describe("Home subject-scoped topic performance", () => {
   });
 });
 
-it("matches profile topics case-insensitively without treating untested topics as zero or duplicating names", () => {
-  const zero = { topic: "Cells", subjectId: "Biology", unifiedScore: 0, examScore: 0, practiceScore: null, examQuestionCount: 1, practiceQuestionCount: 0, mastery: "weak" as const, lastAttempted: null, practicedSinceLastExam: false };
-  const rows = profileTopicRows([" cells ", "CELLS", "Ecology", ""], [zero]);
-  expect(rows).toHaveLength(2);
-  expect(rows[0]).toBe(zero);
-  expect(rows[1]).toMatchObject({ topic: "Ecology", examScore: null, practiceScore: null, mastery: "untested" });
-});

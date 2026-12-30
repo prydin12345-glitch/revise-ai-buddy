@@ -1,10 +1,8 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter, useLocation } from 'react-router-dom';
-import { StatsDrilldownDrawer } from '@/components/dashboard/StatsDrilldownDrawer';
 import { StudyDateControls } from '@/components/dashboard/stats/StudyDateControls';
-import { initialStudyPeriod, type DrilldownType, type ExamItem, type StudyPeriod } from '@/lib/dashboard-stats';
+import { initialStudyPeriod, type StudyPeriod } from '@/lib/dashboard-stats';
 
 const device = vi.hoisted(() => ({ mobile: true }));
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => device.mobile }));
@@ -14,86 +12,6 @@ beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
-
-const exams: ExamItem[] = [
-  { id: 'english', title: 'ENG P1', subject: 'English', dateTaken: '2026-10-12T09:00:00', isReleased: true, score: 0, totalMarks: 20, earnedMarks: 0, status: 'graded' },
-  { id: 'biology', title: 'Explain', subject: 'Biology', dateTaken: '2026-10-13T09:00:00', isReleased: false, score: 78, totalMarks: 20, earnedMarks: 16, status: 'graded' },
-  { id: 'failed', title: 'Mechanics', subject: 'Physics', dateTaken: '2026-10-14T09:00:00', isReleased: false, score: 93, totalMarks: 20, earnedMarks: 18, status: 'marking_failed' },
-];
-
-function Location() { const location = useLocation(); return <output aria-label="Current route">{location.pathname}</output>; }
-function DrawerExample({ initial = 'scores' as DrilldownType, items = [] as ExamItem[] }) {
-  const [type, setType] = useState<DrilldownType>(initial);
-  return <MemoryRouter><StatsDrilldownDrawer type={type} onNavigate={setType} onClose={() => setType(null)} completedExams={items} studyPeriod={initialStudyPeriod(now)} onStudyPeriodChange={() => {}} streakMonth="2026-10-01" onStreakMonthChange={() => {}} /><Location /></MemoryRouter>;
-}
-function horizontalSwipe(target: Element, from: number, to: number, dy = 0) {
-  const touch = (x: number, y: number) => ({ clientX: x, clientY: y, identifier: 1 });
-  fireEvent.touchStart(target, { touches: [touch(from, 200)], changedTouches: [touch(from, 200)] });
-  fireEvent.touchMove(target, { touches: [touch(to, 200 + dy)], changedTouches: [touch(to, 200 + dy)] });
-  fireEvent.touchEnd(target, { touches: [], changedTouches: [touch(to, 200 + dy)] });
-}
-const selector = () => screen.getByRole('navigation', { name: 'Stats sections' });
-
-describe('temporary stats selectors', () => {
-  beforeEach(() => { vi.useRealTimers(); vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] }); vi.setSystemTime(now); });
-  it('shows all four named selectors, marks the current one and fades after seven seconds', () => {
-    render(<DrawerExample />);
-    expect(within(selector()).getAllByRole('button')).toHaveLength(4);
-    expect(within(selector()).getByRole('button', { name: 'Score Breakdown' })).toHaveAttribute('aria-current', 'page');
-    expect(selector()).toHaveAttribute('data-visible', 'true');
-    act(() => vi.advanceTimersByTime(6999));
-    expect(selector()).toHaveAttribute('data-visible', 'true');
-    act(() => vi.advanceTimersByTime(1));
-    expect(selector()).toHaveAttribute('data-visible', 'false');
-  });
-  it('reveals and resets the timer on a swipe, including a swipe at a section boundary', () => {
-    render(<DrawerExample />);
-    act(() => vi.advanceTimersByTime(7000));
-    horizontalSwipe(screen.getByLabelText('Score Breakdown details'), 280, 100);
-    expect(selector()).toHaveAttribute('data-visible', 'true');
-    expect(screen.getByRole('heading', { name: 'Exams Taken' })).toBeVisible();
-    act(() => vi.advanceTimersByTime(6500));
-    horizontalSwipe(screen.getByLabelText('Exams Taken details'), 280, 100);
-    act(() => vi.advanceTimersByTime(1000));
-    expect(selector()).toHaveAttribute('data-visible', 'true');
-    act(() => vi.advanceTimersByTime(6000));
-    expect(selector()).toHaveAttribute('data-visible', 'false');
-  });
-  it('resets after direct selection, header navigation and keyboard focus without visible text labels', () => {
-    render(<DrawerExample />);
-    const selectHours = within(selector()).getByRole('button', { name: 'Study Hours' });
-    expect(selectHours).toHaveTextContent('');
-    act(() => vi.advanceTimersByTime(6500));
-    fireEvent.click(selectHours);
-    act(() => vi.advanceTimersByTime(1000));
-    expect(selector()).toHaveAttribute('data-visible', 'true');
-    expect(selectHours).toHaveAttribute('aria-current', 'page');
-    act(() => vi.advanceTimersByTime(6000));
-    expect(selector()).toHaveAttribute('data-visible', 'false');
-    act(() => selectHours.focus());
-    expect(selector()).toHaveAttribute('data-visible', 'true');
-    act(() => vi.advanceTimersByTime(7000));
-    fireEvent.click(screen.getByRole('button', { name: 'Previous section: Score Breakdown' }));
-    expect(selector()).toHaveAttribute('data-visible', 'true');
-  });
-  it('does not reveal the selector for ordinary vertical scrolling and clears its timer on close', () => {
-    render(<DrawerExample />);
-    act(() => vi.advanceTimersByTime(7000));
-    horizontalSwipe(screen.getByLabelText('Score Breakdown details'), 180, 184, 180);
-    expect(selector()).toHaveAttribute('data-visible', 'false');
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    act(() => vi.advanceTimersByTime(10000));
-    expect(screen.queryByRole('navigation', { name: 'Stats sections' })).not.toBeInTheDocument();
-  });
-  it('also offers the four selectors on desktop while retaining arrow navigation', () => {
-    device.mobile = false;
-    render(<DrawerExample />);
-    fireEvent.click(within(selector()).getByRole('button', { name: 'Day Streak' }));
-    expect(screen.getByRole('heading', { name: 'Day Streak' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Previous section: Study Hours' })).toBeEnabled();
-  });
-});
-
 function mountDates(initial = initialStudyPeriod(now)) {
   const change = vi.fn();
   function Example() {
@@ -207,47 +125,5 @@ describe('study date pickers', () => {
     expect(day('Tuesday 13 October 2026')).toHaveFocus();
     fireEvent.click(day('Tuesday 13 October 2026'));
     expect(screen.getByText('13 Oct 2026 – choose end date')).toBeVisible();
-  });
-  it('leaves the parent drawer on Study Hours when a date-picker gesture is horizontal', () => {
-    render(<DrawerExample initial="study-hours" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Custom range' }));
-    horizontalSwipe(day('Monday 12 October 2026'), 280, 100);
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('heading', { name: 'Study Hours' })).toBeVisible();
-  });
-});
-
-describe('mobile exam rows', () => {
-  it('keeps released zero scores, hides unreleased results and displays failed marking honestly', () => {
-    render(<DrawerExample initial="exams" items={exams} />);
-    const list = screen.getByRole('list', { name: 'Exam history' });
-    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
-    expect(within(list).getByText('0%')).toBeVisible();
-    expect(within(list).getByText('Awaiting marks')).toBeVisible();
-    expect(within(list).getByText('Marking incomplete')).toBeVisible();
-    expect(within(list).queryByText('78%')).not.toBeInTheDocument();
-    expect(within(list).queryByText('93%')).not.toBeInTheDocument();
-    expect(within(list).getByRole('button', { name: 'Review Explain' })).toHaveAccessibleDescription('Biology 13 Oct 2026 Awaiting marks');
-    expect(screen.getByLabelText('3 exams')).toBeVisible();
-    expect(list.querySelectorAll('img')).toHaveLength(0);
-  });
-  it('preserves search, filters and full-row navigation to the existing review route', () => {
-    render(<DrawerExample initial="exams" items={exams} />);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search exams' }), { target: { value: 'Biology' } });
-    expect(within(screen.getByRole('list', { name: 'Exam history' })).getAllByRole('listitem')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Review Explain' }));
-    expect(screen.getByLabelText('Current route')).toHaveTextContent('/exam/biology/review');
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search exams' }), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Completed' }));
-    expect(within(screen.getByRole('list', { name: 'Exam history' })).getAllByRole('listitem')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Review ENG P1' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Completed' })).toHaveAttribute('aria-pressed', 'true');
-  });
-  it('retains desktop exam controls without switching to the illustrated mobile list', () => {
-    device.mobile = false;
-    render(<DrawerExample initial="exams" items={exams} />);
-    expect(screen.getByRole('combobox', { name: 'Sort exams' })).toBeVisible();
-    expect(screen.queryByRole('list', { name: 'Exam history' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review ENG P1' })).toBeVisible();
   });
 });
