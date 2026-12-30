@@ -46,6 +46,7 @@ vi.mock('@/lib/library-navigation-data', () => ({
 }));
 vi.mock('@/hooks/use-toast', () => ({ toast: fake.toast }));
 vi.mock('@/hooks/useUserSubjects', () => ({ useUserSubjects: () => ({ subjects: [], getSubjectColor: () => '#246746' }) }));
+vi.mock('@/hooks/useSubjectProfileStats', () => ({ useSubjectProfileStats: () => ({ data: { attempts: [], pending: [] } }) }));
 vi.mock('@/hooks/useStudentPDF', () => ({ useStudentPDF: () => ({ generateStudentPDF: vi.fn() }) }));
 vi.mock('@/components/student/StudentPDFDownloadModal', () => ({ StudentPDFDownloadModal: () => null }));
 vi.mock('@/components/dashboard/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
@@ -69,6 +70,7 @@ beforeEach(() => {
   vi.clearAllMocks(); localStorage.clear(); localStorage.setItem('practice_sets_recovered', 'true');
   fake.recover = false; fake.publication = null; fake.updates = [];
   store = new WorkspaceStore('alice', 1); client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  store.set('library:folder', 'biology', null);
   store.set('exams:loaded', true, false); store.set('exams:exams', [exam], []); store.set('exams:examProgress', new Map([['paper', progress]]), new Map());
   store.set('quizzes:loaded', true, false); store.set('quizzes:practiceSets', [quiz], []);
 });

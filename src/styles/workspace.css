@@ -217,15 +217,21 @@
   .examly-workspace[data-workspace="student"] .examly-workspace-sidebar button { border-left-width: 0 !important; }
 
   /* The new dashboard runs edge to edge, with a clear top bar over the banner. */
-  .examly-home-route:has(.student-home) { --background: 0 0% 100%; --sidebar-background: 210 28.6% 97.3%; --border: 208 19.5% 84.9%; --surface-panel-2: 210 28.6% 97.3%; }
-  .dark .examly-home-route:has(.student-home) { --background: 219 40% 9.8%; --card: 218 35.2% 13.9%; --border: 218 27.1% 23.1%; --surface-panel-2: 218 35.5% 12.2%; --sidebar-background: 218 35.5% 12.2%; }
+  :is(.examly-home-route:has(.student-home), .examly-library-route:has(.paper-library)) { --background: 0 0% 100%; --sidebar-background: 210 28.6% 97.3%; --border: 208 19.5% 84.9%; --surface-panel-2: 210 28.6% 97.3%; }
+  .dark :is(.examly-home-route:has(.student-home), .examly-library-route:has(.paper-library)) { --background: 219 40% 9.8%; --card: 218 35.2% 13.9%; --border: 218 27.1% 23.1%; --surface-panel-2: 218 35.5% 12.2%; --sidebar-background: 218 35.5% 12.2%; }
   .examly-workspace.examly-home-route:has(.student-home) .examly-workspace-body { position: relative; }
   .examly-workspace.examly-home-route:has(.student-home) .examly-workspace-body > header { position: absolute; inset: 0 0 auto; border-color: transparent; background: transparent; }
   .examly-workspace.examly-home-route:has(.student-home) .examly-workspace-main { max-width: none; padding: 0 0 var(--mobile-navigation-height, 0px); }
-  .examly-home-route:has(.student-home) .examly-workspace-body > header :is(.examly-topbar-name) span { font-family: Archivo, Manrope, sans-serif; font-size: 22px; font-stretch: 125%; font-weight: 800; letter-spacing: -.025em; }
+  :is(.examly-home-route:has(.student-home), .examly-library-route:has(.paper-library)) .examly-workspace-body > header :is(.examly-topbar-name) span { font-family: Archivo, Manrope, sans-serif; font-size: 22px; font-stretch: 125%; font-weight: 800; letter-spacing: -.025em; }
   /* Solid buttons, so they stay readable over the picture. */
-  .examly-home-route:has(.student-home) .examly-workspace-body > header > div > div:last-child > button:not(.examly-create-menu) { width: 44px; height: 44px; padding: 0; border: 1px solid hsl(var(--input)); border-radius: 8px; background: hsl(var(--card)); }
-  .examly-home-route:has(.student-home) .examly-workspace-body > header > div > div:last-child > button:last-of-type { border-radius: 50%; }
-  .examly-home-route:has(.student-home) .examly-workspace-body > header > div > div:last-child > button:last-of-type span { border: 0; background: transparent; }
-  .examly-home-route:has(.student-home) .examly-workspace-body > header a > span { min-height: 36px; border-color: hsl(var(--border)); background: hsl(var(--card)); font-size: 14px; }
+  :is(.examly-home-route:has(.student-home), .examly-library-route:has(.paper-library)) .examly-workspace-body > header > div > div:last-child > button:not(.examly-create-menu) { width: 44px; height: 44px; padding: 0; border: 1px solid hsl(var(--input)); border-radius: 8px; background: hsl(var(--card)); }
+  :is(.examly-home-route:has(.student-home), .examly-library-route:has(.paper-library)) .examly-workspace-body > header > div > div:last-child > button:last-of-type { border-radius: 50%; }
+  :is(.examly-home-route:has(.student-home), .examly-library-route:has(.paper-library)) .examly-workspace-body > header > div > div:last-child > button:last-of-type span { border: 0; background: transparent; }
+  :is(.examly-home-route:has(.student-home), .examly-library-route:has(.paper-library)) .examly-workspace-body > header a > span { min-height: 36px; border-color: hsl(var(--border)); background: hsl(var(--card)); font-size: 14px; }
+
+  /* The library shares that top bar, and its folders can stretch to the bottom of the screen. */
+  .examly-workspace.examly-library-route:has(.paper-library) .examly-workspace-body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+  .examly-workspace.examly-library-route:has(.paper-library) .examly-workspace-body > header { border-color: transparent; background: hsl(var(--background)); }
+  .examly-workspace.examly-library-route:has(.paper-library) .examly-workspace-main { display: flex; flex: 1; flex-direction: column; max-width: none; padding: 0 0 var(--mobile-navigation-height, 0px); }
+  .examly-workspace.examly-library-route .examly-workspace-main > div:has(> .paper-library) { display: flex; flex: 1; flex-direction: column; }
 }

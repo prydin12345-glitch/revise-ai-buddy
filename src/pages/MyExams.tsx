@@ -1,7 +1,9 @@
 import { getExamNavigationUrl, getExamState, getMarkingStep, type MarkingStep } from "@/lib/exam-navigation";
 import { examLibraryQuery } from "@/lib/library-navigation-data";
 import { workspaceQueryClient } from "@/lib/workspace-query-client";
-import { LibrarySubjectShelf } from "@/components/shared/LibrarySubjectShelf";
+import { PaperLibrary } from "@/components/library/PaperLibrary";
+import { inLibraryTab, libraryScores, paperStage, type LibraryPaper, type LibraryTab } from "@/lib/paper-library-model";
+import { useSubjectProfileStats } from "@/hooks/useSubjectProfileStats";
 import { LibraryDeleteDialog } from "@/components/shared/LibraryDeleteDialog";
 import { useLibraryItemActions } from "@/hooks/use-library-item-actions";
 import { LIBRARY_REVISION } from "@/lib/library-item-cache";
@@ -12,11 +14,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/exam-metadata-client";
 import { toast } from "@/hooks/use-toast";
-import { Upload, Loader2, CheckCircle, CheckCheck, Star, Archive, Filter, Plus, Eye, RotateCcw, Search, ArrowUpDown, X, Settings, LayoutList } from "lucide-react";
+import { ArrowUpDown, ListFilter, X } from "lucide-react";
 import { StudentPDFDownloadModal } from "@/components/student/StudentPDFDownloadModal";
 import { useStudentPDF } from "@/hooks/useStudentPDF";
 import { ExamCard } from "@/components/exam/ExamCard";
-import { PracticeLibraryHeader, LibrarySkeleton } from "@/components/shared/PracticeLibraryHeader";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
@@ -59,16 +60,7 @@ export interface ExamProgress {
   examState: 'not-started' | 'in-progress' | 'completed';
 }
 
-type TabType = 'published' | 'completed' | 'favourite' | 'all' | 'archive';
 type SortType = 'last-accessed' | 'created' | 'title' | 'progress';
-
-const TABS: { value: TabType; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { value: 'published', label: 'Published', icon: CheckCircle },
-  { value: 'completed', label: 'Completed', icon: CheckCheck },
-  { value: 'favourite', label: 'Favourite', icon: Star },
-  { value: 'all', label: 'All', icon: LayoutList },
-  { value: 'archive', label: 'Archive', icon: Archive },
-];
 
 const SORT_OPTIONS: { value: SortType; label: string }[] = [
   { value: 'last-accessed', label: 'Last accessed' },
@@ -79,7 +71,8 @@ const SORT_OPTIONS: { value: SortType; label: string }[] = [
 
 const MyExams = () => {
   const navigate = useNavigate();
-  const { subjects, getSubjectColor } = useUserSubjects();
+  const { subjects } = useUserSubjects();
+  const { data: stats } = useSubjectProfileStats();
   const { generateStudentPDF } = useStudentPDF();
   const [exams, setExams] = useRetainedState<Exam[]>("exams:exams", []);
   const { ownerId, ready, store } = useWorkspaceSession();
@@ -102,7 +95,7 @@ const MyExams = () => {
   const [pdfExam, setPdfExam] = useState<Exam | null>(null);
 
   // Tab, sort, search state
-  const [activeTab, setActiveTab] = useRetainedState<TabType>("exams:activeTab", 'published');
+  const [activeTab, setActiveTab] = useRetainedState<LibraryTab>("exams:activeTab", 'all');
   const [sortBy, setSortBy] = useRetainedState<SortType>("exams:sortBy", 'last-accessed');
   const [searchQuery, setSearchQuery] = useRetainedState("exams:searchQuery", '');
   const [debouncedSearch, setDebouncedSearch] = useRetainedState("exams:debouncedSearch", '');
@@ -381,21 +374,13 @@ const MyExams = () => {
     });
 
 
-  const getFilteredExamsByTab = useCallback(() => {
-    switch (activeTab) {
-      case 'published':
-        return exams.filter(e => e.status === 'published');
-      case 'completed':
-        return exams.filter(e => completedExamIds.includes(e.id));
-      case 'favourite':
-        return exams.filter(e => favouriteExamIds.includes(e.id));
-      case 'archive':
-        return exams.filter(e => e.status === 'archived');
-      case 'all':
-      default:
-        return exams;
-    }
-  }, [activeTab, exams, completedExamIds, favouriteExamIds]);
+  // Marks come from the shared statistics, which only include released ones.
+  const { scores, waiting } = useMemo(() => libraryScores(stats, 'exam'), [stats]);
+  const stageOf = useCallback((exam: Exam) => paperStage({ published: exam.status === 'published', finished: completedExamIds.includes(exam.id), waiting: waiting.has(exam.id) }), [completedExamIds, waiting]);
+
+  const getFilteredExamsByTab = useCallback(() => exams.filter(exam =>
+    inLibraryTab(activeTab, { stage: stageOf(exam), archived: exam.status === 'archived', starred: favouriteExamIds.includes(exam.id) })
+  ), [activeTab, exams, stageOf, favouriteExamIds]);
 
   const applyFilters = useCallback((examsToFilter: Exam[]) => {
     let filtered = examsToFilter;
@@ -478,199 +463,72 @@ const MyExams = () => {
     return SORT_OPTIONS.find(o => o.value === sortBy)?.label || 'Sort';
   };
 
+  const papers = useMemo<(LibraryPaper & { exam: Exam })[]>(() => sortedExams.map(exam => ({ id: exam.id, subject: exam.subject_id, title: exam.title || 'Untitled exam', stage: stageOf(exam), exam })), [sortedExams, stageOf]);
+  const activeFilters = filters.status.length + (filters.board !== 'all' ? 1 : 0) + (filters.dateRange.start || filters.dateRange.end ? 1 : 0);
+  const clearFilters = () => setFilters({ subjects: [], status: [], dateRange: { start: '', end: '' }, dateType: 'published', board: 'all' });
+  const boards = [...new Set(exams.map(e => e.exam_board).filter(Boolean))] as string[];
+
   return (
     <DashboardLayout>
       <RefreshableList onRefresh={loadExams}>
-      <div className="practice-library">
-        <PracticeLibraryHeader action={
+      <PaperLibrary
+        kind="exam"
+        papers={papers}
+        subjects={subjects}
+        tab={activeTab}
+        onTab={setActiveTab}
+        search={searchQuery}
+        onSearch={setSearchQuery}
+        searched={debouncedSearch}
+        filtered={activeFilters > 0}
+        onClearFilters={clearFilters}
+        todoFirst={sortBy === 'last-accessed'}
+        loading={loading && !loaded}
+        ready={loaded || !loadError}
+        notice={loadError && <LoadError message={loadError} onRetry={() => void loadExams()} />}
+        onCreate={subject => navigate(subject ? `/upload?subject=${encodeURIComponent(subject)}` : '/upload')}
+        tools={<>
+          <button type="button" className="pl-tool" title="Filters" aria-label={activeFilters ? `Open filter panel (${activeFilters} on)` : 'Open filter panel'} data-filter-button onClick={() => setFilterPanelOpen(true)}>
+            <ListFilter aria-hidden="true" />{activeFilters > 0 && <span aria-hidden="true">{activeFilters}</span>}
+          </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button className="gap-2" aria-label="Create new exam or practice set">
-                <Plus className="w-4 h-4" />
-                Create
-              </Button>
+              <button type="button" className="pl-tool" title={getSortLabel()} aria-label={`Sort exams, ${getSortLabel()}`}><ArrowUpDown aria-hidden="true" /></button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuItem onClick={() => navigate("/upload")} className="gap-2 cursor-pointer">
-                <Upload className="w-4 h-4" />
-                Create Mock Exam
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => navigate("/create-practice-questions")} className="gap-2 cursor-pointer">
-                <Settings className="w-4 h-4" />
-                Create Practice Questions
-              </DropdownMenuItem>
+            <DropdownMenuContent align="end">
+              {SORT_OPTIONS.map((option) => (
+                <DropdownMenuItem
+                  key={option.value}
+                  onClick={() => setSortBy(option.value)}
+                  className={`min-h-11 cursor-pointer text-[15px] ${sortBy === option.value ? 'bg-accent' : ''}`}
+                >
+                  {option.label}
+                </DropdownMenuItem>
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
-        } />
-
-        {/* Library search, filters and status */}
-        <div className="library-toolbar">
-          <div className="library-toolbar-layout">
-            {/* Search */}
-            <div className="library-search">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <Input
-                placeholder="Search exams…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10 pr-12 h-11"
-                aria-label="Search exams"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="library-search-clear"
-                  aria-label="Clear search"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            {/* Sort and filter controls */}
-            <div className="library-filter-actions">
-              {/* Board Filter */}
-              {(() => {
-                const uniqueBoards = [...new Set(exams.map(e => e.exam_board).filter(Boolean))] as string[];
-                if (uniqueBoards.length === 0) return null;
-                return (
-                  <Select value={filters.board} onValueChange={(v) => setFilters({ ...filters, board: v })}>
-                    <SelectTrigger className="library-select h-11" aria-label="Filter by exam board">
-                      <SelectValue placeholder="All Boards" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Boards</SelectItem>
-                      {uniqueBoards.map(boardId => {
-                        const boardOption = EXAM_BOARD_OPTIONS.find(b => b.id === boardId);
-                        return (
-                          <SelectItem key={boardId} value={boardId}>
-                            {boardOption?.name || boardId}
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectContent>
-                  </Select>
-                );
-              })()}
-
-              {/* Sort Dropdown */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="library-icon-button h-11 shrink-0" title={getSortLabel()} aria-label="Sort exams">
-                    <ArrowUpDown className="w-4 h-4" />
-                    <span className="sr-only">{getSortLabel()}</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {SORT_OPTIONS.map((option) => (
-                    <DropdownMenuItem
-                      key={option.value}
-                      onClick={() => setSortBy(option.value)}
-                      className={`cursor-pointer ${sortBy === option.value ? 'bg-accent' : ''}`}
-                    >
-                      {option.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-
-              {/* Filter Button */}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setFilterPanelOpen(true)}
-                className="library-icon-button h-11 shrink-0"
-                title="Filters" aria-label="Open filter panel"
-              >
-                <Filter className="w-4 h-4" />
-                <span className="sr-only">Filters</span>
-              </Button>
-            </div>
-            {/* Status filters */}
-            <div className="library-status-scroll">
-              <div className="library-status-filters" aria-label="Exam status">
-                {TABS.map((tab) => {
-                  const Icon = tab.icon;
-                  return (
-                    <button
-                      key={tab.value}
-                      onClick={() => setActiveTab(tab.value)}
-                      className="library-status-filter"
-                      aria-pressed={activeTab === tab.value}
-                      aria-label={`Filter by ${tab.label}`}
-                    >
-                      <Icon className="w-4 h-4" />
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-          </div>
-        </div>
-
-        {loadError && <LoadError message={loadError} onRetry={() => void loadExams()} />}
-        {/* Content */}
-        {loading && !loaded ? <LibrarySkeleton /> : !loaded && loadError ? null : sortedExams.length === 0 ? (
-          <div className="library-empty">
-            <h3 className="text-2xl font-semibold mb-2">No exams to show</h3>
-            <p className="text-muted-foreground mb-6">Try another search or filter, or add a new exam.</p>
-            <Button onClick={() => navigate("/upload")}>
-              <Upload className="mr-2" />
-              Upload Exam
-            </Button>
-          </div>
-        ) : (
-          (() => {
-            const groups = new Map<string, typeof sortedExams>();
-            sortedExams.forEach((exam) => {
-              const key = exam.subject_id || "Other";
-              if (!groups.has(key)) groups.set(key, [] as typeof sortedExams);
-              groups.get(key)!.push(exam);
-            });
-
-            return (
-              <div className="library-subjects">
-                {Array.from(groups.entries()).map(([subjectName, examsInGroup]) => {
-                  const subjectColor = getSubjectColor(subjectName);
-                  return (
-                    <LibrarySubjectShelf key={subjectName} subject={subjectName} color={subjectColor} count={examsInGroup.length}>
-                          {examsInGroup.map((exam) => {
-                            const progress = examProgress.get(exam.id) || {
-                              questionsCompleted: 0,
-                              totalQuestions: 0,
-                              percentComplete: 0,
-                              timeRemaining: "No timer",
-                              lastAccessed: "Never",
-                              examState: 'not-started' as const,
-                            };
-
-                            return (
-                              <div
-                                key={exam.id}
-                                className="min-w-0"
-                              >
-                                <ExamCard
-                                  exam={exam}
-                                  progress={progress}
-                                  subjectColor={subjectColor}
-                                  isArchived={exam.status === 'archived'}
-                                  actions={exam.user_id === ownerId ? { canArchive: ['published', 'archived'].includes(exam.status), pending: itemActions.pending.has(exam.id), onDelete: () => itemActions.requestDelete(exam), onArchive: () => void itemActions.archive(exam) } : undefined}
-                                  favourite={{ selected: favouriteExamIds.includes(exam.id), pending: favouriteAction.pending.has(exam.id), failed: favouriteAction.failed.has(exam.id), onToggle: () => void favouriteAction.toggle(exam.id) }}
-                                />
-                              </div>
-                            );
-                          })}
-                    </LibrarySubjectShelf>
-                  );
-                })}
-              </div>
-            );
-          })()
+        </>}
+        renderPaper={({ exam }, folder) => (
+          <ExamCard
+            exam={exam}
+            progress={examProgress.get(exam.id) || {
+              questionsCompleted: 0,
+              totalQuestions: 0,
+              percentComplete: 0,
+              timeRemaining: "No timer",
+              lastAccessed: "Never",
+              examState: 'not-started' as const,
+            }}
+            subjectColor={folder.colour}
+            subjectName={folder.name}
+            score={scores.get(exam.id)}
+            waiting={waiting.has(exam.id)}
+            isArchived={exam.status === 'archived'}
+            actions={exam.user_id === ownerId ? { canArchive: ['published', 'archived'].includes(exam.status), pending: itemActions.pending.has(exam.id), onDelete: () => itemActions.requestDelete(exam), onArchive: () => void itemActions.archive(exam) } : undefined}
+            favourite={{ selected: favouriteExamIds.includes(exam.id), pending: favouriteAction.pending.has(exam.id), failed: favouriteAction.failed.has(exam.id), onToggle: () => void favouriteAction.toggle(exam.id) }}
+          />
         )}
-      </div>
+      />
       </RefreshableList>
 
       {/* Edit Dialog */}
@@ -770,40 +628,25 @@ const MyExams = () => {
 
       {/* Filter actions use a bottom sheet on phones and a dialog on tablets. */}
       <ResponsiveActionSheet open={filterPanelOpen} onOpenChange={setFilterPanelOpen} title="Filter Exams" description="Apply filters to find specific exams"
-        trigger={<Button variant="outline" size="sm" className="hidden" tabIndex={-1} aria-hidden="true" />} returnFocus={() => document.querySelector<HTMLButtonElement>('[aria-label="Open filter panel"]')?.focus()}>
+        trigger={<Button variant="outline" size="sm" className="hidden" tabIndex={-1} aria-hidden="true" />} returnFocus={() => document.querySelector<HTMLButtonElement>('[data-filter-button]')?.focus()}>
           <div className="space-y-6 py-6">
-            {/* Subject Filter */}
-            <div className="space-y-3">
-              <Label className="text-base font-semibold">Subject</Label>
-              <Select
-                value={filters.subjects[0] || 'all'}
-                onValueChange={(value) => {
-                  if (value === 'all') {
-                    setFilters({ ...filters, subjects: [] });
-                  } else {
-                    setFilters({ ...filters, subjects: [value] });
-                  }
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="All Subjects" />
+            {/* Board Filter */}
+            {boards.length > 0 && <div className="space-y-3">
+              <Label className="text-base font-semibold">Exam board</Label>
+              <Select value={filters.board} onValueChange={(v) => setFilters({ ...filters, board: v })}>
+                <SelectTrigger aria-label="Filter by exam board">
+                  <SelectValue placeholder="All Boards" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Subjects</SelectItem>
-                  {subjects.map((subject) => (
-                    <SelectItem key={subject.id} value={subject.subject_name}>
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="w-3 h-3 rounded-full"
-                          style={{ backgroundColor: subject.subject_color }}
-                        />
-                        {subject.subject_name}
-                      </div>
+                  <SelectItem value="all">All Boards</SelectItem>
+                  {boards.map(boardId => (
+                    <SelectItem key={boardId} value={boardId}>
+                      {EXAM_BOARD_OPTIONS.find(b => b.id === boardId)?.name || boardId}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </div>}
 
             {/* Status Filter */}
             <div className="space-y-3">
@@ -881,22 +724,10 @@ const MyExams = () => {
             </div>
 
             {/* Active Filters Display */}
-            {(filters.subjects.length > 0 || filters.status.length > 0 || filters.dateRange.start || filters.dateRange.end) && (
+            {(filters.status.length > 0 || filters.dateRange.start || filters.dateRange.end) && (
               <div className="space-y-2">
                 <Label className="text-sm font-medium">Active Filters</Label>
                 <div className="flex flex-wrap gap-2">
-                  {filters.subjects.map((subject) => (
-                    <Badge key={subject} variant="secondary" className="gap-1">
-                      {subject}
-                      <X
-                        className="h-3 w-3 cursor-pointer"
-                        onClick={() => setFilters({
-                          ...filters,
-                          subjects: filters.subjects.filter(s => s !== subject)
-                        })}
-                      />
-                    </Badge>
-                  ))}
                   {filters.status.map((status) => (
                     <Badge key={status} variant="secondary" className="gap-1 capitalize">
                       {status.replace('-', ' ')}
@@ -929,15 +760,7 @@ const MyExams = () => {
           <div className="flex gap-2 sticky bottom-0 bg-card py-2">
             <Button
               variant="outline"
-              onClick={() => {
-                setFilters({
-                  subjects: [],
-                  status: [],
-                  dateRange: { start: '', end: '' },
-                  dateType: 'published',
-                  board: 'all',
-                });
-              }}
+              onClick={clearFilters}
               className="flex-1"
             >
               Clear Filters

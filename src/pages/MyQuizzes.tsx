@@ -1,19 +1,18 @@
 import { quizLibraryQuery } from "@/lib/library-navigation-data";
 import { workspaceQueryClient } from "@/lib/workspace-query-client";
-import { LibrarySubjectShelf } from "@/components/shared/LibrarySubjectShelf";
+import { PaperLibrary } from "@/components/library/PaperLibrary";
+import { inLibraryTab, libraryScores, paperStage, type LibraryPaper, type LibraryTab } from "@/lib/paper-library-model";
+import { useSubjectProfileStats } from "@/hooks/useSubjectProfileStats";
 import { LibraryDeleteDialog } from "@/components/shared/LibraryDeleteDialog";
 import { useLibraryItemActions } from "@/hooks/use-library-item-actions";
 import { LIBRARY_REVISION } from "@/lib/library-item-cache";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
-import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
-import { Plus, Filter, Loader2, Star, LayoutList, CheckCheck, Search, ArrowUpDown, X, Archive } from "lucide-react";
+import { ArrowUpDown, ListFilter } from "lucide-react";
 import { PracticeSetCard } from "@/components/practice/PracticeSetCard";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
 import { useUserSubjects } from "@/hooks/useUserSubjects";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { EXAM_BOARD_OPTIONS } from "@/lib/board-scrubber";
@@ -21,7 +20,6 @@ import { useRetainedState, useWorkspaceSession } from "@/hooks/use-workspace-ses
 import { RefreshableList } from "@/components/shared/RefreshableList";
 import { LoadError } from "@/components/shared/ListFeedback";
 import { useOptimisticFavourites } from "@/hooks/use-optimistic-favourites";
-import { PracticeLibraryHeader, LibrarySkeleton } from "@/components/shared/PracticeLibraryHeader";
 
 interface PracticeSet {
   id: string;
@@ -45,15 +43,7 @@ interface PracticeSetProgress {
   time_spent_seconds: number;
 }
 
-type TabType = 'all' | 'favourites' | 'completed' | 'archive';
 type SortType = 'date_created' | 'last_accessed' | 'progress' | 'name';
-
-const TABS: { value: TabType; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { value: 'all', label: 'All quizzes', icon: LayoutList },
-  { value: 'favourites', label: 'Favourites', icon: Star },
-  { value: 'completed', label: 'Completed', icon: CheckCheck },
-  { value: 'archive', label: 'Archive', icon: Archive },
-];
 
 const SORT_OPTIONS: { value: SortType; label: string }[] = [
   { value: 'date_created', label: 'Date Created' },
@@ -65,6 +55,7 @@ const SORT_OPTIONS: { value: SortType; label: string }[] = [
 const MyQuizzes = () => {
   const navigate = useNavigate();
   const { subjects } = useUserSubjects();
+  const { data: stats } = useSubjectProfileStats();
   const [practiceSets, setPracticeSets] = useRetainedState<PracticeSet[]>("quizzes:practiceSets", []);
   const { ownerId, ready, store } = useWorkspaceSession();
   const [libraryRevision] = useRetainedState(LIBRARY_REVISION, 0);
@@ -75,8 +66,7 @@ const MyQuizzes = () => {
   const loadRequest = useRef<Promise<void> | null>(null);
   const loadedRevision = useRef<number | null>(null);
   const listActions = useRef<{ load: () => Promise<void>; favourites: () => Promise<void>; recover: () => Promise<void> }>();
-  const [activeTab, setActiveTab] = useRetainedState<TabType>("quizzes:activeTab", 'all');
-  const [filterSubject, setFilterSubject] = useRetainedState("quizzes:filterSubject", 'all');
+  const [activeTab, setActiveTab] = useRetainedState<LibraryTab>("quizzes:activeTab", 'all');
   const [filterBoard, setFilterBoard] = useRetainedState("quizzes:filterBoard", 'all');
   const [sortBy, setSortBy] = useRetainedState<SortType>("quizzes:sortBy", 'date_created');
   const [searchQuery, setSearchQuery] = useRetainedState("quizzes:searchQuery", '');
@@ -209,18 +199,14 @@ const MyQuizzes = () => {
     if (result.error) throw result.error;
   });
 
-  const getSubjectColor = (subjectId: string) => {
-    const subject = subjects.find(s => s.subject_name === subjectId);
-    return subject?.subject_color || '#3B82F6';
-  };
+  const { scores } = useMemo(() => libraryScores(stats, 'quiz'), [stats]);
+  // Sets are only listed once they are ready, so anything not archived counts as published here.
+  const stageOf = (set: PracticeSet) => paperStage({ published: true, finished: !!progressMap[set.id]?.completed_at, waiting: false });
 
   const filteredSets = practiceSets.filter(set => {
-    if (activeTab === 'archive' ? set.status !== 'archived' : set.status === 'archived') return false;
-    if (activeTab === 'favourites' && !favourites.has(set.id)) return false;
-    if (activeTab === 'completed' && !progressMap[set.id]?.completed_at) return false;
-    if (filterSubject !== 'all' && set.subject_id !== filterSubject) return false;
+    if (!inLibraryTab(activeTab, { stage: stageOf(set), archived: set.status === 'archived', starred: favourites.has(set.id) })) return false;
     if (filterBoard !== 'all' && set.exam_board !== filterBoard) return false;
-    if (debouncedSearch && !set.set_name.toLowerCase().includes(debouncedSearch.toLowerCase())) return false;
+    if (debouncedSearch && ![set.set_name, set.subject_id, ...(set.subtopics ?? [])].some(text => text?.toLowerCase().includes(debouncedSearch.trim().toLowerCase()))) return false;
     return true;
   });
 
@@ -247,176 +233,60 @@ const MyQuizzes = () => {
     return SORT_OPTIONS.find(o => o.value === sortBy)?.label || 'Sort';
   };
 
+  const papers: (LibraryPaper & { set: PracticeSet })[] = sortedSets.map(set => ({ id: set.id, subject: set.subject_id, title: set.set_name || 'Untitled quiz', stage: stageOf(set), set }));
+  const boards = [...new Set(practiceSets.map(s => s.exam_board).filter(Boolean))] as string[];
+  const menuItem = (on: boolean) => `min-h-11 cursor-pointer text-[15px] ${on ? 'bg-accent' : ''}`;
 
   return (
     <DashboardLayout>
       <RefreshableList onRefresh={() => Promise.all([loadPracticeSets(), loadFavourites()])}>
-      <div className="practice-library">
-        <PracticeLibraryHeader action={
-          <Button onClick={() => navigate('/create-practice-questions')} className="gap-2">
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            Create quiz
-          </Button>
-        } />
-
-        {/* Library search, filters and status */}
-        <div className="library-toolbar">
-          <div className="library-toolbar-layout">
-            {/* Search */}
-            <div className="library-search">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <Input
-                placeholder="Search quizzes…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10 pr-12 h-11"
-                aria-label="Search quizzes"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="library-search-clear"
-                  aria-label="Clear search"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            {/* Sort and filter controls */}
-            <div className="library-filter-actions">
-              {/* Subject Filter */}
-              <Select value={filterSubject} onValueChange={setFilterSubject}>
-                <SelectTrigger className="library-select h-11" aria-label="Filter by subject">
-                  <SelectValue placeholder="All Subjects" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Subjects</SelectItem>
-                  {subjects.map(s => (
-                    <SelectItem key={s.id} value={s.subject_name}>{s.subject_name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* Board Filter */}
-              {(() => {
-                const uniqueBoards = [...new Set(practiceSets.map(s => s.exam_board).filter(Boolean))] as string[];
-                if (uniqueBoards.length === 0) return null;
-                return (
-                  <Select value={filterBoard} onValueChange={setFilterBoard}>
-                    <SelectTrigger className="library-select h-11" aria-label="Filter by exam board">
-                      <SelectValue placeholder="All Boards" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Boards</SelectItem>
-                      {uniqueBoards.map(boardId => {
-                        const boardOption = EXAM_BOARD_OPTIONS.find(b => b.id === boardId);
-                        return (
-                          <SelectItem key={boardId} value={boardId}>
-                            {boardOption?.name || boardId}
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectContent>
-                  </Select>
-                );
-              })()}
-
-              {/* Sort Dropdown */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="library-icon-button h-11 shrink-0" title={getSortLabel()} aria-label="Sort quizzes">
-                    <ArrowUpDown className="w-4 h-4" />
-                    <span className="sr-only">{getSortLabel()}</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {SORT_OPTIONS.map((option) => (
-                    <DropdownMenuItem
-                      key={option.value}
-                      onClick={() => setSortBy(option.value)}
-                      className={`cursor-pointer ${sortBy === option.value ? 'bg-accent' : ''}`}
-                    >
-                      {option.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-            {/* Status filters */}
-            <div className="library-status-scroll">
-              <div className="library-status-filters" aria-label="Quiz status">
-                {TABS.map((tab) => {
-                  const Icon = tab.icon;
-                  return (
-                    <button
-                      key={tab.value}
-                      onClick={() => setActiveTab(tab.value)}
-                      className="library-status-filter"
-                      aria-pressed={activeTab === tab.value}
-                      aria-label={`Filter by ${tab.label}`}
-                    >
-                      <Icon className="w-4 h-4" />
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-          </div>
-        </div>
-
-
-        {loadError && <LoadError message={loadError} onRetry={() => void Promise.all([loadPracticeSets(), loadFavourites()])} />}
-        {/* Practice Sets grouped by subject */}
-        {loading && !loaded ? <LibrarySkeleton /> : !loaded && loadError ? null : sortedSets.length === 0 ? (
-          <div className="library-empty">
-            <h3 className="text-2xl font-semibold mb-2">No practice quizzes found</h3>
-            <p className="text-muted-foreground mb-6">Try another search or filter, or create a new quiz.</p>
-            <Button onClick={() => navigate('/create-practice-questions')}>
-              <Plus className="mr-2 h-4 w-4" />
-              Create Your First Set
-            </Button>
-          </div>
-        ) : (
-          (() => {
-            const groups = new Map<string, typeof sortedSets>();
-            sortedSets.forEach((set) => {
-              const key = set.subject_id || "Other";
-              if (!groups.has(key)) groups.set(key, [] as typeof sortedSets);
-              groups.get(key)!.push(set);
-            });
-
-            return (
-              <div className="library-subjects">
-                {Array.from(groups.entries()).map(([subjectName, setsInGroup]) => {
-                  const subjectColor = getSubjectColor(subjectName);
-                  return (
-                    <LibrarySubjectShelf key={subjectName} subject={subjectName} color={subjectColor} count={setsInGroup.length}>
-                          {setsInGroup.map((set) => (
-                            <div
-                              key={set.id}
-                              className="min-w-0"
-                            >
-                              <PracticeSetCard
-                                set={set}
-                                progress={progressMap[set.id] || { questions_attempted: 0, last_accessed_at: set.created_at, time_spent_seconds: 0 }}
-                                subjectColor={subjectColor}
-                                totalMarks={totalMarks[set.id]}
-                                actions={set.user_id === ownerId ? { canArchive: ['published', 'archived'].includes(set.status), pending: itemActions.pending.has(set.id), onDelete: () => itemActions.requestDelete({ ...set, title: set.set_name }), onArchive: () => void itemActions.archive({ ...set, title: set.set_name }) } : undefined}
-                                favourite={{ selected: favourites.has(set.id), pending: favouriteAction.pending.has(set.id), failed: favouriteAction.failed.has(set.id), onToggle: () => void favouriteAction.toggle(set.id) }}
-                              />
-                            </div>
-                          ))}
-                    </LibrarySubjectShelf>
-                  );
-                })}
-              </div>
-            );
-          })()
+      <PaperLibrary
+        kind="quiz"
+        papers={papers}
+        subjects={subjects}
+        tab={activeTab}
+        onTab={setActiveTab}
+        search={searchQuery}
+        onSearch={setSearchQuery}
+        searched={debouncedSearch}
+        filtered={filterBoard !== 'all'}
+        onClearFilters={() => setFilterBoard('all')}
+        todoFirst={sortBy === 'date_created'}
+        loading={loading && !loaded}
+        ready={loaded || !loadError}
+        notice={loadError && <LoadError message={loadError} onRetry={() => void Promise.all([loadPracticeSets(), loadFavourites()])} />}
+        onCreate={subject => navigate(subject ? `/create-practice-questions?subject=${encodeURIComponent(subject)}` : '/create-practice-questions')}
+        tools={<>
+          {boards.length > 0 && <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className="pl-tool" title="Exam board" aria-label="Filter by exam board"><ListFilter aria-hidden="true" />{filterBoard !== 'all' && <span aria-hidden="true">1</span>}</button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {['all', ...boards].map(id => <DropdownMenuItem key={id} onClick={() => setFilterBoard(id)} className={menuItem(filterBoard === id)}>{id === 'all' ? 'All boards' : EXAM_BOARD_OPTIONS.find(b => b.id === id)?.name || id}</DropdownMenuItem>)}
+            </DropdownMenuContent>
+          </DropdownMenu>}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className="pl-tool" title={getSortLabel()} aria-label={`Sort quizzes, ${getSortLabel()}`}><ArrowUpDown aria-hidden="true" /></button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {SORT_OPTIONS.map(option => <DropdownMenuItem key={option.value} onClick={() => setSortBy(option.value)} className={menuItem(sortBy === option.value)}>{option.label}</DropdownMenuItem>)}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>}
+        renderPaper={({ set }, folder) => (
+          <PracticeSetCard
+            set={set}
+            progress={progressMap[set.id] || { questions_attempted: 0, last_accessed_at: set.created_at, time_spent_seconds: 0 }}
+            subjectColor={folder.colour}
+            subjectName={folder.name}
+            score={scores.get(set.id)}
+            totalMarks={totalMarks[set.id]}
+            actions={set.user_id === ownerId ? { canArchive: ['published', 'archived'].includes(set.status), pending: itemActions.pending.has(set.id), onDelete: () => itemActions.requestDelete({ ...set, title: set.set_name }), onArchive: () => void itemActions.archive({ ...set, title: set.set_name }) } : undefined}
+            favourite={{ selected: favourites.has(set.id), pending: favouriteAction.pending.has(set.id), failed: favouriteAction.failed.has(set.id), onToggle: () => void favouriteAction.toggle(set.id) }}
+          />
         )}
-      </div>
+      />
       </RefreshableList>
       <LibraryDeleteDialog title={itemActions.deleteItem?.title} pending={!!itemActions.deleteItem && itemActions.pending.has(itemActions.deleteItem.id)} error={itemActions.deleteError} onCancel={itemActions.closeDelete} onConfirm={() => void itemActions.confirmDelete()} />
     </DashboardLayout>
