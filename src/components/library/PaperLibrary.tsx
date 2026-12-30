@@ -44,6 +44,11 @@ export function PaperLibrary<T extends LibraryPaper>({ kind, papers, subjects, t
     setOpening(null);
     return () => window.clearTimeout(timer.current);
   }, [location.key]);
+  // Fetch the page behind each paper early, so a picked paper opens without a gap.
+  const inFolder = !!open;
+  useEffect(() => {
+    if (inFolder) (kind === 'quiz' ? import('@/pages/QuizCover') : import('@/pages/ExamCover')).catch(() => { /* It loads when a paper opens instead. */ });
+  }, [inFolder, kind]);
   // Keep the keyboard where the student is: on the back button, or on the folder they just left.
   useEffect(() => {
     if (previous.current === openKey) return;

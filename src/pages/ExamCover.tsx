@@ -1,4 +1,4 @@
-import { getExamButtonConfig, getExamState, getMarkingStep, markingStepLabel, type ExamState, type MarkingStep } from "@/lib/exam-navigation";
+import { getExamButtonConfig, getExamState, getMarkingStep, type ExamState, type MarkingStep } from "@/lib/exam-navigation";
 import { useLibraryItemActions } from "@/hooks/use-library-item-actions";
 import { LibraryDeleteDialog } from "@/components/shared/LibraryDeleteDialog";
 import {edexcelBiologyBPaperLabel} from '@/lib/biology-paper-display';
@@ -7,14 +7,11 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { coverChoices } from "@/lib/exam-cover-choices";
-import { ExamPaperCoverStatic } from "@/components/exam/ExamPaperCoverStatic";
+import { PaperPage } from "@/components/exam/PaperPage";
+import { useSubjectProfileStats } from "@/hooks/useSubjectProfileStats";
+import { libraryScores, paperFolders } from "@/lib/paper-library-model";
+import { examPageWords } from "@/lib/paper-page-model";
 import { Button } from "@/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -39,16 +36,6 @@ import { supabase } from "@/integrations/supabase/exam-metadata-client";
 import { toast } from "@/hooks/use-toast";
 import { getBoardDisplayName } from "@/lib/board-scrubber";
 import { LEVEL_DISPLAY_NAMES } from "@/lib/board-level-mapping";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Star,
-  Download,
-  Edit2,
-  Trash2,
-  Loader2,
-  Eye,
-} from "lucide-react";
 
 interface Exam {
   generation_context?: { profile_template?: unknown } | null;
@@ -76,19 +63,11 @@ interface ExamCoverProgress {
   markingStep?: MarkingStep;
 }
 
-const formatDate = (iso?: string | null) => {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-};
-
 const ExamCover = () => {
   const { examId } = useParams<{ examId: string }>();
   const navigate = useNavigate();
-  const { subjects, getSubjectColor } = useUserSubjects();
+  const { subjects, isLoading: subjectsLoading } = useUserSubjects();
+  const { data: stats } = useSubjectProfileStats();
   const { generateStudentPDF } = useStudentPDF();
 
   const [loading, setLoading] = useState(true);
@@ -239,20 +218,10 @@ const ExamCover = () => {
     else navigate("/my-exams");
   };
 
-  const subjectColor = exam ? getSubjectColor(exam.subject_id) : "#3B82F6";
-  const boardLabel = exam?.exam_board
-    ? getBoardDisplayName(exam.exam_board)
-    : "Generic style";
-  const levelLabel = exam?.qualification_level
-    ? LEVEL_DISPLAY_NAMES[exam.qualification_level] ?? exam.qualification_level
-    : "Not set";
-
   const action = getExamButtonConfig(exam?.id ?? '', progress.examState, progress.markingStep);
   const continueRoute = () => {
     if (exam) navigate(progress.examState === 'not-started' ? `/exam/${exam.id}/preview` : action.url);
   };
-  const continueLabel = action.label;
-  const ContinueIcon = progress.examState === "completed" ? Eye : ArrowRight;
 
   const handleToggleFavourite = async () => {
     if (!exam) return;
@@ -304,192 +273,39 @@ const ExamCover = () => {
     await generateStudentPDF({ contentType: "exam", contentId: exam.id });
   };
 
-  if (loading || !exam) {
-    return (
-      <DashboardLayout>
-        <div className="flex justify-center py-20">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        </div>
-      </DashboardLayout>
-    );
-  }
-
-  const choices = coverChoices(exam.generation_context?.profile_template);
-  const showContinue = exam.status === "published";
+  // The same folder rules as the library, so the paper keeps its subject's name and colour.
+  const folder = exam && !subjectsLoading ? paperFolders([{ id: exam.id, subject: exam.subject_id, title: exam.title, stage: "todo" }], subjects, false).find(item => item.papers.length) : undefined;
+  const { scores, waiting } = libraryScores(stats, "exam");
 
   return (
     <DashboardLayout>
-      <TooltipProvider delayDuration={200}>
-        <div className="max-w-6xl mx-auto space-y-6">
-          {/* Back */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={goBack}
-            className="gap-2 -ml-2"
-            aria-label="Back to My Exams"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            My Exams
-          </Button>
+      <PaperPage
+        paper={loading || !exam || !folder ? null : {
+          title: exam.title || "Untitled exam",
+          subject: folder.name, colour: folder.colour, art: folder.art,
+          level: [exam.qualification_level && (LEVEL_DISPLAY_NAMES[exam.qualification_level] ?? exam.qualification_level), exam.exam_board && `${getBoardDisplayName(exam.exam_board)} style`].filter((text): text is string => !!text),
+          paperLabel: edexcelBiologyBPaperLabel(exam.generation_context),
+          topics: exam.exam_topics.map((t) => t.topic_name),
+          starred: isFavourite,
+          words: examPageWords({
+            status: exam.status, createdAt: exam.created_at,
+            state: progress.examState, markingStep: progress.markingStep,
+            questions: progress.totalQuestions, answered: progress.questionsCompleted,
+            timed: progress.timerEnabled, minutes: progress.durationMinutes, timeLabel: progress.timeRemainingLabel, lastOpened: progress.lastAccessed,
+            choices: coverChoices(exam.generation_context?.profile_template),
+            score: scores.get(exam.id), waiting: waiting.has(exam.id),
+          }),
+        }}
+        backLabel="Practice library"
+        onBack={goBack}
+        onStart={continueRoute}
+        onStar={handleToggleFavourite}
+        onPdf={() => setPdfOpen(true)}
+        onEdit={() => setEditOpen(true)}
+        onDelete={() => { if (exam) itemActions.requestDelete(exam); }}
+      />
 
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 lg:gap-8 items-start">
-            {/* Big paper cover */}
-            <div className="max-w-xl w-full mx-auto lg:mx-0">
-              <ExamPaperCoverStatic
-                choices={choices}
-                examName={exam.title}
-                subjectId={exam.subject_id}
-                subjectColor={subjectColor}
-                boardLabel={boardLabel}
-                levelLabel={levelLabel}
-                totalQuestions={progress.totalQuestions}
-                timerEnabled={progress.timerEnabled}
-                durationMinutes={progress.durationMinutes}
-                topics={exam.exam_topics.map((t) => t.topic_name)}
-              />
-              {edexcelBiologyBPaperLabel(exam.generation_context)&&<p className="mt-3 text-sm text-muted-foreground break-words">{edexcelBiologyBPaperLabel(exam.generation_context)}</p>}
-            </div>
-
-            {/* Side panel */}
-            <aside className="rounded-lg border border-border bg-card p-5 space-y-5">
-              {/* Status + progress */}
-              {progress.markingStep ? (
-                <div>
-                  <p className="text-sm font-semibold">Answers submitted</p>
-                  <p className="mt-1 text-xs text-muted-foreground">Your answers and question choices are locked.</p>
-                  <Button className="mt-3 w-full" onClick={continueRoute}>{markingStepLabel(progress.markingStep)}</Button>
-                </div>
-              ) : choices ? (
-                // The saved answers count parts, including work on alternatives.
-                // A percentage over all printed parts would misstate progress.
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Progress</p>
-                  <p className="text-sm font-semibold mt-1">
-                    {progress.examState === "completed" ? "Completed" : progress.examState === "in-progress" ? "In progress" : "Not started"}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {progress.questionsCompleted} {progress.questionsCompleted === 1 ? "response" : "responses"} saved
-                  </p>
-                </div>
-              ) : (
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                      Progress
-                    </span>
-                    <span className="text-sm font-semibold tabular-nums">
-                      {Math.round(progress.percentComplete)}%
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{
-                        width: `${Math.max(0, Math.min(100, progress.percentComplete))}%`,
-                        backgroundColor:
-                          progress.examState === "completed"
-                            ? "hsl(var(--success))"
-                            : subjectColor,
-                      }}
-                    />
-                  </div>
-                  <p className="text-xs text-muted-foreground mt-2">
-                    {progress.questionsCompleted} of {progress.totalQuestions || "—"} questions
-                  </p>
-                </div>
-              )}
-
-              {/* Meta */}
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-                <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Created
-                  </dt>
-                  <dd className="font-medium mt-0.5">{formatDate(exam.created_at)}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Last opened
-                  </dt>
-                  <dd className="font-medium mt-0.5">{progress.lastAccessed}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Board
-                  </dt>
-                  <dd className="font-medium mt-0.5 truncate">{boardLabel}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Level
-                  </dt>
-                  <dd className="font-medium mt-0.5 truncate">{levelLabel}</dd>
-                </div>
-              </dl>
-
-              {/* Actions */}
-              <div className="border-t border-border pt-4 space-y-1">
-                <button
-                  type="button"
-                  onClick={handleToggleFavourite}
-                  className="w-full flex items-center gap-3 px-2 py-2 rounded-md text-sm hover:bg-muted transition-colors"
-                >
-                  <Star
-                    className={`w-4 h-4 ${
-                      isFavourite ? "fill-yellow-400 text-yellow-400" : "text-muted-foreground"
-                    }`}
-                  />
-                  {isFavourite ? "Remove from favourites" : "Add to favourites"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPdfOpen(true)}
-                  className="w-full flex items-center gap-3 px-2 py-2 rounded-md text-sm hover:bg-muted transition-colors"
-                >
-                  <Download className="w-4 h-4 text-muted-foreground" />
-                  Download as PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditOpen(true)}
-                  className="w-full flex items-center gap-3 px-2 py-2 rounded-md text-sm hover:bg-muted transition-colors"
-                >
-                  <Edit2 className="w-4 h-4 text-muted-foreground" />
-                  Edit details
-                </button>
-                <button
-                  type="button"
-                  onClick={() => itemActions.requestDelete(exam)}
-                  className="w-full flex items-center gap-3 px-2 py-2 rounded-md text-sm text-destructive hover:bg-destructive/10 transition-colors"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  Delete exam
-                </button>
-              </div>
-
-              {/* Continue */}
-              {showContinue && !progress.markingStep && (
-                <div className="border-t border-border pt-4 flex justify-end">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        onClick={continueRoute}
-                        aria-label={continueLabel}
-                        className="h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-md flex items-center justify-center transition-all hover:scale-105 hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <ContinueIcon className="w-6 h-6" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent>{continueLabel}</TooltipContent>
-                  </Tooltip>
-                </div>
-              )}
-            </aside>
-          </div>
-        </div>
-
+      {!loading && exam && <>
         {/* Edit dialog */}
         <Dialog open={editOpen} onOpenChange={setEditOpen}>
           <DialogContent>
@@ -544,7 +360,7 @@ const ExamCover = () => {
                 />
               </div>
             </div>
-            <DialogFooter>
+            <DialogFooter className="gap-2 sm:gap-0">
               <Button variant="outline" onClick={() => setEditOpen(false)}>
                 Cancel
               </Button>
@@ -565,7 +381,7 @@ const ExamCover = () => {
           contentTitle={exam.title}
           onDownload={handlePDFDownload}
         />
-      </TooltipProvider>
+      </>}
     </DashboardLayout>
   );
 };

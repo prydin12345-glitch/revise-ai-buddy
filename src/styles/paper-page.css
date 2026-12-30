@@ -1,0 +1,121 @@
+/* One exam or quiz, out of its folder: the page behind every paper in the Practice Library.
+   Subject colours (--glow, --base, --deep, --edge-line, --subject-ink) come from src/lib/subject-look.ts. */
+.paper-page {
+  --paper: #fff; --paper-text: #161d27; --paper-mute: #4a5563; --paper-line: #c4cdd6; --paper-under: #eef2f6; --pp-soft: #454f5b; --pp-side: 28px; --pp-top: 64px;
+  position: relative; display: flex; flex: 1; box-sizing: border-box; min-width: 0; padding-top: var(--pp-top); overflow: hidden;
+  background: radial-gradient(820px 620px at 82% 62%, var(--glow), transparent 76%), linear-gradient(180deg, var(--base), hsl(var(--background)) 94%);
+  color: hsl(var(--foreground)); font-size: 16px; line-height: 1.5;
+}
+/* Paper stays pale at night, a little softer than white. */
+.dark .paper-page { --paper: #e3e9f1; --paper-line: #a7b3c2; --paper-under: #b9c4d2; --pp-soft: #d5dee8; }
+.paper-page[data-plain] { background: hsl(var(--background)); }
+.paper-page :focus-visible { outline: 3px solid hsl(var(--accent-foreground)); outline-offset: 2px; }
+.pp-scene { position: absolute; right: -60px; bottom: -40px; width: 730px; max-width: none; height: 535px; object-fit: contain; pointer-events: none;
+  mask-image: linear-gradient(120deg, transparent 14%, #000 52%), linear-gradient(180deg, transparent, #000 26%); mask-composite: intersect; -webkit-mask-composite: source-in; }
+.pp-in { position: relative; box-sizing: border-box; width: 100%; max-width: 1400px; margin: 0 auto; padding: 4px var(--pp-side) 44px; }
+
+.pp-back { position: relative; z-index: 2; display: flex; align-items: center; gap: 8px; max-width: 100%; min-height: 44px; margin: 2px 0 14px -6px; padding: 0 12px 0 4px; border-radius: 8px; font-size: 16px; font-weight: 700; }
+.pp-back svg { flex: none; width: 22px; height: 22px; stroke-width: 2.4; transition: transform .2s; }
+.pp-back span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-back:hover svg { transform: translateX(-4px); }
+.pp-back:hover span { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+
+.pp-lay { position: relative; display: grid; grid-template-columns: minmax(0, 540px) minmax(0, 360px); gap: 84px; align-items: start; }
+
+/* The paper, with a couple of pages showing behind it. */
+.pp-sheet { position: relative; z-index: 1; box-sizing: border-box; min-width: 0; min-height: min(690px, calc(100vh - 176px)); padding: 32px 36px 48px; border: 1px solid var(--paper-line); border-radius: 4px; background: var(--paper); color: var(--paper-text); transform-origin: 0 0;
+  box-shadow: 4px 4px 0 -1px var(--paper-under), 4px 4px 0 0 var(--paper-line), 8px 8px 0 -1px var(--paper-under), 8px 8px 0 0 var(--paper-line), 0 30px 60px rgb(0 0 0 / .3); }
+.pp-sheet[data-scored] { padding-bottom: 130px; }
+.pp-kicker { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; min-height: 24px; }
+.pp-kicker b { min-width: 0; color: var(--paper-ink); font-weight: 700; overflow-wrap: anywhere; }
+.pp-kicker span { min-width: 0; color: var(--paper-mute); font-weight: 600; overflow-wrap: anywhere; }
+.pp-sheet h1 { margin-top: 14px; font-family: Archivo, Manrope, sans-serif; font-size: 42px; font-stretch: 125%; font-weight: 800; letter-spacing: -.025em; line-height: 1.04; overflow-wrap: anywhere; text-wrap: balance; }
+.pp-sheet h1[data-long] { font-size: 32px; line-height: 1.08; }
+.pp-label { margin-top: 12px; color: var(--paper-mute); font-size: 15px; font-weight: 500; }
+.pp-facts { display: flex; margin-top: 22px; border: solid var(--paper-line); border-width: 1px 0; font-size: 14px; font-weight: 500; }
+.pp-facts div { display: flex; flex: 1; flex-direction: column-reverse; justify-content: flex-end; min-width: 0; padding: 11px 10px 11px 0; }
+.pp-facts div + div { padding-left: 16px; border-left: 1px solid var(--paper-line); }
+.pp-facts dd { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.pp-sheet h2 { margin-top: 24px; font-size: 15px; font-weight: 700; }
+.pp-sheet ul { margin-top: 8px; }
+.pp-sheet li { position: relative; padding: 3px 0 3px 18px; font-weight: 500; overflow-wrap: anywhere; }
+.pp-sheet li b { font-weight: 700; }
+.pp-sheet li::before { content: ""; position: absolute; top: 13px; left: 1px; width: 9px; height: 5px; background: var(--paper-ink); transform: skewX(-22deg); }
+.pp-ring { position: absolute; right: 26px; bottom: 24px; display: grid; place-items: center; width: 128px; height: 92px; color: var(--paper-ink); font-family: Archivo, Manrope, sans-serif; font-size: 33px; font-stretch: 112%; font-weight: 800; }
+.pp-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* What to do with it. */
+.pp-aside { display: grid; gap: 26px; min-width: 0; padding-top: 26px; }
+.pp-state { display: grid; gap: 3px; }
+.pp-state strong { font-size: 32px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; overflow-wrap: anywhere; }
+.pp-state > span:last-child { color: var(--pp-soft); font-weight: 500; }
+.pp-blocks { display: flex; gap: 4px; margin: 0 2px 12px; }
+.pp-blocks i { flex: 1; height: 11px; background: rgb(127 140 160 / .4); transform: skewX(-22deg); }
+.pp-blocks i[data-on] { background: var(--subject-ink); }
+.pp-go { width: 100%; min-height: 58px; padding: 10px 20px; border-radius: 8px; background: hsl(var(--primary-solid)); color: #fff; font-size: 18px; font-weight: 700; }
+.pp-go:hover { filter: brightness(1.12); }
+.pp-acts { display: flex; gap: 4px; }
+.pp-acts button { display: grid; flex: 1; justify-items: center; gap: 5px; min-width: 0; padding: 10px 4px 8px; border-radius: 8px; font-size: 14px; font-weight: 600; }
+.pp-acts button:hover { background: rgb(127 140 160 / .22); }
+.pp-acts svg { width: 22px; height: 22px; }
+.pp-acts [aria-pressed="true"] svg { fill: currentColor; }
+
+/* The paper grows from its place in the folder (PaperPage.tsx) while the folder drops away. */
+.pp-folder { position: absolute; inset: 60px var(--pp-side) -400px; border: 1px solid var(--edge-line); border-radius: 0 14px 14px; background: linear-gradient(180deg, var(--glow), var(--deep)); opacity: 0; pointer-events: none; animation: pp-away .55s cubic-bezier(.5, 0, .8, .4); }
+@keyframes pp-away { from { opacity: 1; transform: none; } 60% { opacity: 1; } to { opacity: 0; transform: translateY(720px); } }
+/* No movement here: a moving parent would drag the phone's fixed button with it. */
+.pp-aside { animation: pp-in .35s ease-out; }
+.paper-page[data-moving] .pp-aside { animation-delay: .24s; animation-fill-mode: backwards; }
+@keyframes pp-in { from { opacity: 0; } }
+
+.pp-bone { display: block; height: 14px; margin-top: 14px; border-radius: 3px; background: rgb(74 85 99 / .15); }
+.pp-bone.is-title { width: 72%; height: 42px; }
+.pp-bone.is-facts { height: 66px; margin: 22px 0 28px; }
+.pp-bone.is-short { width: 58%; }
+.pp-loading { animation: pp-in .4s ease-out .5s backwards; }
+
+@media (max-width: 1240px) {
+  .pp-lay { gap: 52px; }
+  /* Smaller, so it stays clear of the buttons. */
+  .pp-scene { width: 600px; height: 440px; }
+}
+@media (max-width: 1240px) and (max-height: 790px) { .pp-scene { bottom: -90px; } }
+/* Sideways phones and small windows keep the buttons beside the paper. */
+@media (max-width: 1000px) {
+  .pp-scene { opacity: .34; }
+  .pp-lay { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 36px; }
+  .pp-aside { padding-top: 10px; }
+  .pp-state strong { font-size: 26px; }
+}
+/* Upright iPads and phones: the buttons go under the paper. */
+@media (max-width: 700px), (max-width: 1100px) and (orientation: portrait) {
+  .paper-page { --pp-top: 60px; }
+  .pp-scene { width: 780px; height: 572px; opacity: .34; }
+  .pp-lay { grid-template-columns: minmax(0, 600px); justify-content: center; gap: 30px; }
+  .pp-sheet { min-height: 0; padding-bottom: 36px; }
+  .pp-aside { padding: 0 0 10px; }
+  .pp-state strong { font-size: 32px; }
+}
+@media (max-width: 600px) {
+  .paper-page { --pp-side: 16px; }
+  .pp-scene { right: -90px; bottom: 40px; width: 460px; height: 340px; opacity: .3; }
+  .paper-page:not(:has(.pp-dock)) .pp-scene { bottom: -20px; }
+  .pp-in { padding: 0 var(--pp-side) 108px; }
+  .pp-back { margin: 0 0 8px -6px; }
+  .pp-folder { inset: 50px var(--pp-side) -300px; }
+  .pp-lay { gap: 26px; }
+  .pp-sheet { margin-right: 8px; padding: 20px 20px 26px; }
+  .paper-page[aria-busy] .pp-sheet { min-height: 480px; }
+  .pp-sheet h1 { margin-top: 10px; font-size: 29px; }
+  .pp-sheet h1[data-long] { font-size: 25px; }
+  .pp-sheet[data-scored] { padding-bottom: 104px; }
+  .pp-facts div + div { padding-left: 12px; }
+  .pp-facts dd { font-size: 18px; }
+  .pp-ring { right: 16px; bottom: 18px; width: 100px; height: 72px; font-size: 26px; }
+  .pp-aside { gap: 18px; }
+  .pp-state strong { font-size: 24px; }
+  /* The main button stays in reach, just above the bottom bar. */
+  .pp-dock { position: fixed; z-index: 30; right: 0; bottom: var(--mobile-navigation-height, 0px); left: 0; padding: 10px 16px; border-top: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+  .pp-go { min-height: 52px; }
+}
+@media (prefers-reduced-motion: reduce) { .pp-aside, .pp-loading { animation: none; } .pp-back svg { transition: none; } }
