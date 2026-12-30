@@ -1,4 +1,4 @@
-import { getExamNavigationUrl, getExamState, getMarkingStep, type MarkingStep } from "@/lib/exam-navigation";
+import type { MarkingStep } from "@/lib/exam-navigation";
 import { examLibraryQuery } from "@/lib/library-navigation-data";
 import { workspaceQueryClient } from "@/lib/workspace-query-client";
 import { PaperLibrary } from "@/components/library/PaperLibrary";
@@ -15,17 +15,11 @@ import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/exam-metadata-client";
 import { toast } from "@/hooks/use-toast";
 import { ArrowUpDown, ListFilter, X } from "lucide-react";
-import { StudentPDFDownloadModal } from "@/components/student/StudentPDFDownloadModal";
-import { useStudentPDF } from "@/hooks/useStudentPDF";
 import { ExamCard } from "@/components/exam/ExamCard";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from "@/components/ui/sheet";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useLibrarySubjects } from "@/hooks/useLibrarySubjects";
 import { useRetainedState, useWorkspaceSession } from "@/hooks/use-workspace-session";
@@ -75,7 +69,6 @@ const MyExams = () => {
   const navigate = useNavigate();
   const subjects = useLibrarySubjects();
   const { data: stats } = useSubjectProfileStats();
-  const { generateStudentPDF } = useStudentPDF();
   const [exams, setExams] = useRetainedState<Exam[]>("exams:exams", []);
   const { ownerId, ready, store } = useWorkspaceSession();
   const [libraryRevision] = useRetainedState(LIBRARY_REVISION, 0);
@@ -86,16 +79,6 @@ const MyExams = () => {
   const loadRequest = useRef<Promise<void> | null>(null);
   const loadedRevision = useRef<number | null>(null);
   const loadExamsRef = useRef<() => Promise<void>>();
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
-  const [beginExamDialogOpen, setBeginExamDialogOpen] = useState(false);
-  const [retakeExamDialogOpen, setRetakeExamDialogOpen] = useState(false);
-  const [selectedExam, setSelectedExam] = useState<Exam | null>(null);
-  const [editForm, setEditForm] = useState({ title: "", subject_id: "", created_at: "" });
-
-  // PDF Download Modal State
-  const [pdfModalOpen, setPdfModalOpen] = useState(false);
-  const [pdfExam, setPdfExam] = useState<Exam | null>(null);
-
   // Tab, sort, search state
   const [activeTab, setActiveTab] = useRetainedState<LibraryTab>("exams:activeTab", 'all');
   // The initial view prioritises unfinished work. An explicit sort orders the entire folder.
@@ -109,13 +92,11 @@ const MyExams = () => {
   const [examStates, setExamStates] = useRetainedState<Map<string, 'not-started' | 'in-progress' | 'completed'>>("exams:examStates", new Map());
   const [examProgress, setExamProgress] = useRetainedState<Map<string, ExamProgress>>("exams:examProgress", new Map());
   const [filters, setFilters] = useRetainedState("exams:filters", {
-    subjects: [] as string[],
     status: [] as string[],
     dateRange: { start: '', end: '' },
     dateType: 'published' as 'published' | 'accessed',
     board: 'all' as string,
   });
-  const [newExamDialogOpen, setNewExamDialogOpen] = useState(false);
 
   // Safety cleanup: sometimes a modal (e.g. Quit dialog) can leave the page in a
   // non-interactive state by setting pointer-events: none on a top-level element.
@@ -256,116 +237,6 @@ const MyExams = () => {
 
   loadExamsRef.current = loadExams;
 
-  const handleBeginExam = (exam: Exam) => {
-    setSelectedExam(exam);
-    setBeginExamDialogOpen(true);
-  };
-
-  const handleDownloadPDF = async (exam: Exam) => {
-    setPdfExam(exam);
-    setPdfModalOpen(true);
-  };
-
-  const handlePDFDownload = async () => {
-    if (!pdfExam) return;
-    await generateStudentPDF({
-      contentType: 'exam',
-      contentId: pdfExam.id,
-    });
-  };
-
-  const handleRetakeExam = (exam: Exam) => {
-    setSelectedExam(exam);
-    setRetakeExamDialogOpen(true);
-  };
-
-  const handleConfirmRetake = async () => {
-    if (!selectedExam) return;
-
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
-      await supabase
-        .from('exam_submissions')
-        .delete()
-        .eq('exam_id', selectedExam.id)
-        .eq('student_id', user.id);
-
-      await supabase
-        .from('student_answers')
-        .delete()
-        .eq('exam_id', selectedExam.id)
-        .eq('student_id', user.id);
-
-      setRetakeExamDialogOpen(false);
-      await loadExams();
-      navigate(`/exam/${selectedExam.id}/live?mode=student`);
-      toast({ title: "Success", description: "Starting fresh exam session" });
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-    }
-  };
-
-  const handleConfirmBeginExam = async () => {
-    if (!selectedExam) return;
-
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
-        navigate('/auth');
-        return;
-      }
-
-      const { data: submission, error } = await supabase
-        .from('exam_submission_metadata')
-        .select('status, marking_method')
-        .eq('exam_id', selectedExam.id)
-        .eq('student_id', user.id)
-        .maybeSingle();
-
-      setBeginExamDialogOpen(false);
-
-      if (error) throw error;
-      navigate(getExamNavigationUrl(selectedExam.id, getExamState(submission), getMarkingStep(submission)));
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-    }
-  };
-
-  const handleEdit = (exam: Exam) => {
-    setSelectedExam(exam);
-    setEditForm({
-      title: exam.title,
-      subject_id: exam.subject_id,
-      created_at: new Date(exam.created_at).toISOString().split('T')[0],
-    });
-    setEditDialogOpen(true);
-  };
-
-  const handleSaveEdit = async () => {
-    if (!selectedExam) return;
-
-    try {
-      const { error } = await supabase
-        .from('exams')
-        .update({
-          title: editForm.title,
-          subject_id: editForm.subject_id,
-          created_at: editForm.created_at || selectedExam.created_at,
-        })
-        .eq('id', selectedExam.id);
-
-      if (error) throw error;
-
-      toast({ title: "Success", description: "Exam updated successfully" });
-      setEditDialogOpen(false);
-      loadExams();
-    } catch (error: any) {
-      toast({ title: "Update Failed", description: error.message, variant: "destructive" });
-    }
-  };
-
   const favouriteAction = useOptimisticFavourites(new Set(favouriteExamIds),
     update => setFavouriteExamIds(previous => Array.from(update(new Set(previous)))),
     async (examId, selected) => {
@@ -403,14 +274,6 @@ const MyExams = () => {
         e.title.toLowerCase().includes(query) ||
         e.subject_id.toLowerCase().includes(query) ||
         e.exam_topics.some(t => t.topic_name.toLowerCase().includes(query))
-      );
-    }
-
-    if (filters.subjects.length > 0) {
-      filtered = filtered.filter(e =>
-        filters.subjects.some(s =>
-          e.subject_id.toLowerCase() === s.toLowerCase()
-        )
       );
     }
 
@@ -466,7 +329,7 @@ const MyExams = () => {
 
   const papers = useMemo<(LibraryPaper & { exam: Exam })[]>(() => sortedExams.map(exam => ({ id: exam.id, subject: exam.subject_id, title: exam.title || 'Untitled exam', stage: stageOf(exam), exam })), [sortedExams, stageOf]);
   const activeFilters = filters.status.length + (filters.board !== 'all' ? 1 : 0) + (filters.dateRange.start || filters.dateRange.end ? 1 : 0);
-  const clearFilters = () => setFilters({ subjects: [], status: [], dateRange: { start: '', end: '' }, dateType: 'published', board: 'all' });
+  const clearFilters = () => setFilters({ status: [], dateRange: { start: '', end: '' }, dateType: 'published', board: 'all' });
   const boards = [...new Set(exams.map(e => e.exam_board).filter(Boolean))] as string[];
 
   return (
@@ -532,100 +395,7 @@ const MyExams = () => {
       />
       </RefreshableList>
 
-      {/* Edit Dialog */}
-      <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Edit Exam</DialogTitle>
-            <DialogDescription>Update the exam details below</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="title">Exam Title</Label>
-              <Input
-                id="title"
-                value={editForm.title}
-                onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
-                placeholder="Enter exam title"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="subject">Subject</Label>
-              <Select value={editForm.subject_id} onValueChange={(value) => setEditForm({ ...editForm, subject_id: value })}>
-                <SelectTrigger id="subject">
-                  <SelectValue placeholder="Select subject" />
-                </SelectTrigger>
-                <SelectContent>
-                  {subjects.map((subject) => (
-                    <SelectItem key={subject.id} value={subject.subject_name}>
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="w-3 h-3 rounded-full"
-                          style={{ backgroundColor: subject.subject_color }}
-                        />
-                        {subject.subject_name}
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="date">Date (Optional)</Label>
-              <Input
-                id="date"
-                type="date"
-                value={editForm.created_at}
-                onChange={(e) => setEditForm({ ...editForm, created_at: e.target.value })}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditDialogOpen(false)}>Cancel</Button>
-            <Button onClick={handleSaveEdit}>Save Changes</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       <LibraryDeleteDialog title={itemActions.deleteItem?.title} pending={!!itemActions.deleteItem && itemActions.pending.has(itemActions.deleteItem.id)} error={itemActions.deleteError} onCancel={itemActions.closeDelete} onConfirm={() => void itemActions.confirmDelete()} />
-
-      {/* Begin Exam Dialog */}
-      <AlertDialog open={beginExamDialogOpen} onOpenChange={setBeginExamDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Begin Live Exam</AlertDialogTitle>
-            <AlertDialogDescription>
-              You're about to start the live exam. Timer will begin and answers will be saved automatically. Continue?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleConfirmBeginExam} className="bg-blue-600 hover:bg-blue-700">
-              Start Exam
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Retake Exam Dialog */}
-      <AlertDialog open={retakeExamDialogOpen} onOpenChange={setRetakeExamDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Retake this exam?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Retaking this exam will generate a fresh version with the same questions.
-              Your previous score and stats will remain saved and visible in your dashboard and stats page.
-              Are you sure you want to retake this exam?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleConfirmRetake} className="bg-blue-600 hover:bg-blue-700">
-              Retake Exam
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       {/* Filter actions use a bottom sheet on phones and a dialog on tablets. */}
       <ResponsiveActionSheet open={filterPanelOpen} onOpenChange={setFilterPanelOpen} title="Filter Exams" description="Apply filters to find specific exams"
@@ -775,15 +545,6 @@ const MyExams = () => {
           </div>
       </ResponsiveActionSheet>
 
-      {/* PDF Download Modal */}
-      <StudentPDFDownloadModal
-        open={pdfModalOpen}
-        onOpenChange={setPdfModalOpen}
-        contentType="exam"
-        contentId={pdfExam?.id || ''}
-        contentTitle={pdfExam?.title || ''}
-        onDownload={handlePDFDownload}
-      />
     </DashboardLayout>
   );
 };

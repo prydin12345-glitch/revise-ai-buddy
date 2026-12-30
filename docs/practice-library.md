@@ -1,7 +1,7 @@
 # Practice Library
 
 New look for `/my-exams` and `/quizzes`: papers filed in one folder per subject, on laptop, iPad and phone, in light and dark.
-Presentation work. No table, query, exam generation, marking, saving or credit code was changed.
+The design and library behaviour are in this branch. Generation, marking and credit charging are unchanged.
 Approved design: https://claude.ai/artifact/C2mFxbbErDbL1Zg1t8pm2J
 
 ## Where things are
@@ -24,37 +24,23 @@ Approved design: https://claude.ai/artifact/C2mFxbbErDbL1Zg1t8pm2J
   - Exams still being created show under All as "Not ready", last in the folder.
 - A subject with nothing in the chosen tab has no folder on the page. If its folder is already open, it shows as empty.
 - The subject filter is gone, because folders do that job. Exam board, status, date and sort are kept behind two buttons next to the search.
-- Unfinished papers come first when the sort is the default one. Any other sort applies to the whole folder.
+- Unfinished exams come first on the initial view. Explicitly choosing Last accessed sorts the whole folder by timestamp, with never-visited exams last.
 - Star, archive and delete moved into one menu on each paper. They call the same functions, and delete still asks first.
 - Scores come from `useSubjectProfileStats`, the shared statistics the dashboard uses, so only released marks show.
 - Quiz search now also looks at the subject and subtopics, as exam search already did.
-- The open folder is remembered while the student is signed in (`library:folder` in the workspace store), and is shared by Exams and Quizzes.
+- The open folder is in the address (`?subject=Biology`). Opening one adds a history entry, so Back and Forward work. Both student tabs keep the subject.
 - Create exam from an empty folder passes `?subject=`, as the dashboard does.
 - Also fixed: the dashboard, Edit subject and folders now recolour at once when the theme changes (`src/hooks/use-dark-mode.ts`).
 
-## For Codex: add
+## Functional handover
 
-1. **Being marked by AI.** `examLibraryQuery` turns a submission with status `marking` into "in progress", so a handed-in exam still sits under To do.
-   Pass the status through, and set `waiting` for it in `MyExams.tsx`. The paper then says "Being marked" and leaves To do.
-2. **Last used date.** `lastAccessed` is a dd/mm/yyyy string, which `new Date()` cannot read, so "Last accessed" does not sort correctly.
-   Return the ISO date and format it on screen. `paperDate` already reads both.
-3. **Exam length.** The query returns the time left, and "Completed" once finished. Return the timer length too, so finished papers can show it.
-   They show the number of questions for now.
-4. **The browser's Back button.** It leaves the library instead of closing the folder. Suggested: keep the open folder in the address, such as `?subject=Biology`.
-5. **Last accessed filter.** The date filter offers "Last Accessed", but always checks the created date.
-6. **Creating from a folder.** Confirm `/upload?subject=` and `/create-practice-questions?subject=` select the subject.
-7. **Subject order.** Folders follow the order subjects were added. Use the saved dashboard order (`home_subject_order`) if it can be shared cheaply.
+- The exam snapshot preserves the submission status, timer length and precise visit time. AI marking is waiting work. Retry, self-marking and upgrade routes remain available. Scores come only from the released statistics.
+- The date filter compares inclusive local days using the selected date field. Finished timed papers show the original length, with question count as a fallback.
+- Both creation pages already read the subject parameter. Saved profiles still offer the usual choice.
+- The shelves use the saved dashboard subject IDs and respect alphabetical sorting. The dashboard’s recent and lowest-score views are activity filters, so the library uses the saved manual order for those. Subjects without an entry keep their relative order.
+- Removed the unreachable exam dialogs, unused subject filter and recovery counter, and superseded laptop library overrides. Delete confirmation and staff navigation remain in use.
 
-## For Codex: remove
-
-Search once more before deleting.
-
-- In `MyExams.tsx`: the Edit, Begin and Retake dialogs, the PDF modal, and their state and handlers. Nothing opens them. This was already so before this change.
-- `filters.subjects` in `MyExams.tsx`, and `recoveredCount` in `MyQuizzes.tsx`. Neither does anything now.
-- The `.examly-library-route` rules in `laptop-dashboard.css`, which the new page overrides.
-
-Already removed here, because this design replaces them: `LibrarySubjectShelf`, `PracticeLibraryHeader`, `FavouriteControl` and their styles.
-`MyWorkTabBar` stays, because the staff pages use it.
+No migration or Edge Function deployment is needed for this branch. Account ordering uses the existing dashboard preference.
 
 ## Checked
 

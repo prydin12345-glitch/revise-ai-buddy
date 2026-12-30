@@ -51,8 +51,6 @@ vi.mock('@/hooks/useUserSubjects', () => ({ useUserSubjects: () => ({ subjects: 
   {id:'art',subject_name:'Art',subject_color:'#663399'},
 ], getSubjectColor: () => '#246746' }) }));
 vi.mock('@/hooks/useSubjectProfileStats', () => ({ useSubjectProfileStats: () => ({ data: { attempts: [], pending: [] } }) }));
-vi.mock('@/hooks/useStudentPDF', () => ({ useStudentPDF: () => ({ generateStudentPDF: vi.fn() }) }));
-vi.mock('@/components/student/StudentPDFDownloadModal', () => ({ StudentPDFDownloadModal: () => null }));
 vi.mock('@/components/dashboard/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
 vi.mock('@/components/shared/RefreshableList', () => ({ RefreshableList: ({ children, onRefresh }: { children: ReactNode; onRefresh: () => Promise<unknown> }) => <><button aria-label="Refresh library" onClick={() => void onRefresh()}>Refresh</button>{children}</> }));
 vi.mock('@/components/exam/ExamCard', () => ({ ExamCard: ({ exam }: { exam: { id: string; title: string; status: string } }) => <article aria-label={exam.title} data-status={exam.status}>{exam.title}</article> }));

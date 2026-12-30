@@ -74,7 +74,6 @@ const MyQuizzes = () => {
   const [favourites, setFavourites] = useRetainedState<Set<string>>("quizzes:favourites", new Set());
   const [progressMap, setProgressMap] = useRetainedState<Record<string, PracticeSetProgress>>("quizzes:progressMap", {});
   const [totalMarks, setTotalMarks] = useRetainedState<Record<string, number | null>>("quizzes:totalMarks", {});
-  const [recoveredCount, setRecoveredCount] = useState(0);
 
 
 
@@ -116,7 +115,6 @@ const MyQuizzes = () => {
 
         if (updateError) throw updateError;
 
-        setRecoveredCount(lostSets.length);
         localStorage.setItem('practice_sets_recovered', 'true');
         // Prepared data can predate this confirmed publication. Reload the
         // opened list rather than reusing its pre-recovery status snapshot.

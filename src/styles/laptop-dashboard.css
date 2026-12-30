@@ -1,5 +1,5 @@
 @media screen and (min-width: 1280px) and (pointer: fine) {
-  :is(.examly-home-route, .examly-library-route) {
+  .examly-home-route {
     --background: 210 28.6% 97.3%;
     --card: 0 0% 100%;
     --sidebar-background: 0 0% 100%;
@@ -7,7 +7,7 @@
     --sidebar-border: 208 19.5% 84.9%;
     --surface-panel-2: 210 28.6% 97.3%;
   }
-  .dark :is(.examly-home-route, .examly-library-route) {
+  .dark .examly-home-route {
     --background: 219 40% 9.8%;
     --card: 218 35.2% 13.9%;
     --sidebar-background: 218 35.5% 12.2%;
@@ -15,11 +15,11 @@
     --sidebar-border: 218 27.1% 23.1%;
     --surface-panel-2: 218 35.5% 12.2%;
   }
-  :is(.examly-home-route, .examly-library-route) .examly-workspace-main {
+  .examly-home-route .examly-workspace-main {
     max-width: 1600px;
     padding: 28px 32px 72px;
   }
-  :is(.examly-home-route, .examly-library-route) .examly-workspace-sidebar {
+  .examly-home-route .examly-workspace-sidebar {
     background-color: hsl(var(--sidebar-background));
     border-color: hsl(var(--sidebar-border));
   }
