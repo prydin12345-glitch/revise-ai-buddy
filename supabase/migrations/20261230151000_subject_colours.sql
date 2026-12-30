@@ -100,7 +100,9 @@ begin
     end if;
     if exists(select from public.user_subjects s where user_id=new.student_id and
         (lower(subject_name)=lower(label) or subject_id=catalogue or label=any(s.previous_names))) then continue; end if;
-    preferred:=coalesce(entry->>'color',grp.settings->>'subject_color');
+    preferred:=coalesce(entry->>'color',grp.settings->>'subject_color',
+      (select s.subject_color from public.user_subjects s where s.user_id=grp.tutor_id
+         and (s.subject_id=catalogue or lower(s.subject_name)=lower(label)) order by s.created_at,s.id limit 1));
     select array_agg(examly_home.wheel(subject_color)) into used from public.user_subjects where user_id=new.student_id;
     colour:=examly_home.pick(used,preferred);
     if colour is null then raise exception 'No distinct subject colour is available.'; end if;

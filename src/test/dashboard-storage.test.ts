@@ -63,6 +63,14 @@ it('fixes old clashes, rejects near duplicates and copies class colours once',as
  expect(await colours()).toEqual({...initial,English:wheelHex(nextWheelPoint(Object.values(initial).map(wheelPointFor))),Art:'#df2020'});
 });
 
+it('takes a free teacher colour for a legacy class with a catalogue ID and no stored class colour', async () => {
+ await db.exec(`insert into subjects values ('${tutor}','Physics');
+ insert into user_subjects(user_id, subject_id, subject_name, subject_color) values ('${tutor}','${tutor}','Physics','#aaaaaa');
+ insert into student_groups values (3,'${tutor}','["${tutor}"]',null);
+ insert into group_members(group_id) values (3);`);
+ expect(await rows("select subject_color from user_subjects where user_id=auth.uid() and subject_name='Physics'")).toEqual([{subject_color:'#aaaaaa'}]);
+});
+
 it('renames the owned subject and its related records in one transaction',async()=>{
  await db.exec(`
    create table subject_exam_profiles (subject_name text,user_id uuid default auth.uid());
