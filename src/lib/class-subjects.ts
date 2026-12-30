@@ -7,6 +7,7 @@ export interface ClassSubjectLabel {
 interface KnownClassSubject {
   id: string;
   subject_id?: string | null;
+  previous_names?: string[];
   subject_name: string;
   subject_color: string;
 }
@@ -25,12 +26,11 @@ export function classSubjectLabels(value: unknown, known: readonly KnownClassSub
     const isId = subjectId.test(name);
     const saved = known.find(subject => isId
       ? subject.id === name || subject.subject_id === name
-      : subject.subject_name.toLowerCase() === name.toLowerCase());
+      : [subject.subject_name,...subject.previous_names ?? []].some(label => label.toLowerCase() === name.toLowerCase()));
     if (isId && !saved) continue;
     const resolvedName = saved?.subject_name || name;
     if (labels.some(label => label.name.toLowerCase() === resolvedName.toLowerCase())) continue;
-    const color = typeof entry === "object" && typeof entry.color === "string" && entry.color.trim()
-      ? entry.color : saved?.subject_color;
+    const color = saved?.subject_color;
     labels.push({ name: resolvedName, ...(color ? { color } : {}) });
   }
   return labels;

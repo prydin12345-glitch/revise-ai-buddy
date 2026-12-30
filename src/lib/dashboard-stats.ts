@@ -9,6 +9,7 @@ export type DrilldownType = StatsSection | null;
 export type StudySource = 'exam' | 'practice' | 'feedback' | 'revision';
 export const STUDY_SOURCES: StudySource[] = ['exam', 'practice', 'feedback', 'revision'];
 export interface StudySession {
+  subject?: string; profileId?: string | null;
   id: string;
   /** Full timestamp or local YYYY-MM-DD, never a formatted month/day label. */
   date: string;

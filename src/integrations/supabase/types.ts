@@ -3359,6 +3359,7 @@ export type Database = {
           beta_features_enabled: boolean | null
           confirm_resolve_feedback: boolean | null
           created_at: string | null
+          home_subject_order: Json | null
           curriculum_region: string | null
           display_name: string | null
           email_notifications: boolean | null
@@ -3384,6 +3385,7 @@ export type Database = {
           beta_features_enabled?: boolean | null
           confirm_resolve_feedback?: boolean | null
           created_at?: string | null
+          home_subject_order?: Json | null
           curriculum_region?: string | null
           display_name?: string | null
           email_notifications?: boolean | null
@@ -3408,6 +3410,7 @@ export type Database = {
           beta_features_enabled?: boolean | null
           confirm_resolve_feedback?: boolean | null
           created_at?: string | null
+          home_subject_order?: Json | null
           curriculum_region?: string | null
           display_name?: string | null
           email_notifications?: boolean | null
@@ -3583,6 +3586,7 @@ export type Database = {
           id: string
           is_custom: boolean | null
           proficiency_estimate: number | null
+          previous_names: string[]
           setup_pending: boolean
           subject_category: string | null
           subject_color: string
@@ -3602,6 +3606,7 @@ export type Database = {
           id?: string
           is_custom?: boolean | null
           proficiency_estimate?: number | null
+          previous_names?: string[]
           setup_pending?: boolean
           subject_category?: string | null
           subject_color?: string
@@ -3620,6 +3625,7 @@ export type Database = {
           id?: string
           is_custom?: boolean | null
           proficiency_estimate?: number | null
+          previous_names?: string[]
           setup_pending?: boolean
           subject_category?: string | null
           subject_color?: string
@@ -3678,6 +3684,10 @@ export type Database = {
       }
     }
     Views: {
+      student_exam_progress: {
+        Row: { exam_id: string; student_id: string; answered_count: number; question_count: number }
+        Relationships: []
+      }
       ai_usage_summary: {
         Row: {
           cache_hit_rate_pct: number | null
@@ -3808,6 +3818,10 @@ export type Database = {
       }
     }
     Functions: {
+      rename_home_subject: {
+        Args: { p_id: string; p_old: string; p_name: string; p_colour: string; p_icon: string | null; p_board: string | null }
+        Returns: undefined
+      }
       acquire_profile_builder_job: {
         Args: { p_owner: string; p_request: string }
         Returns: Json

@@ -15,8 +15,6 @@ import { useWorkspaceScroll } from "@/hooks/use-workspace-scroll";
 import { useKeyboardViewport } from "@/hooks/use-keyboard-viewport";
 import MobileBottomNav from "./mobile/MobileBottomNav";
 import MobileSpeedDial from "./mobile/MobileSpeedDial";
-import SidebarAccount from "./SidebarAccount";
-import { useIsLaptop } from "@/hooks/use-mobile";
 import "@/styles/laptop-dashboard.css";
 import { useUserRole } from "@/hooks/useUserRole";
 import { prefetchRoute, prefetchCommonRoutes } from "@/lib/prefetch-routes";
@@ -38,17 +36,16 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
   useWorkspaceScroll();
   useKeyboardViewport();
   const [createOpen, setCreateOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     const stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
-    return stored === 'true';
+    // Narrow laptops start with the slim menu.
+    return stored === null ? window.innerWidth < 1280 : stored === 'true';
   });
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
   const { primaryRole } = useUserRole();
-  const isLaptop = useIsLaptop();
   const isStudentWorkspace = primaryRole !== "tutor" && primaryRole !== "teacher";
   const [joinClassModalOpen, setJoinClassModalOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -126,7 +123,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
   };
 
   return (
-    <div className={cn('examly-workspace min-h-screen flex w-full bg-background', location.pathname === '/dashboard' && primaryRole !== 'tutor' && primaryRole !== 'teacher' && 'examly-home-route', ['/my-exams', '/quizzes'].includes(location.pathname) && 'examly-library-route', location.pathname === '/my-classes' && 'examly-classes-route', location.pathname === '/stats' && 'examly-stats-route')}>
+    <div className={cn('examly-workspace min-h-screen flex w-full bg-background', location.pathname === '/dashboard' && primaryRole !== 'tutor' && primaryRole !== 'teacher' && 'examly-home-route', ['/my-exams', '/quizzes'].includes(location.pathname) && 'examly-library-route', location.pathname === '/my-classes' && 'examly-classes-route', location.pathname === '/stats' && 'examly-stats-route')} data-workspace={isStudentWorkspace ? 'student' : 'staff'} data-menu={sidebarCollapsed ? 'closed' : 'open'}>
       {/* Desktop sidebar; tablet widths use the same five primary controls */}
       <aside
         className={`examly-workspace-sidebar hidden xl:block fixed left-0 top-0 h-screen bg-sidebar-background border-r border-sidebar-border z-50 transition-all duration-300 ${
@@ -145,18 +142,18 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
             >
               <Menu className="w-5 h-5 text-foreground" />
             </Button>
-            {!sidebarCollapsed && (isStudentWorkspace && isLaptop ? <SidebarAccount /> : (
+            {!sidebarCollapsed && (
               <div className="flex items-center">
                 <span className="text-lg font-bold text-foreground">Exam</span>
                 <span className="text-lg font-bold text-primary">ly</span>
               </div>
-            ))}
+            )}
           </div>
 
           {/* Navigation */}
           <nav className="flex-1 p-3 overflow-y-auto">
             {/* Section label */}
-            {!sidebarCollapsed && (
+            {!sidebarCollapsed && !isStudentWorkspace && (
               <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground px-3 mb-2">
                 Main
               </p>
@@ -165,9 +162,9 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
               {navItems.filter(item => item.section === "main").map(renderNavItem)}
             </div>
 
-            <Separator className="my-3 bg-border" />
+            {isStudentWorkspace ? <div className="h-1" /> : <Separator className="my-3 bg-border" />}
 
-            {!sidebarCollapsed && (
+            {!sidebarCollapsed && !isStudentWorkspace && (
               <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground px-3 mb-2">
                 Learning
               </p>
@@ -259,17 +256,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
           <div className="h-full flex items-center justify-between gap-1 px-2 sm:gap-4 sm:px-4 lg:px-6">
             {/* Left: navigation menu + logo */}
             <div className="flex items-center gap-1 sm:gap-3 flex-1">
-              <ResponsiveActionSheet open={menuOpen} onOpenChange={setMenuOpen} title="Workspace menu" description="Your other Examly tools and account controls."
-                trigger={<Button variant="ghost" size="icon" className="examly-workspace-menu xl:hidden shrink-0" aria-label="Open workspace menu"><Menu className="h-5 w-5" /></Button>}>
-                <div className="grid gap-1">
-                  {navItems.map(item => <Button key={item.path} variant="ghost" className="justify-start min-h-11" aria-current={isSidebarDestinationActive(location.pathname, item.path) ? "page" : undefined} onClick={() => { setMenuOpen(false); navigate(navPath(item.path)); }}><item.icon className="h-5 w-5 mr-3" />{item.label}</Button>)}
-                  <Separator className="my-2" />
-                  <Button variant="ghost" className="justify-start" onClick={() => { setMenuOpen(false); navigate("/settings"); }}><User className="h-5 w-5 mr-3" />Profile & settings</Button>
-                  <Button variant="ghost" className="justify-start" onClick={toggleTheme}>{theme === "light" ? <Moon className="h-5 w-5 mr-3" /> : <Sun className="h-5 w-5 mr-3" />}{theme === "light" ? "Dark mode" : "Light mode"}</Button>
-                  <Button variant="ghost" className="justify-start text-destructive" onClick={handleLogout}><LogOut className="h-5 w-5 mr-3" />Log out</Button>
-                </div>
-              </ResponsiveActionSheet>
-              <div className="flex items-center">
+              <div className="examly-topbar-name flex items-center">
                 <span className="text-xl font-bold text-foreground">Exam</span>
                 <span className="text-xl font-bold text-primary">ly</span>
               </div>
@@ -279,7 +266,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
             <div className="flex items-center gap-1 sm:gap-3">
               {primaryRole !== 'tutor' && (
                 <>
-                  <Button
+                  {!isStudentWorkspace && <Button
                     variant="outline"
                     size="sm"
                     className="hidden sm:flex items-center gap-1.5 border-border/50 text-foreground hover:bg-muted/50 h-9"
@@ -287,7 +274,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
                   >
                     <Link2 className="w-3.5 h-3.5" />
                     <span className="hidden md:inline">Join Class</span>
-                  </Button>
+                  </Button>}
                   <JoinClassModal
                     open={joinClassModalOpen}
                     onOpenChange={setJoinClassModalOpen}
@@ -299,7 +286,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
                 </>
               )}
 
-              <Button
+              {!isStudentWorkspace && <Button
                 variant="default"
                 size="sm"
                 className="hidden sm:flex items-center gap-1.5 border border-border bg-card text-foreground hover:bg-muted shadow-none transition-colors h-10"
@@ -307,14 +294,26 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span className="hidden lg:inline">Upgrade</span>
-              </Button>
+              </Button>}
 
-              {/* Direct laptop student actions; mobile/tablet keep the central Create control. */}
+              {isStudentWorkspace && <HeaderCreditBadge key={location.key} />}
+              {/* One create menu for students. Phones and upright iPads use Create in the bottom bar. */}
               {primaryRole !== 'tutor' && (isStudentWorkspace ? (
-                <div className="examly-desktop-create hidden xl:flex items-center gap-2" aria-label="Create practice">
-                  <Button size="sm" className="h-10 gap-2 shadow-none" onClick={() => navigate("/upload")}><FileText className="h-4 w-4" aria-hidden="true" />Create Exam</Button>
-                  <Button size="sm" variant="outline" className="h-10 gap-2 bg-card" onClick={() => navigate("/create-practice-questions")}><ListChecks className="h-4 w-4" aria-hidden="true" />Create Quiz</Button>
-                </div>
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon" className="examly-create-menu h-11 w-11 shrink-0 bg-primary text-primary-foreground shadow-none" aria-label="Create"><Plus className="h-6 w-6" aria-hidden="true" /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-64 p-2">
+                    {[{ name: "Create exam", note: "A full paper with a timer", icon: FileText, run: () => navigate("/upload") },
+                      { name: "Create quiz", note: "Short practice on one topic", icon: ListChecks, run: () => navigate("/create-practice-questions") },
+                      { name: "Join a class", note: "Use the code from your teacher", icon: Users, run: () => setJoinClassModalOpen(true) }].map(item => (
+                      <DropdownMenuItem key={item.name} onSelect={item.run} className="min-h-14 cursor-pointer gap-3 text-base">
+                        <item.icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                        <span className="leading-snug"><b className="block font-semibold">{item.name}</b><small className="text-sm text-muted-foreground">{item.note}</small></span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               ) : <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button size="sm" className="examly-desktop-create hidden xl:flex items-center gap-1.5 h-9 bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm">
@@ -349,7 +348,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
                 </DropdownMenu>
               )}
 
-              <HeaderCreditBadge key={location.key} />
+              {!isStudentWorkspace && <HeaderCreditBadge key={location.key} />}
               <NotificationDropdown />
 
               <DropdownMenu>
@@ -367,6 +366,10 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
                     <Settings className="w-4 h-4 mr-2" />
                     Settings
                   </DropdownMenuItem>
+                  {isStudentWorkspace && <DropdownMenuItem onClick={() => navigate("/pricing")} className="cursor-pointer">
+                    <Sparkles className="w-4 h-4 mr-2" />
+                    Plans
+                  </DropdownMenuItem>}
                   <DropdownMenuItem onClick={handleLogout} className="text-destructive cursor-pointer">
                     <LogOut className="w-4 h-4 mr-2" />
                     Log Out
@@ -381,7 +384,10 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
         <main className="examly-workspace-main mx-auto w-full max-w-[1440px] p-4 md:px-6 md:py-8 xl:px-8 xl:pb-8 overflow-x-clip">{children}</main>
       </div>
 
-      <MobileBottomNav tutor={primaryRole === 'tutor'} onCreate={() => setCreateOpen(true)} />
+      <MobileBottomNav tutor={primaryRole === 'tutor'} onCreate={() => setCreateOpen(true)}>
+        <Button variant="ghost" className="justify-start" onClick={toggleTheme}>{theme === "light" ? <Moon className="h-5 w-5 mr-3" /> : <Sun className="h-5 w-5 mr-3" />}{theme === "light" ? "Dark mode" : "Light mode"}</Button>
+        <Button variant="ghost" className="justify-start text-destructive" onClick={handleLogout}><LogOut className="h-5 w-5 mr-3" />Log out</Button>
+      </MobileBottomNav>
       <ResponsiveActionSheet open={createOpen} onOpenChange={setCreateOpen} title="Create" description="Choose an existing Examly activity." returnFocus={() => document.querySelector<HTMLButtonElement>('[data-workspace-create]')?.focus()}
         trigger={<button type="button" className="hidden" tabIndex={-1} aria-hidden="true" />}>
         <div className="grid gap-2">

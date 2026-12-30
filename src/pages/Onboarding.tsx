@@ -1,3 +1,4 @@
+import { hasColourClash } from "@/lib/setup-colours";
 import { clearOnboardingStatus } from "@/components/OnboardingGuard";
 import { setupComplete } from "@/lib/onboarding-status";
 import { useWorkspaceQueryScope } from "@/hooks/use-workspace-query-client";
@@ -142,6 +143,10 @@ const Onboarding = () => {
   };
 
   const handleFinish = async () => {
+    if (hasColourClash(setupRows(draft).map(s => s.subject_color))) {
+      toast({title: "Choose more distinct subject colours before finishing.", variant: "destructive"});
+      return;
+    }
     if (saving) return;
     setSaving(true);
     try {

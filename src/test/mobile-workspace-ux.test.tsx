@@ -59,10 +59,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('five primary controls and browser navigation', () => {
-  it.each([false, true])('keeps Home left, Create central and Profile right (tutor=%s)', tutor => {
+  it.each([false, true])('keeps Home left, Create central and More right (tutor=%s)', tutor => {
     const tabs = workspaceDestinations(tutor);
     expect(tabs).toHaveLength(5);
-    expect(tabs.map(tab => tab.key)).toEqual(['home', 'practice', 'create', tutor ? 'students' : 'subjects', 'profile']);
+    expect(tabs.map(tab => tab.key)).toEqual(['home', 'practice', 'create', tutor ? 'students' : 'subjects', 'more']);
     expect(tabs[2].path).toBeNull();
   });
   it('Create is an action, never a selected destination, and does not change history', () => {
@@ -81,7 +81,7 @@ describe('five primary controls and browser navigation', () => {
     expect(screen.getByLabelText('location')).toHaveTextContent('/my-exams');
   });
   it('respects reduced motion for reselecting a destination', () => {
-    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList);
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
     render(<MemoryRouter initialEntries={['/dashboard']}><MobileBottomNav onCreate={() => {}} /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: 'Home' }));
     expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'auto' });
@@ -115,7 +115,21 @@ describe('five primary controls and browser navigation', () => {
     expect(activeWorkspaceTab('/my-subjects/Biology/profile')).toBe('subjects');
     expect(activeWorkspaceTab('/upload')).toBeUndefined();
     expect(activeWorkspaceTab('/tutor/students', true)).toBe('students');
-    expect(activeWorkspaceTab('/settings/account')).toBe('profile');
+    expect(activeWorkspaceTab('/settings/account')).toBe('more');
+  });
+  it.each([
+    [false, 'My Progress', '/stats', 'My Classes'],
+    [false, 'My Classes', '/my-classes', 'My Progress'],
+    [true, 'Student Progress', '/tutor/progress', 'Feedback'],
+    [true, 'Feedback', '/tutor/feedback', 'Student Progress'],
+  ] as const)('opens secondary destinations from More (tutor=%s, %s)', (tutor, label, path, other) => {
+    render(<MemoryRouter initialEntries={['/dashboard']}><MobileBottomNav tutor={tutor} onCreate={() => {}} /><Location /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByRole('button', { name: other })).toBeVisible();
+    expect(screen.queryByText(tutor ? 'My Classes' : 'Feedback')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(screen.getByLabelText('location')).toHaveTextContent(path);
+    expect(screen.getByRole('button', { name: 'More' })).toHaveAttribute('aria-current', 'page');
   });
   it('returns to the same Profile section when switching primary tabs', async () => {
     function Navigation() { const navigate = useNavigate(); return <><MobileBottomNav onCreate={() => {}} /><Location /><button onClick={() => navigate('/settings?tab=preferences')}>Open preferences</button></>; }
@@ -123,7 +137,8 @@ describe('five primary controls and browser navigation', () => {
     await act(async () => {});
     fireEvent.click(screen.getByRole('button', { name: 'Open preferences' }));
     fireEvent.click(screen.getByRole('button', { name: 'Practice' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Profile' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Profile & settings' }));
     expect(screen.getByLabelText('location')).toHaveTextContent('/settings?tab=preferences');
   });
   it('direct page entry has a fallback even if an external browser history exists', () => {

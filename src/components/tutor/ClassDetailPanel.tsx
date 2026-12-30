@@ -79,6 +79,7 @@ interface ClassDetailPanelProps {
   inviteCode: string | null;
   subjectsTaught?: string[];
   educationalLevel?: string;
+  groupSettings?: Record<string, any> | null;
   onGroupUpdated: () => void;
   onDeleteGroup: () => void;
 }
@@ -91,6 +92,7 @@ export const ClassDetailPanel = ({
   inviteCode,
   subjectsTaught = [],
   educationalLevel,
+  groupSettings,
   onGroupUpdated,
   onDeleteGroup,
 }: ClassDetailPanelProps) => {
@@ -526,6 +528,8 @@ export const ClassDetailPanel = ({
           name: editName.trim(),
           subjects_covered: editSubject ? [editSubject] : [],
           settings: {
+            // A class name/level edit must keep the subject colour for future joiners.
+            ...(editSubject === subjectsTaught[0] ? groupSettings : {}),
             educational_level: editLevel,
             educational_tier: levelInfo?.tier || "Level 2",
           },

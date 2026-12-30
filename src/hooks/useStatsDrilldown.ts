@@ -27,7 +27,7 @@ const EMPTY: StatsData = { completedExams: [], scoreBreakdown: [], excludedCount
 async function fetchExams(userId: string, signal: AbortSignal): Promise<StatsData> {
   const rows = await readStatsPages<SubmissionRow>((from, to) => supabase
     .from('exam_submission_metadata')
-    .select('id, exam_id, total_score, total_marks, submitted_at, status, marking_method, exams!inner(title, subject_id, grade_released)')
+    .select('id, exam_id, total_score, total_marks, submitted_at, status, marking_method, exams!inner(title, subject_id, grade_released, profile_id)')
     .eq('student_id', userId).in('status', SUBMITTED_STATUSES)
     .order('submitted_at', { ascending: false }).order('id').range(from, to).abortSignal(signal), signal);
   const exams = examItems(latestExamSubmissions(rows));
@@ -40,13 +40,13 @@ async function activityRows(userId: string, range: DateInterval, signal: AbortSi
   const taskDate = forStreak ? 'updated_at' : 'date';
   const [exams, practice, tasks] = await Promise.all([
     readStatsPages<SubmissionRow>((from, to) => supabase.from('exam_submission_metadata')
-      .select('id, submitted_at, time_taken_seconds').eq('student_id', userId).in('status', SUBMITTED_STATUSES)
+      .select('id, submitted_at, time_taken_seconds, exams(title,grade_released,subject_id,profile_id)').eq('student_id', userId).in('status', SUBMITTED_STATUSES)
       .gte('submitted_at', start).lte('submitted_at', end).order('id').range(from, to).abortSignal(signal), signal),
     readStatsPages<PracticeRow>((from, to) => supabase.from('practice_set_progress')
-      .select('id, completed_at, time_spent_seconds').eq('user_id', userId).not('completed_at', 'is', null)
+      .select('id, completed_at, time_spent_seconds, practice_question_sets(subject_id,profile_id)').eq('user_id', userId).not('completed_at', 'is', null)
       .gte('completed_at', start).lte('completed_at', end).order('id').range(from, to).abortSignal(signal), signal),
     readStatsPages<TaskRow>((from, to) => supabase.from('revision_tasks')
-      .select('id, date, duration, updated_at, is_completed').eq('user_id', userId).eq('is_completed', true)
+      .select('id, date, duration, updated_at, is_completed, subject, exams(subject_id,profile_id), practice_question_sets(subject_id,profile_id)').eq('user_id', userId).eq('is_completed', true)
       .gte(taskDate, start).lte(taskDate, end)
       .order('id').range(from, to).abortSignal(signal), signal),
   ]);

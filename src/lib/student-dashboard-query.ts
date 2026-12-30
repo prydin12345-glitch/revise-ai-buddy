@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { ExamWithSubmission } from "@/components/dashboard/ExamRowItem";
 import type { Announcement } from "@/components/dashboard/types";
+import { readStatsPages } from "./dashboard-stats-data";
 import { boundedQuery } from "./workspace-query-client";
 
 export interface PracticeSetWithProgress {
@@ -33,10 +34,11 @@ const timeAgo = (dateStr: string): string => {
 export const studentDashboardQuery = (ownerId: string | null, generation = 0) => {
   const options = {
     queryKey: ["student-dashboard", ownerId, generation],
-    staleTime: 60_000,
+    staleTime: 0,
     gcTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     queryFn: async () => {
+      const signal = new AbortController().signal;
       const { data: auth } = await supabase.auth.getUser();
       const uid = auth.user?.id;
       if (!uid || (ownerId && uid !== ownerId)) throw new Error("Your account changed. Reopen Home.");
@@ -52,7 +54,7 @@ export const studentDashboardQuery = (ownerId: string | null, generation = 0) =>
         membershipsRes,
       ] = await Promise.all([
         supabase.from("user_profiles").select("first_name, last_name, display_name").eq("id", uid).maybeSingle(),
-        supabase.from("user_preferences").select("curriculum_region").eq("user_id", uid).maybeSingle(),
+        supabase.from("user_preferences").select("curriculum_region, home_subject_order").eq("user_id", uid).maybeSingle(),
         supabase.from("user_streaks").select("current_streak, last_exam_submitted_at").eq("user_id", uid).maybeSingle(),
         supabase.from("exams").select("*").eq("user_id", uid).order("created_at", { ascending: false }),
         supabase
@@ -61,12 +63,11 @@ export const studentDashboardQuery = (ownerId: string | null, generation = 0) =>
           .in("assignment_type", ["individual", "group", "class", "student", "all_students"])
           .eq("is_active", true)
           .order("created_at", { ascending: false }),
-        supabase
-          .from("practice_question_sets")
-          .select("id, set_name, subject_id, question_count, status")
-          .eq("user_id", uid)
-          .order("created_at", { ascending: false })
-          .limit(10),
+        readStatsPages<PracticeSetWithProgress>((start, end) =>
+          supabase.from("practice_question_sets")
+            .select("id, set_name, subject_id, question_count, status")
+            .eq("user_id", uid).order("created_at", {ascending:false}).order("id")
+            .range(start,end), signal),
         supabase
           .from("group_members")
           .select("group_id, student_groups(id, name, tutor_id, subjects_covered)")
@@ -74,7 +75,7 @@ export const studentDashboardQuery = (ownerId: string | null, generation = 0) =>
           .eq("is_active", true),
       ]);
 
-      const failure = [profileRes, ownExamsRes, assignmentsRes, practiceSetsRes, membershipsRes].find(result => result.error)?.error;
+      const failure = [profileRes, ownExamsRes, assignmentsRes, membershipsRes].find(result => result.error)?.error;
       if (failure) throw failure;
 
       // Hide hard-deleted, archived, or otherwise tombstoned exams from Recent Activity
@@ -97,10 +98,10 @@ export const studentDashboardQuery = (ownerId: string | null, generation = 0) =>
       const examIds = examsData.map((e) => e.id).filter(Boolean);
 
       // Practice sets: hide deleted (defensive filter on id) and tombstoned/archived statuses
-      const practiceSetsRaw = (practiceSetsRes.data || []).filter(
+      const practiceSetsRaw = practiceSetsRes.filter(
         (s: any) => s && s.id && s.status !== "deleted" && s.status !== "archived"
       );
-      const setIds = practiceSetsRaw.map((s) => s.id);
+
 
       const groups = (membershipsRes.data || [])
         .map((m) => (m.student_groups as any) || null)
@@ -109,21 +110,24 @@ export const studentDashboardQuery = (ownerId: string | null, generation = 0) =>
       const tutorIds = Array.from(new Set(groups.map((g) => g.tutor_id).filter(Boolean)));
 
       // ── Batch 2: fan-out lookups, all in one round-trip ───────────────────
-      const [submissionsRes, progressRes, groupMembersRes, tutorsRes, annsRes] = await Promise.all([
+      const [submissionsRes, progressRes, countsRes, groupMembersRes, tutorsRes, annsRes] = await Promise.all([
         examIds.length
           ? supabase
               .from("exam_submission_metadata")
-              .select("id, exam_id, total_score, total_marks, status, marking_method, last_accessed_at")
+              .select("id, exam_id, total_score, total_marks, status, marking_method, last_accessed_at, time_remaining_seconds")
               .in("exam_id", examIds)
               .eq("student_id", uid)
           : Promise.resolve({ data: [] as any[], error: null }),
-        setIds.length
-          ? supabase
-              .from("practice_set_progress")
-              .select("set_id, questions_attempted, completed_at, questions_correct")
-              .in("set_id", setIds)
-              .eq("user_id", uid)
-          : Promise.resolve({ data: [] as any[] }),
+        practiceSetsRaw.length
+          ? readStatsPages<{set_id:string} & NonNullable<PracticeSetWithProgress["progress"]>>((start,end) =>
+              supabase.from("practice_set_progress")
+                .select("set_id, questions_attempted, completed_at, questions_correct")
+                .eq("user_id",uid).order("set_id").range(start,end), signal)
+          : [],
+        examIds.length
+          ? supabase.from("student_exam_progress").select("exam_id, answered_count, question_count")
+              .eq("student_id", uid).in("exam_id", examIds)
+          : { data: [], error: null },
         groupIds.length
           ? supabase.from("group_members").select("group_id").in("group_id", groupIds).eq("is_active", true)
           : Promise.resolve({ data: [] as any[] }),
@@ -141,19 +145,23 @@ export const studentDashboardQuery = (ownerId: string | null, generation = 0) =>
       ]);
 
       if (submissionsRes.error) throw submissionsRes.error;
+      if (countsRes.error) throw countsRes.error;
+      const counts = new Map((countsRes.data ?? []).map(row => [row.exam_id, row] as const));
       const subByExam = new Map<string, any>();
       (submissionsRes.data || []).forEach((s: any) => subByExam.set(s.exam_id, s));
       const allExams: ExamWithSubmission[] = examsData.map((exam) => {
         const submission = subByExam.get(exam.id);
         return {
           ...exam,
+          total_questions_extracted: counts.get(exam.id)?.question_count ?? exam.total_questions_extracted,
+          answered_count: counts.get(exam.id)?.answered_count ?? null,
           submission: submission ? { ...submission, status: submission.status as any } : undefined,
         };
       });
       allExams.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
       const progByset = new Map<string, any>();
-      (progressRes.data || []).forEach((p: any) => progByset.set(p.set_id, p));
+      progressRes.forEach((p: any) => progByset.set(p.set_id, p));
       const practiceSets: PracticeSetWithProgress[] = practiceSetsRaw.map((s) => ({
         ...s,
         progress: progByset.get(s.id) || undefined,
@@ -207,6 +215,7 @@ export const studentDashboardQuery = (ownerId: string | null, generation = 0) =>
       }));
 
       return {
+        savedOrder: prefsRes.data?.home_subject_order,
         userName: full,
         initials,
         program: prefsRes.data?.curriculum_region || "",

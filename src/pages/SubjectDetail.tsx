@@ -1,3 +1,6 @@
+import { useWorkspaceQueryScope } from "@/hooks/use-workspace-query-client";
+import { useQueryClient } from "@tanstack/react-query";
+import { refreshDeletedContentCaches } from "@/lib/library-item-cache";
 import { NamedDeleteDialog } from "@/components/shared/NamedDeleteDialog";
 import { Trash2 } from "lucide-react";
 import { useState, useMemo, useRef } from "react";
@@ -24,6 +27,8 @@ const SubjectDetail = () => {
   const { subjectName: raw } = useParams<{ subjectName: string }>();
   const subjectNameParam = raw ? decodeURIComponent(raw) : "";
   const navigate = useNavigate();
+  const {store, client} = useWorkspaceQueryScope();
+  const app = useQueryClient();
 
   const { subjects, isLoading: subjectsLoading, refetch: refetchSubjects, deleteSubject } = useUserSubjects();
   const [deleteSubjectOpen, setDeleteSubjectOpen] = useState(false);
@@ -299,7 +304,13 @@ const SubjectDetail = () => {
           open={editSubjectOpen}
           onOpenChange={setEditSubjectOpen}
           subject={subject as any}
-          onSaved={() => refetchSubjects()}
+          others={subjects.filter(item => item.id !== subject.id).map(item => ({ name: item.subject_name, colour: item.subject_color }))}
+          onSaved={async renamed => {
+            if (!renamed) return refetchSubjects();
+            await refreshDeletedContentCaches(store, app);
+            await Promise.all([client.invalidateQueries(), app.invalidateQueries()]);
+            navigate("/my-subjects/" + encodeURIComponent(renamed), {replace:true});
+          }}
         />
 
         <ExamProfileModal

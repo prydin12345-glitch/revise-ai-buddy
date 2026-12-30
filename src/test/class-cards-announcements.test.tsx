@@ -11,7 +11,7 @@ describe("class cards and announcements", () => {
     const unknownId = "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb";
     const known = [{ id: "saved-biology", subject_id: biologyId, subject_name: "Biology", subject_color: "#247251" }];
     expect(classSubjectLabels(["Biology", { name: "Chemistry", color: "#7952aa" }], known)).toEqual([
-      { name: "Biology", color: "#247251" }, { name: "Chemistry", color: "#7952aa" },
+      { name: "Biology", color: "#247251" }, { name: "Chemistry" },
     ]);
     expect(classSubjectLabels([biologyId, "Biology", unknownId, null, { name: 42 }], known)).toEqual([{ name: "Biology", color: "#247251" }]);
     expect(classSubjectLabels(null, known)).toEqual([]);

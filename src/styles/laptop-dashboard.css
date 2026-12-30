@@ -1,10 +1,3 @@
-/* Compact mobile hides these shared tablet/laptop widgets. */
-.laptop-home-summary, .laptop-home-context { display: none; }
-.activity-row-status { display: contents; }
-/* The labelled subject buttons provide the keyboard alternative to mouse slices. */
-.subject-statistics :is(.recharts-wrapper, .recharts-pie, .recharts-pie-sector):focus:not(:focus-visible) { outline: none; }
-
-/* Laptop layout only. Card presentation is shared in home-dashboard-components.css. */
 @media screen and (min-width: 1280px) and (pointer: fine) {
   :is(.examly-home-route, .examly-library-route) {
     --background: 210 28.6% 97.3%;
@@ -29,46 +22,5 @@
   :is(.examly-home-route, .examly-library-route) .examly-workspace-sidebar {
     background-color: hsl(var(--sidebar-background));
     border-color: hsl(var(--sidebar-border));
-  }
-  .examly-home-route .student-home-grid {
-    max-width: none;
-    padding: 0;
-    grid-template-columns: minmax(0, 1fr) 304px;
-    grid-template-areas: "welcome secondary" "primary secondary";
-    grid-template-rows: auto 1fr;
-    gap: 24px;
-  }
-  .examly-home-route .student-home-welcome.study-welcome {
-    min-height: 240px;
-    padding: 32px;
-    border-radius: 16px;
-  }
-  .examly-home-route .study-welcome-copy { width: 52%; }
-  .examly-home-route .study-corner { right: 20px; bottom: 8px; width: 40%; max-width: 232px; }
-  .examly-home-route .student-home-primary { gap: 24px; }
-  .laptop-home-empty { display: block; }
-  .examly-home-route .student-home-secondary { position: static; gap: 20px; margin-top: 0; }
-  .examly-home-route .student-home-primary > section,
-  .examly-home-route .student-home-secondary > section {
-    border-radius: 16px;
-    box-shadow: none;
-  }
-  .laptop-home-stat:hover .laptop-home-stat-content,
-  .laptop-home-stat:focus-visible .laptop-home-stat-content { transform: scale(1.06); }
-  .examly-home-route .home-recent-activity .activity-row { display: grid; column-gap: 10px; row-gap: 8px; padding-inline: 0; }
-  .examly-home-route .home-recent-activity .activity-row--exam { grid-template-columns: 8px minmax(0, 1fr); }
-  .examly-home-route .home-recent-activity .activity-row--exam > .activity-item-copy { grid-column: 2; }
-  .examly-home-route .home-recent-activity .activity-row--exam > .activity-row-status { display: flex; grid-column: 2; align-items: center; justify-content: space-between; }
-  .examly-home-route .home-recent-activity .activity-row--quiz { grid-template-columns: 8px 34px minmax(0, 1fr); }
-  .examly-home-route .home-recent-activity .activity-quiz-action { grid-column: 3; justify-self: start; }
-  .examly-home-route .laptop-home-skeleton-create { display: none; }
-  .examly-home-route .laptop-home-skeleton-context { height: 312px; }
-  .examly-home-route .laptop-home-skeleton-announcements { display: block; height: 264px; }
-  .examly-home-route .laptop-home-skeleton-activity { height: 320px; }
-  .examly-home-route .laptop-home-skeleton-recent { height: 520px; }
-  @media (prefers-reduced-motion: reduce) {
-    .laptop-home-stat-content { transition: none; }
-    .laptop-home-stat:hover .laptop-home-stat-content,
-    .laptop-home-stat:focus-visible .laptop-home-stat-content { transform: none; }
   }
 }

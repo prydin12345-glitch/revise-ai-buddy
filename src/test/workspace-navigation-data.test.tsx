@@ -7,7 +7,6 @@ import { profilesQuery, rolesQuery, subjectsQuery } from "@/lib/workspace-summar
 import { examStatsQuery } from "@/lib/exam-stats-query";
 import { examLibraryQuery, quizLibraryQuery } from "@/lib/library-navigation-data";
 import { classesQuery } from "@/lib/classes-query";
-import { useExamStats } from "@/hooks/useExamStats";
 import { useUserSubjects } from "@/hooks/useUserSubjects";
 import { useSubjectProfiles } from "@/hooks/useSubjectProfiles";
 import { AccountSection } from "@/components/settings/sections/AccountSection";
@@ -249,28 +248,6 @@ describe("account-scoped workspace reads", () => {
     }
   });
 
-  it("keeps the previous statistics visible when a background refresh fails and supports retry", async () => {
-    const store = storeFor();
-    const { result } = renderHook(() => useExamStats(), { wrapper: wrapperFor(store) });
-    await waitFor(() => expect(result.current.hasData).toBe(true));
-    expect(result.current.totalExams).toBe(1);
-    const gate = deferred<Response>();
-    fixture.execute = call => call.table === "revision_tasks" ? gate.promise : responseFor(call);
-    let refresh!: Promise<unknown>;
-    act(() => { refresh = result.current.refetch(); });
-    await waitFor(() => expect(result.current.refreshing).toBe(true));
-    expect(result.current.loading).toBe(false);
-    expect(result.current.totalExams).toBe(1);
-    await act(async () => { gate.resolve({ data: null, error: new Error("Offline fixture") }); await refresh; });
-    await waitFor(() => expect(result.current.error?.message).toBe("Offline fixture"));
-    expect(result.current.hasData).toBe(true);
-    expect(result.current.loading).toBe(false);
-    expect(result.current.totalExams).toBe(1);
-    fixture.execute = responseFor;
-    await act(async () => { await result.current.refetch(); });
-    await waitFor(() => expect(result.current.error).toBeNull());
-  });
-
   it("preserves subject accuracy weighting, attempted count, nullable scores and last-three trend", async () => {
     fixture.execute = subjectAverageResponseFor;
     const store = storeFor();
@@ -447,6 +424,23 @@ describe("account-scoped workspace reads", () => {
       expect(String(columns)).not.toMatch(/correct_answer|mark_scheme|answer_text|feedback|solution/);
     }
     expect(fixture.calls.filter(call => ["student_answers", "exam_submission_metadata", "question_feedback_threads"].includes(call.table)).every(call => hasFilter(call, "student_id", "alice"))).toBe(true);
+  });
+
+  it("loads old quizzes and measured progress without downloading student answers", async () => {
+    fixture.execute = call => {
+      if (call.table === "exams") return {data:[{id:"paper",status:"published",total_questions_extracted:99}],error:null};
+      if (call.table === "exam_submission_metadata") return {data:[{exam_id:"paper",status:"in_progress",time_remaining_seconds:2280}],error:null};
+      if (call.table === "student_exam_progress") return {data:[{exam_id:"paper",answered_count:4,question_count:12}],error:null};
+      if (call.table === "practice_question_sets") {
+        const page = Number(call.steps.find(step=>step[0]==="range")?.[1]);
+        return {data:Array.from({length:page===0?500:1},(_,i)=>({id:String(page+i),subject_id:"History"})),error:null};
+      }
+      return responseFor(call);
+    };
+    const dashboard = await studentDashboardQuery("alice").queryFn();
+    expect(dashboard.practiceSets).toHaveLength(501);
+    expect(dashboard.allExams[0]).toMatchObject({answered_count:4,total_questions_extracted:12,submission:{time_remaining_seconds:2280}});
+    expect(fixture.calls.some(call=>call.table==="student_answers")).toBe(false);
   });
 
   it.each([

@@ -1,6 +1,6 @@
 import type { PropsWithChildren } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSubjectProfiles, type ExamProfile } from "@/hooks/useSubjectProfiles";
@@ -357,9 +357,13 @@ describe("useSubjectProfiles save outcomes", () => {
 });
 
 function renderSubject() {
-  render(<MemoryRouter initialEntries={["/subjects/Biology"]}><Routes>
-    <Route path="/subjects/:subjectName" element={<SubjectDetail />} />
-  </Routes></MemoryRouter>);
+  render(
+    <QueryClientProvider client={backend.client!}>
+      <MemoryRouter initialEntries={["/subjects/Biology"]}><Routes>
+        <Route path="/subjects/:subjectName" element={<SubjectDetail />} />
+      </Routes></MemoryRouter>
+    </QueryClientProvider>
+  );
 }
 
 describe("SubjectDetail production save callback", () => {

@@ -12,7 +12,7 @@ interface SubjectRow { id: string; subject_name: string; subject_color: string; 
 interface ProfileRow extends ScoreProfileRow { identity?: unknown; topics?: string[]; exam_board?: string | null; educational_tier?: string | null; assessment_tier?: string | null }
 interface ProgressRow extends QuizProgressRow { time_spent_seconds?: number | null }
 interface PracticeQuestionRow extends QuizQuestionRow { subtopic: string | null }
-interface TaskRow { id: string; subject: string; duration: number | null; date: string; is_completed?: boolean | null }
+interface TaskRow { exams?: {profile_id:string|null}|null; practice_question_sets?: {profile_id:string|null}|null; id: string; subject: string; duration: number | null; date: string; is_completed?: boolean | null }
 interface GoalRow { subject: string; target_percentage: number | null; deadline: string | null }
 interface MasterRow { id: string; topic: string; subject_name: string }
 interface AliasRow { alias: string; canonical_topic: string; subject: string | null }
@@ -20,7 +20,7 @@ interface StreakRow { current_streak: number | null; longest_streak: number | nu
 
 /** Owner-scoped, bounded metadata reads. Assessment text, private keys and answers are never selected. */
 export async function loadSubjectProfileStats(userId: string, signal: AbortSignal, now = new Date()): Promise<SubjectProfileStatsData> {
-  const weekStart = startOfWeek(now, { weekStartsOn: 1 }).toISOString();
+
   const [submissions, progress, savedProfiles, savedSubjects, tasks, goals, streakResult, masterTopics] = await Promise.all([
     readStatsPages<SubmissionRow>((from, to) => supabase.from('exam_submission_metadata')
       .select('id, exam_id, total_score, total_marks, submitted_at, status, marking_method, time_taken_seconds, exams(title, subject_id, grade_released, profile_id, qualification_level, exam_board)')
@@ -31,9 +31,9 @@ export async function loadSubjectProfileStats(userId: string, signal: AbortSigna
     readStatsPages<ProfileRow>((from, to) => supabase.from('subject_exam_profiles')
       .select('id, profile_name, subject_name, exam_board, educational_tier, assessment_tier, topics, identity:profile_template->template->identity').eq('user_id', userId).order('id').range(from, to).abortSignal(signal), signal),
     readStatsPages<SubjectRow>((from, to) => supabase.from('user_subjects')
-      .select('id, subject_name, subject_color, exam_board').eq('user_id', userId).order('id').range(from, to).abortSignal(signal), signal),
-    readStatsPages<TaskRow>((from, to) => supabase.from('revision_tasks').select('id, subject, duration, date, is_completed').eq('user_id', userId)
-      .eq('is_completed', true).gte('date', weekStart).lte('date', now.toISOString()).order('id').range(from, to).abortSignal(signal), signal),
+      .select('id, subject_name, subject_color, exam_board, subject_id, previous_names').eq('user_id', userId).order('id').range(from, to).abortSignal(signal), signal),
+    readStatsPages<TaskRow>((from, to) => supabase.from('revision_tasks').select('id, subject, duration, date, is_completed, exams(profile_id), practice_question_sets(profile_id)').eq('user_id', userId)
+      .eq('is_completed', true).lte('date', now.toISOString()).order('id').range(from, to).abortSignal(signal), signal),
     readStatsPages<GoalRow>((from, to) => supabase.from('revision_goals').select('subject, target_percentage, deadline')
       .eq('user_id', userId).order('id').range(from, to).abortSignal(signal), signal),
     supabase.from('user_streaks').select('current_streak, longest_streak, last_exam_submitted_at').eq('user_id', userId).abortSignal(signal).maybeSingle(),
@@ -183,7 +183,7 @@ export async function loadSubjectProfileStats(userId: string, signal: AbortSigna
     seenStudy.add(`quiz:${row.set_id}`);
     study.push({ source: 'quiz', subject: set.subject_id, profileId: set.profile_id, date: row.completed_at, hours: row.time_spent_seconds / 3600 });
   }
-  for (const row of tasks) if (row.is_completed === true && validStatsDate(row.date, now) && typeof row.duration === 'number' && Number.isFinite(row.duration) && row.duration > 0) study.push({ source: 'revision', subject: row.subject, profileId: null, date: row.date, hours: row.duration / 60 });
+  for (const row of tasks) if (row.is_completed === true && validStatsDate(row.date, now) && typeof row.duration === 'number' && Number.isFinite(row.duration) && row.duration > 0) study.push({ source: 'revision', subject: row.subject, profileId: row.exams?.profile_id ?? row.practice_question_sets?.profile_id ?? null, date: row.date, hours: row.duration / 60 });
   const streak = streakResult.data as StreakRow | null;
   const currentStreak = streak?.last_exam_submitted_at && validStatsDate(streak.last_exam_submitted_at, now) && now.getTime() - Date.parse(streak.last_exam_submitted_at) <= 86_400_000 ? Math.max(0, streak.current_streak || 0) : 0;
   return { subjects, profiles, unavailableExamCount: latestSubmissions.filter(row => !row.exams).length, topicUnavailableExams: exams.filter(exam => unavailable.has(exam.id)).map(exam => ({ examId: exam.id, subject: exam.subject, profileId: exam.profileId })), attempts: scoreData.attempts, pending, topicAnswers, study, wrongQuestions, revisionGoals: goals.filter(row => typeof row.target_percentage === 'number' && Number.isFinite(row.target_percentage) && row.target_percentage >= 0 && row.target_percentage <= 100).map(row => ({ subject: row.subject, targetPercentage: row.target_percentage!, deadline: row.deadline })), currentStreak, longestStreak: Math.max(0, streak?.longest_streak || 0) };

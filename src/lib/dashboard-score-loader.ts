@@ -22,7 +22,7 @@ export async function loadDashboardScores(userId: string, year: string, signal: 
     readStatsPages<ScoreProfileRow>((from, to) => supabase.from('subject_exam_profiles')
       .select('id, profile_name, subject_name').eq('user_id', userId).order('id').range(from, to).abortSignal(signal), signal),
     readStatsPages<{ id: string; subject_name: string }>((from, to) => supabase.from('user_subjects')
-      .select('id, subject_name').eq('user_id', userId).order('id').range(from, to).abortSignal(signal), signal),
+      .select('id, subject_name, subject_id, previous_names').eq('user_id', userId).order('id').range(from, to).abortSignal(signal), signal),
   ]);
   await resolveStatsSubjects(submissions, progress, subjects, profiles, signal);
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -50,8 +50,12 @@ export async function loadDashboardScores(userId: string, year: string, signal: 
 // Older papers and sets store a subject name, others a saved or catalogue ID.
 // Resolve IDs in one bounded read, never by parsing a title or account defaults.
 export async function resolveStatsSubjects(submissions: SubmissionRow[], progress: QuizProgressRow[],
-  subjects: {id: string; subject_name: string}[], profiles: ScoreProfileRow[], signal: AbortSignal) {
+  subjects: {id: string; subject_name: string; subject_id?:string|null; previous_names?:string[]}[], profiles: ScoreProfileRow[], signal: AbortSignal) {
   const names = new Map(subjects.map(subject => [subject.id, subject.subject_name]));
+  for (const subject of subjects) {
+    if (subject.subject_id) names.set(subject.subject_id,subject.subject_name);
+    for (const previous of subject.previous_names ?? []) names.set(previous,subject.subject_name);
+  }
   const profileNames = new Map(profiles.map(profile => [profile.id, profile.subject_name]));
   const parents = [...submissions.map(s => s.exams), ...progress.map(p => p.practice_question_sets)];
   const isId = (value: string) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);

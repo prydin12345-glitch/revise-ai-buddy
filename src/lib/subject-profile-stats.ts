@@ -140,7 +140,7 @@ export function selectSubjectProfileStats(data: SubjectProfileStatsData, scope: 
     if (!belongs(row.subject) || !validStatsDate(row.date, now) || !Number.isFinite(row.hours) || row.hours <= 0) continue;
     const day = dayMap.get(format(parseISO(row.date), 'yyyy-MM-dd'));
     if (!day) continue;
-    if (row.source === 'revision') { unassignedStudyHours += row.hours; continue; }
+    if (row.source === 'revision' && !row.profileId) { unassignedStudyHours += row.hours; continue; }
     if (!matches(row)) continue;
     const key = statsProfileKey(row.profileId);
     if (!(key in day.hoursByProfile)) continue;

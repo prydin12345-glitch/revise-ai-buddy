@@ -18,7 +18,8 @@ import { classifySubjectName } from "@/hooks/useSubjectCategory";
 import { ColourSwatchPicker } from "./ColourSwatchPicker";
 import { ColourConflictModal } from "./ColourConflictModal";
 import { SuggestedTopicsModal } from "./SuggestedTopicsModal";
-import { PRESET_COLOURS, getNextAvailableColour, isSpecialisedSubject } from "@/lib/subject-colours";
+import { nextWheelPoint, TOO_CLOSE, wheelDistance, wheelHex, wheelPointFor } from "@/lib/setup-colours";
+import { PRESET_COLOURS, isSpecialisedSubject } from "@/lib/subject-colours";
 import { useSubjectProfiles } from "@/hooks/useSubjectProfiles";
 import { useUserPreferences } from "@/hooks/useUserPreferences";
 import { getRegionBoards } from "@/lib/board-level-mapping";
@@ -76,7 +77,7 @@ export const AddSubjectModal = ({
   const [showCustom, setShowCustom] = useState(false);
   const [loading, setLoading] = useState(false);
   const [selectedColour, setSelectedColour] = useState(
-    getNextAvailableColour(existingColours)
+    wheelHex(nextWheelPoint(existingColours.map(wheelPointFor)))
   );
   const [examBoard, setExamBoard] = useState<string>("");
   const [gradeGoal, setGradeGoal] = useState<SubjectGradeGoal>({});
@@ -109,7 +110,7 @@ export const AddSubjectModal = ({
       setConfirmed(false);
       setGradeGoal({});
       setGoalEnabled(false);
-      setSelectedColour(getNextAvailableColour(existingColours));
+      setSelectedColour(wheelHex(nextWheelPoint(existingColours.map(wheelPointFor))));
       // Seed exam board from the most common board among existing subjects,
       // falling back to empty. The global preferred_exam_board is no longer
       // used as a seed since the per-subject list is the source of truth.
@@ -164,7 +165,9 @@ export const AddSubjectModal = ({
     setConfirmed(true);
   };
 
+  const clash = existingColours.some(other => wheelDistance(wheelPointFor(other), wheelPointFor(selectedColour)) < TOO_CLOSE);
   const handleAdd = async () => {
+    if (clash) return;
     setLoading(true);
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -457,6 +460,7 @@ export const AddSubjectModal = ({
             </details>
           )}
 
+          {clash && <p role="alert">Choose a colour further from your other subjects.</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
@@ -464,7 +468,7 @@ export const AddSubjectModal = ({
             <Button
               onClick={handleAdd}
               disabled={
-                loading ||
+                loading || clash ||
                 (!showCustom && !selectedSubject) ||
                 (showCustom && !customName.trim())
               }
