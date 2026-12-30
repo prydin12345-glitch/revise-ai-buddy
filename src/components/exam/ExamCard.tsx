@@ -54,7 +54,8 @@ export const ExamCard = ({
   const levelLabel = exam.qualification_level
     ? LEVEL_DISPLAY_NAMES[exam.qualification_level] ?? exam.qualification_level
     : null;
-  const finished = waiting || progress.examState === "completed", underWay = !waiting && progress.examState === "in-progress" && !progress.markingStep;
+  const finished = waiting || progress.examState === "completed";
+  const underWay = !waiting && progress.examState === "in-progress" && !progress.markingStep;
   const topics = exam.exam_topics.map(topic => topic.topic_name).filter(Boolean).slice(0, 4).join(", ");
   const questions = progress.totalQuestions > 0 ? `${progress.totalQuestions} questions` : null;
   const marks = progress.totalMarks ? `${progress.totalMarks} marks` : null;
@@ -67,8 +68,9 @@ export const ExamCard = ({
       title={exam.title || "Untitled exam"}
       summary={topics || [boardLabel, savedPaper ? "A Level Biology B · 9BI0/01" : levelLabel].filter(Boolean).join(", ")}
       facts={[marks, time ?? questions].filter((fact): fact is string => !!fact)}
-      state={isArchived ? "Archived" : exam.status !== "published" ? "Not ready" : progress.markingStep ? markingStepLabel(progress.markingStep)
-        : finished ? (waiting ? "Being marked" : "Completed") : underWay ? (progress.totalQuestions > 0 ? `${progress.questionsCompleted} of ${progress.totalQuestions}` : "In progress") : "Not started"}
+      state={isArchived ? "Archived" : exam.status !== "published" ? "Not ready"
+        : waiting ? "Being marked" : progress.markingStep ? markingStepLabel(progress.markingStep)
+        : finished ? "Completed" : underWay ? (progress.totalQuestions > 0 ? `${progress.questionsCompleted} of ${progress.totalQuestions}` : "In progress") : "Not started"}
       date={paperDate((waiting ? undefined : score?.date) ?? (finished && progress.lastAccessed !== "Never" ? progress.lastAccessed : exam.created_at))}
       score={isArchived || waiting ? undefined : score}
       progress={underWay && !isArchived ? { done: progress.questionsCompleted, total: progress.totalQuestions } : undefined}

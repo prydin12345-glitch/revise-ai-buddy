@@ -68,6 +68,12 @@ describe('paper fronts', () => {
     expect(screen.queryByText('4 of 20')).toBeNull();
     expect(screen.queryByText('50%')).toBeNull();
   });
+  it('keeps an in-flight self-to-AI review on the review route', () => {
+    open(<ExamCard exam={exam} progress={{...progress, submissionStatus:'marking', markingStep:'upgrading'}} subjectColor="#246746" waiting />);
+    expect(screen.getByText('Being marked')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Biological diversity' }));
+    expect(screen.getByLabelText('path')).toHaveTextContent('/exam/exam-1/review');
+  });
   it('keeps star, archive and delete in one menu, apart from opening the paper', () => {
     const onDelete = vi.fn(), onArchive = vi.fn();
     open(<ExamCard exam={exam} progress={{ ...progress, examState: 'not-started', timeRemaining: 'No timer' }} subjectColor="#246746" favourite={favourite} actions={{ pending: false, onDelete, onArchive }} />);
