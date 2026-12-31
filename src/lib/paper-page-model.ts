@@ -40,20 +40,28 @@ export function timeLeft(label: string): string {
 
 const scoreWords = (score: PaperScore, finished: string) => ({ headline: `${tidy(score.earned)} of ${tidy(score.total)} marks`, note: paperWhen('Finished', score.date) || finished, score });
 
-export interface ExamPageInput {
+interface PaperInputs {
+  owned: boolean;
+  totalMarks?: number | null;
+}
+
+export interface ExamPageInput extends PaperInputs {
+  submissionStatus?: string | null;
   status: string; createdAt: string;
   state: ExamState; markingStep?: MarkingStep;
   questions: number; answered: number;
   timed: boolean; minutes: number; timeLabel: string; lastOpened: string;
   choices: CoverChoices;
   score?: PaperScore;
-  /** Handed in, with no released mark yet. */ waiting: boolean;
+  /** The submission reports active marking. */ waiting: boolean;
 }
 
 export function examPageWords(exam: ExamPageInput): PaperPageWords {
   const { choices, markingStep, score } = exam;
   const layout = choices === 'unverified' ? null : choices;
-  const marks = layout?.marks ?? score?.total;
+  // Never sum all printed alternatives when the choice plan cannot be verified.
+  const marks = layout?.marks ?? score?.total ?? (!choices ? exam.totalMarks : null);
+  const failed = exam.submissionStatus === 'marking_failed';
   const waiting = exam.waiting && !markingStep;
   const facts: PaperFact[] = [
     ...(layout ? [{ value: `${layout.required} of ${layout.offered}`, label: 'questions' }]
@@ -62,7 +70,7 @@ export function examPageWords(exam: ExamPageInput): PaperPageWords {
     ...(!exam.timed ? [{ value: 'No', label: 'time limit' }]
       : exam.minutes ? [{ value: String(exam.minutes), label: exam.minutes === 1 ? 'minute' : 'minutes' }] : []),
   ];
-  const open = !waiting && !markingStep && (exam.state === 'not-started' || exam.state === 'in-progress');
+  const open = !failed && !waiting && !markingStep && (exam.state === 'not-started' || exam.state === 'in-progress');
   const words: PaperPageWords = {
     facts,
     rulesTitle: exam.state === 'not-started' ? 'Before you start' : 'Instructions',
@@ -72,12 +80,13 @@ export function examPageWords(exam: ExamPageInput): PaperPageWords {
       { text: 'Show your working, as it can earn marks.' },
       ...(exam.timed && exam.minutes ? [{ text: `You have ${spokenMinutes(exam.minutes)}.` }] : []),
     ],
-    headline: 'Not started', note: paperWhen('Made', exam.createdAt), action: 'Start exam',
+    headline: 'Not started', note: paperWhen(exam.owned ? 'Made' : 'Set', exam.createdAt), action: 'Start exam',
   };
 
   if (markingStep) return { ...words, headline: 'Handed in', note: 'Your answers are locked.', action: markingStepLabel(markingStep) };
   if (exam.status !== 'published') return { ...words, action: null,
     ...(exam.status === 'archived' ? { headline: 'In your archive', note: 'Restore it from the library to use it.' } : { headline: 'Not ready yet', note: 'This exam is still being made.' }) };
+  if (failed) return { ...words, headline: 'Marking stopped', note: 'Your answers are saved.', action: 'Try again' };
   if (waiting) return { ...words, headline: 'Being marked', note: 'Your answers are saved.', action: exam.state === 'in-progress' ? 'Check marking' : 'See your answers' };
   if (exam.state === 'completed' || exam.state === 'graded') return { ...words, action: score ? 'See results' : 'See your answers',
     ...(score ? scoreWords(score, '') : { headline: 'Finished', note: paperWhen('Last opened', exam.lastOpened) }) };
@@ -91,7 +100,7 @@ export function examPageWords(exam: ExamPageInput): PaperPageWords {
   return words;
 }
 
-export interface QuizPageInput {
+export interface QuizPageInput extends PaperInputs {
   createdAt: string; state: 'not-started' | 'in-progress' | 'completed';
   questions: number; answered: number; difficulty: string;
   completedAt: string | null; secondsSpent: number; lastOpened: string;
@@ -99,15 +108,19 @@ export interface QuizPageInput {
 }
 
 export function quizPageWords(quiz: QuizPageInput): PaperPageWords {
+  const marks = quiz.score?.total ?? quiz.totalMarks;
   const { score } = quiz, difficulty = quiz.difficulty.replace(/_/g, ' ');
   const words: PaperPageWords = {
     facts: [
-      ...(quiz.questions ? [{ value: String(quiz.questions), label: quiz.questions === 1 ? 'question' : 'questions' }, { value: `About ${quiz.questions * 2}`, label: 'minutes' }] : []),
+      ...(quiz.questions ? [{ value: String(quiz.questions), label: quiz.questions === 1 ? 'question' : 'questions' }] : []),
+      // Keep the three existing columns. Use the rough duration only when marks are unavailable.
+      ...(marks ? [{ value: String(tidy(marks)), label: marks === 1 ? 'mark' : 'marks' }]
+        : quiz.questions ? [{ value: `About ${quiz.questions * 2}`, label: 'minutes' }] : []),
       { value: difficulty.charAt(0).toUpperCase() + difficulty.slice(1), label: 'difficulty' },
     ],
     rulesTitle: quiz.state === 'not-started' ? 'Before you start' : 'Instructions',
     rules: quiz.state === 'completed' ? [] : [{ text: 'You get feedback on your answers.' }, { text: 'There is no time limit.' }, { text: 'You can do it again whenever you like.' }],
-    headline: 'Not started', note: paperWhen('Made', quiz.createdAt), action: 'Start quiz',
+    headline: 'Not started', note: paperWhen(quiz.owned ? 'Made' : 'Set', quiz.createdAt), action: 'Start quiz',
   };
   if (quiz.state === 'completed') return { ...words, action: 'See your answers',
     ...(score ? scoreWords(score, paperWhen('Finished', quiz.completedAt)) : { headline: 'Finished', note: paperWhen('Finished', quiz.completedAt).replace(/^Finished (.)/, (_, first: string) => first.toUpperCase()) }) };

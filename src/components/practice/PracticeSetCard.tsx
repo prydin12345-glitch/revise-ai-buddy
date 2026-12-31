@@ -1,6 +1,7 @@
 import { LibraryPaperCard, type FavouriteProps, type LibraryCardActions } from "@/components/shared/LibraryPaperCard";
 import { paperDate, type PaperScore } from "@/lib/paper-library-model";
-import { useNavigate } from "react-router-dom";
+import { paperOrigin } from "@/lib/paper-folder-navigation";
+import { useLocation, useNavigate } from "react-router-dom";
 import { getBoardDisplayName } from "@/lib/board-scrubber";
 import { LEVEL_DISPLAY_NAMES } from "@/lib/board-level-mapping";
 
@@ -39,6 +40,7 @@ interface PracticeSetCardProps {
 
 export const PracticeSetCard = ({ set, progress, subjectColor, subjectName, favourite, actions, totalMarks, score }: PracticeSetCardProps) => {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const isCompleted = !!progress.completed_at, isArchived = set.status === "archived";
   const underWay = !isCompleted && progress.questions_attempted > 0;
@@ -63,7 +65,7 @@ export const PracticeSetCard = ({ set, progress, subjectColor, subjectName, favo
       favourite={favourite}
       archived={isArchived}
       actions={actions}
-      onOpen={() => { if (!isArchived) navigate(`/quizzes/${set.id}/cover`); }}
+      onOpen={() => { if (!isArchived) navigate(`/quizzes/${set.id}/cover`, { state: paperOrigin("quiz", location) }); }}
     />
   );
 };

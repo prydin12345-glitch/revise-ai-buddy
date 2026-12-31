@@ -6,8 +6,8 @@ import { examPageWords, paperWhen, quizPageWords, spokenMinutes, timeLeft, type 
 
 const now = new Date();
 const daysAgo = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - days, 12).toISOString();
-const exam: ExamPageInput = { status: 'published', createdAt: daysAgo(1), state: 'not-started', questions: 12, answered: 0, timed: true, minutes: 90, timeLabel: '1hr 30min', lastOpened: 'Never', choices: null, waiting: false };
-const quiz: QuizPageInput = { createdAt: daysAgo(0), state: 'not-started', questions: 10, answered: 0, difficulty: 'medium', completedAt: null, secondsSpent: 0, lastOpened: 'Never' };
+const exam: ExamPageInput = { owned: true, status: 'published', createdAt: daysAgo(1), state: 'not-started', questions: 12, answered: 0, timed: true, minutes: 90, timeLabel: '1hr 30min', lastOpened: 'Never', choices: null, waiting: false };
+const quiz: QuizPageInput = { owned: true, createdAt: daysAgo(0), state: 'not-started', questions: 10, answered: 0, difficulty: 'medium', completedAt: null, secondsSpent: 0, lastOpened: 'Never' };
 const score = { percent: 70, earned: 56, total: 80, date: daysAgo(6) };
 const choices = { sections: [{ id: 'a', title: 'Section A', instruction: 'Answer one question from Q1–Q2', required: 1, marks: 40 }], offered: 2, marks: 40, required: 1 };
 const says = ({ headline, note, action }: ReturnType<typeof examPageWords>) => [headline, note, action];
@@ -61,7 +61,7 @@ it('says what to do with each quiz', () => {
 
 describe('paper page', () => {
   const actions = { onBack: vi.fn(), onStart: vi.fn(), onStar: vi.fn(), onPdf: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() };
-  const paper: NonNullable<PaperPageProps['paper']> = { title: 'Biological diversity', subject: 'Biology', colour: '#246746', art: null, level: ['A-Level', 'OCR style'], topics: ['Biodiversity'], starred: false, words: examPageWords(exam) };
+  const paper: NonNullable<PaperPageProps['paper']> = { owned: true, title: 'Biological diversity', subject: 'Biology', colour: '#246746', art: null, level: ['A-Level', 'OCR style'], topics: ['Biodiversity'], starred: false, words: examPageWords(exam) };
   const show = (change: Partial<typeof paper> | null = {}) => render(<PaperPage backLabel="Practice library" {...actions} paper={change && { ...paper, ...change }} />);
   beforeEach(() => vi.useRealTimers());
   afterEach(() => { cleanup(); vi.clearAllMocks(); });

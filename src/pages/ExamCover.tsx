@@ -2,7 +2,9 @@ import { getExamButtonConfig, getExamState, getMarkingStep, type ExamState, type
 import { useLibraryItemActions } from "@/hooks/use-library-item-actions";
 import { LibraryDeleteDialog } from "@/components/shared/LibraryDeleteDialog";
 import {edexcelBiologyBPaperLabel} from '@/lib/biology-paper-display';
-import { hasAppHistory } from "@/lib/workspace-navigation";
+import { usePaperCover } from "@/hooks/use-paper-cover";
+import { loadLibraryQuestionMetadata } from "@/lib/library-question-metadata";
+import { sumLibraryMarks } from "@/lib/library-item-cache";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
@@ -54,7 +56,8 @@ interface Exam {
 interface ExamCoverProgress {
   totalQuestions: number;
   questionsCompleted: number;
-  percentComplete: number;
+  totalMarks: number | null;
+  submissionStatus?: string | null;
   timerEnabled: boolean;
   durationMinutes: number;
   timeRemainingLabel: string;
@@ -75,14 +78,18 @@ const ExamCover = () => {
   const [progress, setProgress] = useState<ExamCoverProgress>({
     totalQuestions: 0,
     questionsCompleted: 0,
-    percentComplete: 0,
+    totalMarks: null,
     timerEnabled: false,
     durationMinutes: 0,
     timeRemainingLabel: "No timer",
     lastAccessed: "Never",
     examState: "not-started",
   });
-  const [isFavourite, setIsFavourite] = useState(false);
+  // The same folder rules as the library, so the paper keeps its subject's name and colour.
+  const folder = exam && !subjectsLoading ? paperFolders([{ id: exam.id, subject: exam.subject_id, title: exam.title, stage: "todo" }], subjects, false).find(item => item.papers.length) : undefined;
+  const cover = usePaperCover("exam", exam, folder?.name);
+  const { setStars } = cover;
+  const [starUnavailable, setStarUnavailable] = useState(false);
 
   // Dialog state
   const [editOpen, setEditOpen] = useState(false);
@@ -107,18 +114,18 @@ const ExamCover = () => {
 
         const [
           { data: examData, error: examErr },
-          { data: questions },
+          questions,
           { data: timer },
           { data: submission, error: submissionError },
           { data: answers },
-          { data: fav },
+          { data: fav, error: favouriteError },
         ] = await Promise.all([
           supabase
             .from("exams")
             .select("*, exam_topics(topic_name)")
             .eq("id", examId)
             .maybeSingle(),
-          supabase.from("exam_question_metadata").select("id").eq("exam_id", examId),
+          loadLibraryQuestionMetadata("exam", [examId]).catch(() => []),
           supabase
             .from("exam_timer")
             .select("enabled, duration_minutes")
@@ -144,6 +151,8 @@ const ExamCover = () => {
         ]);
 
         if (cancelled) return;
+        setStarUnavailable(!!favouriteError);
+        if (favouriteError) toast({ title: "Couldn’t load your star", description: "Refresh to try again.", variant: "destructive" });
         if (examErr) throw examErr;
         if (submissionError) throw submissionError;
         if (!examData) {
@@ -153,7 +162,7 @@ const ExamCover = () => {
         }
 
         setExam(examData as Exam);
-        setIsFavourite(!!fav);
+        setStars(new Set(fav ? [examId] : []));
         setEditForm({
           title: examData.title,
           subject_id: examData.subject_id,
@@ -162,9 +171,6 @@ const ExamCover = () => {
 
         const totalQuestions = questions?.length ?? 0;
         const questionsCompleted = answers?.length ?? 0;
-        const percentComplete =
-          totalQuestions > 0 ? (questionsCompleted / totalQuestions) * 100 : 0;
-
         const markingStep = getMarkingStep(submission);
         const state = examData.status === 'published'
           ? getExamState({ status: submission?.status ?? null, marking_method: submission?.marking_method, hasAnswers: questionsCompleted > 0 })
@@ -183,17 +189,13 @@ const ExamCover = () => {
           timeRemainingLabel = hours > 0 ? `${hours}hr ${minutes}min` : `${minutes}min`;
         }
 
-        let lastAccessed = "Never";
-        if (submission?.last_accessed_at) {
-          lastAccessed = new Date(submission.last_accessed_at).toLocaleDateString("en-GB");
-        } else if (submission?.exam_started_at) {
-          lastAccessed = new Date(submission.exam_started_at).toLocaleDateString("en-GB");
-        }
+        const lastAccessed = submission?.last_accessed_at || submission?.exam_started_at || "Never";
 
         setProgress({
           totalQuestions,
           questionsCompleted,
-          percentComplete,
+          totalMarks: sumLibraryMarks(questions),
+          submissionStatus: submission?.status,
           timerEnabled: !!timer?.enabled,
           durationMinutes: timer?.duration_minutes ?? 0,
           timeRemainingLabel,
@@ -211,58 +213,25 @@ const ExamCover = () => {
     return () => {
       cancelled = true;
     };
-  }, [examId, navigate]);
-
-  const goBack = () => {
-    if (hasAppHistory()) navigate(-1);
-    else navigate("/my-exams");
-  };
+  }, [examId, navigate, setStars]);
 
   const action = getExamButtonConfig(exam?.id ?? '', progress.examState, progress.markingStep);
   const continueRoute = () => {
     if (exam) navigate(progress.examState === 'not-started' ? `/exam/${exam.id}/preview` : action.url);
   };
 
-  const handleToggleFavourite = async () => {
-    if (!exam) return;
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) return;
-      if (isFavourite) {
-        await supabase
-          .from("favourite_exams")
-          .delete()
-          .eq("user_id", user.id)
-          .eq("exam_id", exam.id);
-        setIsFavourite(false);
-      } else {
-        await supabase
-          .from("favourite_exams")
-          .insert({ user_id: user.id, exam_id: exam.id });
-        setIsFavourite(true);
-      }
-    } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
-    }
-  };
-
   const handleSaveEdit = async () => {
-    if (!exam) return;
+    if (!exam || !cover.owned || !cover.ownerId) return;
     try {
-      const { error } = await supabase
-        .from("exams")
-        .update({
-          title: editForm.title,
-          subject_id: editForm.subject_id,
-          created_at: editForm.created_at || exam.created_at,
-        })
-        .eq("id", exam.id);
+      const changes = { ...editForm, created_at: editForm.created_at || exam.created_at };
+      const { data, error } = await supabase.from("exams").update(changes)
+        .eq("id", exam.id).eq("user_id", cover.ownerId).select("id").single();
       if (error) throw error;
+      if (data?.id !== exam.id) throw new Error("This paper could not be updated.");
+      setExam({ ...exam, ...changes });
+      await cover.edited(changes);
       toast({ title: "Success", description: "Exam updated successfully" });
       setEditOpen(false);
-      setExam({ ...exam, ...editForm, created_at: editForm.created_at || exam.created_at });
     } catch (err: any) {
       toast({ title: "Update failed", description: err.message, variant: "destructive" });
     }
@@ -273,42 +242,42 @@ const ExamCover = () => {
     await generateStudentPDF({ contentType: "exam", contentId: exam.id });
   };
 
-  // The same folder rules as the library, so the paper keeps its subject's name and colour.
-  const folder = exam && !subjectsLoading ? paperFolders([{ id: exam.id, subject: exam.subject_id, title: exam.title, stage: "todo" }], subjects, false).find(item => item.papers.length) : undefined;
-  const { scores, waiting } = libraryScores(stats, "exam");
+  const { scores } = libraryScores(stats, "exam");
 
   return (
     <DashboardLayout>
       <PaperPage
-        paper={loading || !exam || !folder ? null : {
+        paper={loading || !exam || exam.id !== examId || !folder ? null : {
           title: exam.title || "Untitled exam",
           subject: folder.name, colour: folder.colour, art: folder.art,
           level: [exam.qualification_level && (LEVEL_DISPLAY_NAMES[exam.qualification_level] ?? exam.qualification_level), exam.exam_board && `${getBoardDisplayName(exam.exam_board)} style`].filter((text): text is string => !!text),
           paperLabel: edexcelBiologyBPaperLabel(exam.generation_context),
           topics: exam.exam_topics.map((t) => t.topic_name),
-          starred: isFavourite,
+          owned: cover.owned, starred: cover.starred, starPending: starUnavailable || cover.starPending,
           words: examPageWords({
-            status: exam.status, createdAt: exam.created_at,
+            status: exam.status, createdAt: exam.created_at, owned: cover.owned,
+            totalMarks: progress.totalMarks, submissionStatus: progress.submissionStatus,
             state: progress.examState, markingStep: progress.markingStep,
             questions: progress.totalQuestions, answered: progress.questionsCompleted,
             timed: progress.timerEnabled, minutes: progress.durationMinutes, timeLabel: progress.timeRemainingLabel, lastOpened: progress.lastAccessed,
             choices: coverChoices(exam.generation_context?.profile_template),
-            score: scores.get(exam.id), waiting: waiting.has(exam.id),
+            score: progress.examState === "completed" ? scores.get(exam.id) : undefined,
+            waiting: progress.submissionStatus === "marking",
           }),
         }}
         backLabel="Practice library"
-        onBack={goBack}
+        onBack={cover.back}
         onStart={continueRoute}
-        onStar={handleToggleFavourite}
-        onPdf={() => setPdfOpen(true)}
-        onEdit={() => setEditOpen(true)}
-        onDelete={() => { if (exam) itemActions.requestDelete(exam); }}
+        onStar={cover.toggleStar}
+        onPdf={button => { cover.remember(button); setPdfOpen(true); }}
+        onEdit={button => { if (cover.owned) { cover.remember(button); setEditOpen(true); } }}
+        onDelete={() => { if (cover.owned && exam) itemActions.requestDelete(exam); }}
       />
 
       {!loading && exam && <>
         {/* Edit dialog */}
-        <Dialog open={editOpen} onOpenChange={setEditOpen}>
-          <DialogContent>
+        <Dialog open={cover.owned && editOpen} onOpenChange={setEditOpen}>
+          <DialogContent onCloseAutoFocus={cover.restoreFocus}>
             <DialogHeader>
               <DialogTitle>Edit Exam</DialogTitle>
               <DialogDescription>Update the exam details below</DialogDescription>
@@ -370,12 +339,13 @@ const ExamCover = () => {
         </Dialog>
 
         {/* Delete dialog */}
-        <LibraryDeleteDialog title={itemActions.deleteItem?.title} pending={!!itemActions.deleteItem && itemActions.pending.has(itemActions.deleteItem.id)} error={itemActions.deleteError} onCancel={itemActions.closeDelete} onConfirm={() => { void itemActions.confirmDelete().then(deleted => { if (deleted) navigate("/my-exams"); }); }} />
+        <LibraryDeleteDialog title={itemActions.deleteItem?.title} pending={!!itemActions.deleteItem && itemActions.pending.has(itemActions.deleteItem.id)} error={itemActions.deleteError} onCancel={itemActions.closeDelete} onConfirm={() => { void itemActions.confirmDelete().then(deleted => { if (deleted) cover.back(); }); }} />
 
         {/* PDF download */}
         <StudentPDFDownloadModal
           open={pdfOpen}
           onOpenChange={setPdfOpen}
+          onCloseAutoFocus={cover.restoreFocus}
           contentType="exam"
           contentId={exam.id}
           contentTitle={exam.title}

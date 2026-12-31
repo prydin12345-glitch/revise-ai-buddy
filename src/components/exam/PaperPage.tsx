@@ -16,10 +16,12 @@ export interface PaperPageProps {
     /** The exact paper it follows, when there is one. */ paperLabel?: string | null;
     topics: string[];
     words: PaperPageWords;
+    owned: boolean;
     starred: boolean;
+    starPending?: boolean;
   } | null;
   /** The page's own name for its library, until the subject is known. */ backLabel: string;
-  onBack: () => void; onStart: () => void; onStar: () => void; onPdf: () => void; onEdit: () => void; onDelete: () => void;
+  onBack: () => void; onStart: () => void; onStar: () => void; onPdf: (button: HTMLButtonElement) => void; onEdit: (button: HTMLButtonElement) => void; onDelete: () => void;
 }
 
 const MOST_TOPICS = 6;
@@ -84,10 +86,10 @@ export function PaperPage({ paper, backLabel, onBack, onStart, onStar, onPdf, on
             </div>
             {words.action && <div className="pp-dock"><button type="button" className="pp-go" onClick={onStart}>{words.action}</button></div>}
             <div className="pp-acts" role="group" aria-label="More for this paper">
-              <button type="button" aria-pressed={paper.starred} aria-label="Star" onClick={onStar}><Star aria-hidden="true" /><span>{paper.starred ? 'Starred' : 'Star'}</span></button>
-              <button type="button" onClick={onPdf}><Download aria-hidden="true" /><span>PDF</span></button>
-              <button type="button" onClick={onEdit}><PencilLine aria-hidden="true" /><span>Edit</span></button>
-              <button type="button" onClick={onDelete}><Trash2 aria-hidden="true" /><span>Delete</span></button>
+              <button type="button" disabled={paper.starPending} aria-pressed={paper.starred} aria-label="Star" onClick={onStar}><Star aria-hidden="true" /><span>{paper.starred ? 'Starred' : 'Star'}</span></button>
+              <button type="button" onClick={event => onPdf(event.currentTarget)}><Download aria-hidden="true" /><span>PDF</span></button>
+              {paper.owned && <button type="button" onClick={event => onEdit(event.currentTarget)}><PencilLine aria-hidden="true" /><span>Edit</span></button>}
+              {paper.owned && <button type="button" onClick={onDelete}><Trash2 aria-hidden="true" /><span>Delete</span></button>}
             </div>
           </div>}
         </div>
