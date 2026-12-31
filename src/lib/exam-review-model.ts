@@ -32,7 +32,7 @@ export interface Answer {
   /** Set by the student while sitting the exam. */ is_flagged?: boolean | null;
   table_answers?: Record<string, any>;
   markingData?: any;
-  /** Marks for each mark scheme point. Not saved yet: see docs/exam-review.md. */ mark_points?: unknown;
+  /** Marks for each mark scheme point. Present only for validated, released allocations. */ mark_points?: unknown;
 }
 
 export interface Submission {

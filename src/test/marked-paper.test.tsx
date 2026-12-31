@@ -1,13 +1,16 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ReviewAnswer } from '@/components/review/ReviewAnswer';
+import { TableGridQuestion, parseMarkdownToTableGrid } from '@/components/exam/TableGridQuestion';
 import { ReportButton } from '@/components/review/ReviewBoxes';
 import { lostTopics, questionLabel, reviewItems, type Answer, type Question } from '@/lib/exam-review-model';
 import { markPoints, splitMarkScheme } from '@/lib/mark-scheme-points';
 import ExamReview from '@/pages/ExamReview';
 
-const state = vi.hoisted(() => ({ data: {} as any, narrow: false, asked: [] as any[] }));
+const state = vi.hoisted(() => ({ rpc:vi.fn(), data: {} as any, narrow: false, asked: [] as any[] }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
+  rpc:state.rpc,
   functions: { invoke: async (name: string, { body }: any) => {
     if (name === 'get-exam-questions') return { data: state.data, error: null };
     state.asked.push([name, body]);
@@ -15,6 +18,7 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: {
   } },
   from: () => ({ select() { return this; }, eq() { return this; }, single: async () => ({ data: { title: 'Paper 2', subject_id: 'Biology' } }) }),
 } }));
+vi.mock('@/hooks/use-workspace-session',()=>({useWorkspaceSession:()=>({ownerId:'pupil'})}));
 vi.mock('@/hooks/useUserSubjects', () => ({ useUserSubjects: () => ({ subjects: [], isLoading: false }) }));
 vi.mock('@/hooks/useCreditSummary', () => ({ useCreditActionId: () => ({ start: async () => 'action-1', complete: async () => {} }) }));
 vi.mock('@/components/CreditQuote', () => ({ CreditQuote: () => <p>Credits</p> }));
@@ -165,4 +169,50 @@ it('reports a mark, then changes or undoes it', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Undo report' }));
   expect(undo).toHaveBeenCalledWith('q');
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('colours the same exam tick as the server and preserves zero-based practice keys',()=>{
+  const text='Tick once.\n| Item | True | False |\n| row | | |';
+  const q=question('1',1,{question_text:text,question_type:'table_grid',correct_answer:JSON.stringify({correctAnswers:{row:[1]}})});
+  const a=answer('1',1,{answer_text:JSON.stringify({_type:'table_grid',answers:{row:[1]}})});
+  const {container,rerender}=render(<ReviewAnswer question={q} answer={a} showKey/>);
+  const cells=()=>Array.from(container.querySelectorAll('tbody td')).slice(-2);
+  expect(cells()[0].querySelector('.bg-green-100')).toBeTruthy();
+  expect(container.querySelector('tbody .bg-red-100,tbody .bg-amber-100')).toBeNull();
+  rerender(<ReviewAnswer question={q} showKey answer={{...a,answer_text:JSON.stringify({_type:'table_grid',version:2,cells:{row:{2:true}}})}}/>);
+  expect(cells()[0].querySelector('.bg-amber-100')).toBeTruthy();
+  expect(cells()[1].querySelector('.bg-red-100')).toBeTruthy();
+  rerender(<TableGridQuestion questionId="practice" tableData={parseMarkdownToTableGrid(text)!}
+    answers={{row:[1]}} correctAnswers={{row:[0]}} onAnswerChange={()=>{}} readOnly showCorrectAnswers/>);
+  expect(cells()[0].querySelector('.bg-green-100')).toBeTruthy();
+});
+
+it('saves only explicit reports, keeps warnings independent, and dispatches once on leaving',async()=>{
+  state.data.markReviewVersion='grade';
+  state.data.existingAnswers[0].feedback='Review advised. The mark scheme may be inconsistent.';
+  const writes: any[]=[];
+  state.rpc.mockImplementation(async (_name,body)=>{
+    if(body.p_action==='list') return {data:{
+      'id-1a':{revision:0,note:null,opened:false},'id-1b':{revision:0,note:null,opened:false},
+      'id-2':{revision:1,note:'Already checked',opened:true},
+    }};
+    writes.push(body);
+    return {data:{}};
+  });
+  const view=open();
+  await screen.findByRole('button',{name:'Report opened'});
+  expect(screen.getByRole('button',{name:'Report opened'})).toBeDisabled();
+  expect(screen.getAllByRole('button',{name:'Marked wrong?'})).toHaveLength(2);
+  expect(writes).toEqual([]);
+  for(const q of ['id-1a','id-1b']) {
+    fireEvent.click(screen.getAllByRole('button',{name:'Marked wrong?'})[0]);
+    fireEvent.click(screen.getByRole('button',{name:'Report'}));
+    await waitFor(()=>expect(writes.at(-1)).toMatchObject({p_action:'save',p_question:q,p_note:''}));
+  }
+  fireEvent.click(screen.getAllByRole('button',{name:'Reported. Change or undo'})[0]);
+  fireEvent.click(screen.getByRole('button',{name:'Undo report'}));
+  view.unmount();
+  await waitFor(()=>expect(writes.map(w=>w.p_action)).toEqual(['save','save','undo','leave']));
+  expect(new Set(writes.map(w=>w.p_session)).size).toBe(1);
+  expect(writes[2].p_revision).toBe(1);
 });

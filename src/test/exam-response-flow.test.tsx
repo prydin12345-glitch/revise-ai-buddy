@@ -37,6 +37,10 @@ const geographySections = [
 ];
 
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
+        rpc: async (name:string) => {
+            fixture.calls.push(name);
+            return {data:null,error:null};
+        },
         auth: { getUser: async () => ({ data: { user: { id: 'student' } }, error: null }), getSession: async () => ({ data: { session: null } }) },
         from(table: string) { const q: any = {}; for (const k of ['select', 'eq', 'ilike', 'single', 'maybeSingle', 'order'])
             q[k] = () => q; q.then = (resolve: any) => Promise.resolve({ data: table === 'exams' ? { subject_id: fixture.choicePaper || 'Biology', title: 'Response test' } : null, error: null }).then(resolve); return q; },
@@ -189,6 +193,20 @@ it('opens a paper straight into sitting mode for the person who made it', async 
     fireEvent.click(screen.getAllByRole('button', { name: /Submit exam/i })[0]);
     await chooseAI();
     await waitFor(() => expect(fixture.writes.some(x => x.answerText === '{"blank_0":"glucose"}')).toBe(true));
+});
+it('hands in the final flags independently of any answer or report', async () => {
+    open();
+    const flag = await screen.findByRole('button',{name:/Flag .* for review/i});
+    fireEvent.click(flag);
+    fireEvent.click(flag);
+    fireEvent.click(flag);
+    await waitFor(()=>expect(fixture.calls.filter(c=>c==='save_exam_flag')).toHaveLength(3));
+    expect(fixture.writes).toHaveLength(0);
+    fireEvent.change(screen.getByPlaceholderText('answer'),{target:{value:'glucose'}});
+    fireEvent.click(screen.getAllByRole('button',{name:/Submit exam/i})[0]);
+    await chooseAI();
+    await waitFor(()=>expect(fixture.submissions[0]).toMatchObject({flaggedQuestionIds:['q1']}));
+    expect(fixture.calls).not.toContain('student_mark_reports');
 });
 it('submits a just-edited blank even before its debounce fires', async () => {
     open();

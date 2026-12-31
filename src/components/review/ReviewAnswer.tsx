@@ -42,7 +42,7 @@ export function ReviewAnswer({ question, answer, showKey }: { question: Question
                   onAnswerChange={() => {}}
                   readOnly={true}
                   showCorrectAnswers={showKey && !!correctAnswers}
-                  correctAnswers={correctAnswers}
+                  tickKey="exam" correctAnswers={correctAnswers}
                 />
               </div>
             );

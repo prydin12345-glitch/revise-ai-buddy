@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID as id } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { responseFixture, responseUser as user, responseOther as pupil } from './response-foundation-fixtures';
 import { markResponse } from '../functions/_shared/response-marking';
 
@@ -248,4 +248,121 @@ it('fails closed on an unrecognised existing submission and on nonexistent exams
   await db.query('INSERT INTO exam_submissions(exam_id,student_id,status) VALUES($1,$2,NULL)',[t.exam,user]);
   await expect(t.begin('self')).rejects.toThrow(/status/i);
   await expect(rpc('begin_exam_submission',id(),user,0,null,'self')).rejects.toThrow(/Forbidden/);
+});
+
+describe('private released review and mark reports', () => {
+  const owner = id(), other = id();
+  beforeAll(async () => {
+    await db.exec(`
+      INSERT INTO auth.users VALUES ('${owner}'),('${other}');
+      CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql AS $$SELECT current_setting('role')$$;
+      ALTER TABLE exams ADD assigned_by uuid, ADD grade_released boolean, ADD title text;
+      ALTER TABLE exam_questions ADD question_text text, ADD correct_answer text;
+      ALTER TABLE student_answers ADD is_flagged boolean, ADD flagged_at timestamptz;
+      CREATE TABLE exam_assignments(exam_id uuid,assigned_by uuid,target_id uuid,assignment_type text,
+        release_date timestamptz,deadline timestamptz,is_active boolean,is_grades_released boolean);
+      CREATE TABLE group_members(student_id uuid,group_id uuid,is_active boolean);
+      CREATE TABLE student_groups(id uuid,tutor_id uuid,is_active boolean);
+    `);
+    await db.exec(sql('supabase/migrations/20261231010000_marked_review.sql'));
+    const access = sql('supabase/migrations/20260913090000_launch_foundations.sql');
+    await db.exec(access.slice(access.indexOf('CREATE OR REPLACE FUNCTION public.can_read_exam_solutions'),
+      access.indexOf('-- Restrictive policies')));
+    await db.exec(sql('supabase/migrations/20261231020000_mark_reports.sql'));
+  });
+  async function asUser(actor:string, fn:string, ...args:unknown[]) {
+    await db.exec(`SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub','${actor}',false)`);
+    try {
+      const rows = await db.query<{r:any}>(`SELECT ${fn}(${args.map((_,i)=>'$'+(i+1)).join(',')}) r`,args);
+      return rows.rows[0].r;
+    } finally { await db.exec(`RESET ROLE; SELECT set_config('request.jwt.claim.sub','${user}',false)`); }
+  }
+  const inbox = (actor:string, open?:string) => asUser(actor,'mark_report_inbox',open ?? null);
+
+  it('locks flags at hand-in before teacher release, rejects early reports and hides withdrawn marks even after send', async () => {
+    const {exam,questions:[q]} = await paper(), session = id();
+    await db.query(`INSERT INTO exam_assignments(exam_id,assigned_by,target_id,assignment_type,is_active,is_grades_released,marks_release_date)
+      VALUES ($1,$2,$3,'individual',true,true,now()+interval '1 day')`,[exam,user,pupil]);
+    await db.query('UPDATE exams SET grade_released=true WHERE id=$1',[exam]);
+    await asUser(pupil,'save_exam_flag',exam,q,false);
+    const start = (method:string, flags:string[]) => rpc('begin_flagged_exam_submission',exam,pupil,12,null,method,flags);
+    expect(await start('freeze',[q])).toMatchObject({state:'frozen'});
+    const {token} = await start('ai',[]);
+    await expect(asUser(pupil,'save_exam_flag',exam,q,false)).rejects.toThrow(/flag/);
+    const points = [{text:'A',worth:1,earned:1},{text:'B',worth:1,earned:0}];
+    const finish = (mark_points:unknown) => rpc('complete_exam_submission',exam,pupil,token,
+      [{question_id:q,score:1,feedback:'Saved.',is_correct:false,mark_points}],false,null,null,null);
+    await expect(finish([{text:'A',worth:2,earned:2}])).rejects.toThrow(/reconcile/);
+    await finish(points);
+    expect((await db.query('SELECT is_flagged,mark_points,feedback FROM student_answers WHERE question_id=$1',[q])).rows[0])
+      .toMatchObject({is_flagged:true,mark_points:points,feedback:'Saved.'});
+    const {review_version:v} = (await db.query('SELECT review_version FROM exam_submissions WHERE exam_id=$1',[exam])).rows[0];
+    const report = (action:string, rev=0, request=id()) => asUser(pupil,'student_mark_reports',exam,v,session,action,q,'Please check',rev,request);
+    expect(await asUser(pupil,'can_read_exam_solutions',exam)).toBe(false);
+    await expect(report('save')).rejects.toThrow(/unavailable/);
+    await db.query("UPDATE exam_assignments SET marks_release_date=now()-interval '1 second' WHERE exam_id=$1",[exam]);
+    const request = id();
+    expect(await report('save',0,request)).toEqual({revision:1});
+    expect(await report('save',0,request)).toEqual({revision:1});
+    expect(await inbox(user)).toEqual([]);
+    await report('leave'); await report('leave');
+    const [item] = await inbox(user);
+    expect(item).toEqual({id:expect.any(String),opened:false});
+    await db.query('UPDATE exams SET grade_released=false WHERE id=$1',[exam]);
+    await db.query('UPDATE exam_assignments SET is_grades_released=false WHERE exam_id=$1',[exam]);
+    await expect(inbox(user,item.id)).rejects.toThrow(/unavailable/);
+    await expect(report('list')).rejects.toThrow(/unavailable/);
+    await db.query('UPDATE exam_assignments SET is_grades_released=true WHERE exam_id=$1',[exam]);
+    await expect(inbox(other,item.id)).rejects.toThrow(/unavailable/);
+    expect(await report('save',1)).toEqual({revision:2});
+    await expect(report('undo',1)).rejects.toThrow(/changed/);
+    expect(await report('undo',2)).toEqual({revision:3});
+    expect(await inbox(user)).toEqual([]);
+    await report('save',3);
+    await report('leave');
+    expect(await inbox(user,item.id)).toMatchObject({note:'Please check',score:1});
+    await expect(report('undo',4)).rejects.toThrow(/opened/);
+    await expect(report('save',4)).rejects.toThrow(/opened/);
+    expect((await db.query('SELECT total_score FROM exam_submissions WHERE exam_id=$1',[exam])).rows[0].total_score).toBe('1.00');
+  });
+
+  it('routes only eligible points to the configured owner after lost exit, excluding drawings, unselected and stale grades',async()=>{
+    const t=await paper('optional'), [first,second,third]=t.questions;
+    await db.query('INSERT INTO mark_report_owner(user_id) VALUES ($1)',[owner]);
+    for(const q of t.questions) await db.query('INSERT INTO student_answers VALUES ($1,$2,$3,$4)',[t.exam,q,user,q===first?'drawing:abc':'answer']);
+    await rpc('save_exam_question_choices',t.exam,user,['2'],0);
+    const {token}=await t.begin('ai',1);
+    await t.finish({[first]:1,[second]:1},null,token);
+    const version=(await t.read()).review_version;
+    const save=(q:string)=>asUser(user,'student_mark_reports',t.exam,version,id(),'save',q,'',0,id());
+    await expect(save(first)).rejects.toThrow(/Invalid/);
+    await expect(save(third)).rejects.toThrow(/Invalid/);
+    await save(second);
+    await db.query("UPDATE mark_reports SET deliver_at=now()-interval '1 second' WHERE exam_id=$1",[t.exam]);
+    expect(await inbox(owner)).toHaveLength(1);
+    expect(await inbox(other)).toHaveLength(0);
+    await db.query("UPDATE student_answers SET score=0 WHERE question_id=$1",[second]);
+    await expect(save(second)).rejects.toThrow(/unavailable/);
+    expect(await inbox(owner)).toHaveLength(0);
+    await db.query('DELETE FROM exam_questions WHERE id=$1',[second]);
+    expect((await db.query('SELECT id FROM mark_reports WHERE exam_id=$1',[t.exam])).rows).toHaveLength(0);
+  });
+
+  it('preserves the saved choice revision and rolls back flag writes on a conflict', async()=>{
+    const t=await paper('optional');
+    await rpc('save_exam_question_choices',t.exam,user,['2'],0);
+    await expect(rpc('begin_flagged_exam_submission',t.exam,user,10,0,'freeze',[t.questions[0]])).rejects.toThrow(/Choices changed/);
+    expect((await db.query('SELECT * FROM student_answers WHERE exam_id=$1 AND is_flagged',[t.exam])).rows).toHaveLength(0);
+    expect((await t.read()).exam_choice_revision).toBe(1);
+    await expect(rpc('begin_flagged_exam_submission',t.exam,user,10,1,'freeze',[id()])).rejects.toThrow(/Invalid question flags/);
+  });
+
+  it('rejects self-grade reports and direct student table access', async()=>{
+    const t=await paper(), [q]=t.questions;
+    await t.begin('self'); await t.save({[q]:1}); await t.finish({[q]:1},1);
+    await expect(asUser(user,'student_mark_reports',t.exam,(await t.read()).review_version,id(),'list')).rejects.toThrow(/unavailable/);
+    await db.exec('SET ROLE authenticated');
+    try { await expect(db.query('SELECT * FROM mark_reports')).rejects.toThrow(/permission denied/); }
+    finally { await db.exec('RESET ROLE'); }
+  });
 });

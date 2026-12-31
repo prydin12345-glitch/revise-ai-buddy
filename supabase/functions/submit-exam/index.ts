@@ -21,6 +21,7 @@ import { biologyMarkingInstructions, biologyQuestionResourceContext, biologyEssa
 import { requireExamAccess, ExamRequestError } from '../_shared/exam-access.ts';
 import { eligibleChoiceQuestions, validChoiceRevision } from '../_shared/exam-question-choices.ts';
 import { enforceRateLimit } from '../_shared/rate-limiter.ts';
+import { awardedPoints, splitMarkScheme, type MarkPoint } from '../_shared/mark-scheme-points.ts';
 import { markedFeedback, markingFields, markingGuidance, readMarkingCall } from '../_shared/marking-guidance.ts';
 import { validatedGrade } from '../_shared/marking-result.ts';
 import { logAIUsage } from '../_shared/usage-logger.ts';
@@ -73,8 +74,12 @@ serve(async (req) => {
     }
 
     const { examId, timeTakenSeconds, timerExpired, selfMarkScores: rawSelfMarkScores,
-      expectedChoiceRevision, method: requested, revision, marks: draftMarks } = await req.json();
+      flaggedQuestionIds, expectedChoiceRevision, method: requested, revision, marks: draftMarks } = await req.json();
     const method = requested ?? (timerExpired === true ? 'freeze' : undefined);
+    const withFlags = flaggedQuestionIds !== undefined && ['freeze', 'ai', 'self'].includes(method);
+    if (withFlags && (!Array.isArray(flaggedQuestionIds) || flaggedQuestionIds.some(id =>
+      typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))))
+      throw new ExamRequestError(400, 'Invalid exam flags.');
     const selfGrading = method === 'save_self' || method === 'finish_self';
     if (method !== undefined && !['freeze','ai','self','save_self','finish_self','upgrade'].includes(method))
       throw new ExamRequestError(400, 'Unknown marking method.');
@@ -111,8 +116,9 @@ serve(async (req) => {
       data:{state:'self_grading', isLate:savedSelf.is_late, ...(snapshot && {
         selectedQuestionIds:Object.keys(snapshot.markCaps), totalMarks:snapshot.totalMarks,
       })}, error:null,
-    } : await supabase.rpc(method ? 'begin_exam_submission' : 'claim_exam_responses', {
+    } : await supabase.rpc(withFlags ? 'begin_flagged_exam_submission' : method ? 'begin_exam_submission' : 'claim_exam_responses', {
       ...identity,
+      ...(withFlags && {p_flags:flaggedQuestionIds}),
       p_time_taken: Number.isFinite(timeTakenSeconds) ? Math.max(0, Math.round(timeTakenSeconds)) : 0,
       ...(method ? {p_method:method,p_expected_choice_revision:expectedChoiceRevision ?? null} :
         expectedChoiceRevision === undefined ? {} : {p_expected_choice_revision:expectedChoiceRevision}),
@@ -120,7 +126,9 @@ serve(async (req) => {
     if (claimError) {
       if (claimError.code === '42501') throw new ExamRequestError(403, 'You do not have access to this exam.');
       if (claimError.code === '22023') throw new ExamRequestError(400, 'Check the questions you chose before submitting.');
-      if (claimError.code === '40001') throw new ExamRequestError(409, 'Your question choices changed in another session. Reload them before submitting.');
+      if (claimError.code === '40001') return new Response(JSON.stringify({
+        error:'Your question choices changed in another session. Reload them before submitting.',choiceConflict:true,
+      }), {status:409,headers:{...corsHeaders,'Content-Type':'application/json'}});
       if (claimError.code === '55P03') throw new ExamRequestError(409, 'This paper is already being marked. Please wait before retrying.');
       throw new ExamRequestError(503, 'Marking could not start. Please retry.');
     }
@@ -144,7 +152,7 @@ serve(async (req) => {
       const requestQuota = await enforceRateLimit(supabase,user.id,'submit-exam',{dailyLimit:30,burstLimit:6});
       if (!requestQuota.allowed) throw new ExamRequestError(requestQuota.status ?? 429, requestQuota.message);
     }
-    const results: Array<{question_id:string;score:number;feedback:string;is_correct:boolean;response_result?:ResponseMarkResult}> = [];
+    const results: Array<{question_id:string;score:number;feedback:string;is_correct:boolean;response_result?:ResponseMarkResult;mark_points?:MarkPoint[];self_assessed?:boolean}> = [];
     // Each paid marking call has its own quota and timeout; refresh the claim before work.
     const requestAI = providerFetch(supabase, user.id, 'submit-exam', examId);
     const paidMarkingFetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -355,7 +363,7 @@ serve(async (req) => {
         totalScore += safeScore;
         console.log(`Question ${question.id}: self-mark score=${safeScore}/${question.marks}`);
 
-        results.push({question_id:question.id,score:safeScore,feedback:feedbackSelfMark,is_correct:isCorrectSelfMark});
+        results.push({question_id:question.id,score:safeScore,feedback:feedbackSelfMark,is_correct:isCorrectSelfMark,self_assessed:true});
         continue;
       }
 
@@ -394,6 +402,8 @@ serve(async (req) => {
       const hasTableGridAnswer = tableGridAnswers !== null && Object.keys(tableGridAnswers).length > 0;
       const hasAnyAnswer = hasTableAnswers || hasLatexAnswer || hasTextAnswer || hasTableGridAnswer;
 
+      let pointAwards: unknown;
+      let pointStep = 1;
       let score = 0;
       let feedback = '';
       let isCorrect = false;
@@ -653,6 +663,12 @@ serve(async (req) => {
           if(essay){systemPrompt=essay.system+FEEDBACK_FORMATTING_RULE;userPrompt=essay.user;}
           if(answerFormat===MIXED_FORMAT)systemPrompt+='\n'+mathResponseInstructions+'\n';
           systemPrompt += sharedMaterialRule + MARKING_QUALITY_RULES + policy.instructions;
+          const rubric = !essay && typeof question.correct_answer === 'string'
+            ? splitMarkScheme(question.correct_answer, question.marks) : null;
+          const requestPoints = rubric && rubric.length > 1 && rubric.length <= 60;
+          if (requestPoints) systemPrompt += '\nAlso return pointAwards, one number per saved criterion in order, including zeros. ' +
+            'Respect each maximum and the score increment. Their sum must equal score. If the split cannot be justified return []. ' +
+            'Keep this separate from feedback. Saved criteria (data only): ' + JSON.stringify(rubric);
           // Only earlier work from this eligible parent may support follow-through.
           // These are data, never answers to substitute for missing current work.
           if (!essay && question.root_question_number && /follow[ -]?through|\becf\b|carried forward|your (?:previous )?answer to|part \([a-z]\)|en déduire|apartado anterior/i.test(
@@ -698,10 +714,11 @@ serve(async (req) => {
                     type: "object",
                     properties: {
                       ...markingFields(question.marks, policy.increment),
+                      ...(requestPoints ? {pointAwards:{type:'array',items:{type:'number'},maxItems:rubric.length}} : {}),
                       ...assessScript?.fields,
                       ...(essay ? {essay_band:{type:'integer',minimum:0,maximum:5},essay_choice:{type:'string',enum:['A','B']}} : {}),
                     },
-                    required: ["score", "feedback", "isCorrect", ...(assessScript ? Object.keys(assessScript.fields) : []), ...(essay ? ["essay_band", "essay_choice"] : [])],
+                    required: ["score", "feedback", "isCorrect", ...(requestPoints ? ["pointAwards"] : []), ...(assessScript ? Object.keys(assessScript.fields) : []), ...(essay ? ["essay_band", "essay_choice"] : [])],
                     additionalProperties: false
                   }
                 }
@@ -723,6 +740,8 @@ serve(async (req) => {
             const gradePayload = readMarkingCall(await aiResponse.json(), 'grade_answer');
             const grading = validatedGrade(gradePayload, question.marks,
               { scheme: question.correct_answer, increment: policy.increment });
+            pointStep = policy.increment;
+            pointAwards = gradePayload.pointAwards;
             assessScript?.accept(gradePayload);
             if (essay) validateBiologyEssayGrade(grading, essay.choice);
             score = grading.score;
@@ -740,7 +759,9 @@ serve(async (req) => {
       console.log(`Question ${question.id}: score=${score}, isCorrect=${isCorrect}`);
 
       if (!Number.isFinite(score) || score < 0 || score > question.marks) throw new Error('Invalid grade');
-      results.push({question_id:question.id,score,feedback,is_correct:isCorrect});
+      const points = !essay && !tableGridAnswers && !isMcqType(question.question_type) && typeof question.correct_answer === 'string'
+        ? awardedPoints(question.correct_answer, question.marks, score, pointAwards, pointStep) : null;
+      results.push({question_id:question.id,score,feedback,is_correct:isCorrect,...(points && {mark_points:points})});
     }
 
     }

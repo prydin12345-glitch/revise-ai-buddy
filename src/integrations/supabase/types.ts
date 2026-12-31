@@ -875,6 +875,7 @@ export type Database = {
       }
       exam_submissions: {
         Row: {
+          review_version: string | null
           created_at: string | null
           exam_choice_marking: Json | null
           exam_choice_revision: number
@@ -900,6 +901,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          review_version?: string | null
           created_at?: string | null
           exam_choice_marking?: Json | null
           exam_choice_revision?: number
@@ -924,6 +926,7 @@ export type Database = {
           total_score?: number | null
         }
         Update: {
+          review_version?: string | null
           created_at?: string | null
           exam_choice_marking?: Json | null
           exam_choice_revision?: number
@@ -2788,6 +2791,8 @@ export type Database = {
       }
       student_answers: {
         Row: {
+          self_assessed: boolean | null
+          mark_points: Json | null
           answer_format: string | null
           answer_latex: string | null
           answer_text: string | null
@@ -2805,6 +2810,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          self_assessed?: boolean | null
+          mark_points?: Json | null
           answer_format?: string | null
           answer_latex?: string | null
           answer_text?: string | null
@@ -2821,6 +2828,8 @@ export type Database = {
           table_answers?: Json | null
         }
         Update: {
+          self_assessed?: boolean | null
+          mark_points?: Json | null
           answer_format?: string | null
           answer_latex?: string | null
           answer_text?: string | null
@@ -3929,6 +3938,18 @@ export type Database = {
       }
     }
     Functions: {
+      save_exam_flag: {
+        Args: { p_exam_id: string; p_question_id: string; p_flag: boolean }
+        Returns: undefined
+      }
+      student_mark_reports: {
+        Args: { p_exam: string; p_version: string; p_session: string; p_action: string; p_question?: string; p_note?: string; p_revision?: number; p_request?: string }
+        Returns: Json
+      }
+      mark_report_inbox: {
+        Args: { p_open?: string }
+        Returns: Json
+      }
       acquire_profile_builder_job: {
         Args: { p_owner: string; p_request: string }
         Returns: Json

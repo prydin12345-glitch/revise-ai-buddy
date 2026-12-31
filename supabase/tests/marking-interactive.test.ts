@@ -101,3 +101,30 @@ it("respects saved binary and four-option practice contracts without calling a m
     expect(grades[0]).toMatchObject({ score, is_correct: score === 1 });
   }
 });
+
+it('uses header indices for both formats of full-exam tick tables', async () => {
+  const row = {...tick, correct_answer: JSON.stringify({correctAnswers:{row:[1]}}),
+    question_text:'Tick once.\n| Item | True | False |\n| row | | |'};
+  const {grades,requests}=await runMarker('submit-exam',{rows:[
+    {...row,answer:JSON.stringify({_type:'table_grid',answers:{row:[1]}})},
+    {...row,answer:JSON.stringify({_type:'table_grid',version:2,cells:{row:{2:true}}})},
+  ]});
+  expect(grades.map(g=>g.score)).toEqual([1,0]);
+  expect(requests).toHaveLength(0);
+});
+
+it('uses only authentic criteria and reconciled awards in the existing grade call',async()=>{
+  const row={question_text:'Describe osmosis in a plant cell.',marks:3,answer:'Water enters.',
+    correct_answer:'Water enters (2). Cell becomes turgid (1).'};
+  const {grades,requests}=await runMarker('submit-exam',{rows:[row,row,row,row],subject:'Biology',
+    grade:(_req,i)=>({score:1,isCorrect:false,feedback:'Water enters.',pointAwards:[[1,0],[1,1],[0.5,0.5],['1',0]][i]})});
+  expect(requests).toHaveLength(4);
+  expect(requests[0].tools[0].function.parameters.required).toContain('pointAwards');
+  expect(grades[0]).toMatchObject({score:1,feedback:'Water enters.',mark_points:[
+    {text:'Water enters',worth:2,earned:1},{text:'Cell becomes turgid',worth:1,earned:0},
+  ]});
+  for(const grade of grades.slice(1)) {
+    expect(grade).not.toHaveProperty('mark_points');
+    expect(grade).toMatchObject({score:1,feedback:'Water enters.'});
+  }
+});

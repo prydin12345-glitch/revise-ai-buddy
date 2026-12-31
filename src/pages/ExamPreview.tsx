@@ -854,7 +854,7 @@ const ExamReview = () => {
                                   onAnswerChange={() => {}}
                                   readOnly={true}
                                   showCorrectAnswers={showKey && !!correctAnswers}
-                                  correctAnswers={correctAnswers}
+                                  tickKey="exam" correctAnswers={correctAnswers}
                                 />
                               </div>
                             );

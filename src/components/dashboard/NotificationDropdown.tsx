@@ -10,6 +10,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useMarkReportInbox } from './MarkReportInbox';
 import { NotificationCard } from "./NotificationCard";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useNavigate } from "react-router-dom";
@@ -20,13 +21,15 @@ export const NotificationDropdown = () => {
   const {
     notifications,
     loading,
-    unreadCount,
+    unreadCount: ordinaryUnread,
     markAsRead,
     markAllAsRead,
     pinNotification,
     snoozeNotification,
     deleteNotification,
   } = useNotifications();
+  const reports = useMarkReportInbox();
+  const unreadCount = ordinaryUnread + reports.unread;
   const navigate = useNavigate();
   const { toast } = useToast();
 
@@ -120,10 +123,10 @@ export const NotificationDropdown = () => {
   // Unread counts per category
   const unreadExams = examReminders.filter(n => !n.is_read).length;
   const unreadAnnouncements = announcements.filter(n => !n.is_read).length;
-  const unreadFeedback = feedback.filter(n => !n.is_read).length;
+  const unreadFeedback = feedback.filter(n => !n.is_read).length + reports.unread;
 
   return (
-    <DropdownMenu>
+    <>{reports.dialog}<DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="relative">
           <Bell className="h-5 w-5" />
@@ -152,7 +155,7 @@ export const NotificationDropdown = () => {
                 Export
               </Button>
             )}
-            {unreadCount > 0 && (
+            {ordinaryUnread > 0 && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -170,7 +173,7 @@ export const NotificationDropdown = () => {
           <div className="p-8 text-center text-muted-foreground">
             Loading notifications...
           </div>
-        ) : notifications.length === 0 ? (
+        ) : notifications.length + reports.count === 0 ? (
           <div className="p-8 text-center text-muted-foreground">
             <Bell className="w-12 h-12 mx-auto mb-3 opacity-20" />
             <p className="text-sm">No notifications yet</p>
@@ -226,6 +229,7 @@ export const NotificationDropdown = () => {
 
             <ScrollArea className="h-[500px]">
               <TabsContent value="all" className="m-0 space-y-0">
+                {reports.rows}
                 {notifications.map((notification) => (
                   <NotificationCard
                     key={notification.id}
@@ -280,7 +284,8 @@ export const NotificationDropdown = () => {
               </TabsContent>
 
               <TabsContent value="feedback" className="m-0 space-y-0">
-                {feedback.length === 0 ? (
+                {reports.rows}
+                {feedback.length + reports.count === 0 ? (
                   <div className="p-8 text-center text-muted-foreground text-sm">
                     No feedback notifications
                   </div>
@@ -303,6 +308,6 @@ export const NotificationDropdown = () => {
         )}
 
       </DropdownMenuContent>
-    </DropdownMenu>
+    </DropdownMenu></>
   );
 };
