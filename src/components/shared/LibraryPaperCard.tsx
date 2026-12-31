@@ -2,6 +2,7 @@ import { Archive, ArchiveRestore, MoreHorizontal, Star, Trash2 } from 'lucide-re
 import type { CSSProperties } from 'react';
 import { ScoreRing } from './ScoreRing';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useDarkMode } from '@/hooks/use-dark-mode';
 import { progressBlocks, type PaperScore } from '@/lib/paper-library-model';
 import { liftPaper } from '@/lib/paper-lift';
 import { subjectLook } from '@/lib/subject-look';
@@ -30,8 +31,8 @@ const mark = (value: number) => Number(value.toFixed(1));
 /** The front of a paper. The detailed cover and the printed covers are separate. */
 export function LibraryPaperCard({ subject, title, summary, facts, state, date, score, progress, subjectColor, archived, favourite, actions, onOpen }: LibraryPaperCardProps) {
   const busy = !!favourite?.pending || !!actions?.pending;
-  // Paper stays pale in both themes, so its ink is always the light theme's.
-  const style = { '--paper-ink': subjectLook(subjectColor, false).ink } as CSSProperties;
+  const dark = useDarkMode();
+  const style = { '--paper-ink': subjectLook(subjectColor, dark).ink } as CSSProperties;
   const longest = Math.max(0, ...title.split(/[\s-]+/).map(word => word.length));
   return (
     <article className="pl-paper" style={style} data-archived={archived || undefined} aria-label={title} aria-busy={busy || undefined}>
