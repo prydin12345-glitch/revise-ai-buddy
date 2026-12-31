@@ -7,7 +7,7 @@ import { FeedbackThreadModal } from "@/components/exam/FeedbackThreadModal";
 import { OcrUnifiedPaperLabel } from "@/components/exams/OcrUnifiedPaperLabel";
 import { InsertPanel } from "@/components/insert/InsertPanel";
 import { MarkedQuestion } from "@/components/review/MarkedQuestion";
-import type { MarkReports } from "@/components/review/ReviewBoxes";
+import { useMarkReports } from '@/hooks/use-mark-reports';
 import { QuestionGrid, QuestionStrip, ReviewSummary } from "@/components/review/ReviewSummary";
 import { LoadError } from "@/components/shared/ListFeedback";
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -26,8 +26,6 @@ import "@/styles/marked-paper.css";
 
 /** Phones, and iPads held upright. */
 const ONE_AT_A_TIME = "(max-width: 1000px), (max-width: 1100px) and (orientation: portrait)";
-/** Reports about marks have nowhere to go yet, so the flag stays hidden. See docs/exam-review.md. */
-const reports: MarkReports | undefined = undefined;
 const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const ExamReview = () => {
@@ -45,6 +43,8 @@ const ExamReview = () => {
   const [upgrading, setUpgrading] = useState(false);
   const upgradeInFlight = useRef(false);
   const [submission, setSubmission] = useState<Submission | null>(null);
+  const [review, setReview] = useState<{exam:string;version:string}>();
+  const reports = useMarkReports(examId, review?.exam === examId ? review?.version : undefined);
   const [loading, setLoading] = useState(true);
   const [scoresHidden, setScoresHidden] = useState(false);
   const [paperContext, setPaperContext] = useState<unknown>(null);
@@ -98,6 +98,8 @@ const ExamReview = () => {
 
       setQuestions(data.questions || []);
       setSubmission(data.submission);
+      setReview(examId && !data.scoresHidden && data.markReviewVersion && data.submission.marking_method !== 'self'
+        ? {exam:examId,version:data.markReviewVersion} : undefined);
 
       const answersMap: Record<string, Answer> = {};
       (data.existingAnswers || []).forEach((ans: Answer) => {

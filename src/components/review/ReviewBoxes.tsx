@@ -85,11 +85,16 @@ export function ExplainButton({ question, answer }: { question: Question; answer
 /** Reports about marks, kept as drafts until the student leaves the page. See docs/exam-review.md. */
 export interface MarkReports {
   /** The student's note for each reported question, by question id. */ notes: Record<string, string>;
+  allowed?: (id:string) => boolean;
+  opened?: (id:string) => boolean;
   save: (questionId: string, note: string) => void;
   undo: (questionId: string) => void;
 }
 
 export function ReportButton({ questionId, reports }: { questionId: string; reports: MarkReports }) {
+  if (reports.allowed && !reports.allowed(questionId)) return null;
+  if (reports.opened?.(questionId)) return <button type="button" className="rv-icon rv-tip" data-filled
+    aria-label="Report opened" data-tip="Report opened" disabled><Flag aria-hidden="true" /></button>;
   const saved = reports.notes[questionId], reported = saved !== undefined;
   return (
     <IconBox name={reported ? 'Reported. Change or undo' : 'Marked wrong?'} icon={<Flag aria-hidden="true" />} filled={reported}>
@@ -103,7 +108,7 @@ function ReportForm({ saved, onSave, onUndo }: { saved?: string; onSave: (note: 
   const field = useId(), reported = saved !== undefined;
   return <>
     <label htmlFor={field}>{reported ? 'You reported this mark' : 'Marked wrong?'}</label>
-    <textarea id={field} rows={3} value={note} placeholder="What looks wrong?" onChange={event => setNote(event.target.value)} />
+    <textarea id={field} rows={3} maxLength={4000} value={note} placeholder="What looks wrong?" onChange={event => setNote(event.target.value)} />
     <p>Sent when you leave this page. Your mark stays the same while it’s checked.</p>
     <div><button type="button" className="rv-go" onClick={() => onSave(note.trim())}>{reported ? 'Save' : 'Report'}</button><button type="button" className="rv-quiet" onClick={onUndo}>{reported ? 'Undo report' : 'Cancel'}</button></div>
   </>;

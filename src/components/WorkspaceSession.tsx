@@ -1,3 +1,4 @@
+import { recoverReports } from '@/lib/mark-report-outbox';
 import { workspaceQueryClient } from "@/lib/workspace-query-client";
 import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
@@ -26,6 +27,17 @@ export function WorkspaceSession({ children }: { children: ReactNode }) {
     }).catch(() => { if (alive) setReady(true); });
     return () => { alive = false; subscription.unsubscribe(); };
   }, []);
+  useEffect(() => {
+    if (!ownerId) return;
+    const retry = () => { void recoverReports(ownerId); };
+    retry();
+    window.addEventListener('online', retry);
+    window.addEventListener('focus', retry);
+    return () => {
+      window.removeEventListener('online', retry);
+      window.removeEventListener('focus', retry);
+    };
+  }, [ownerId]);
   // A different account gets a fresh store, including after signing out and in.
   const store = useMemo(() => new WorkspaceStore(ownerId, identity.generation), [ownerId, identity.generation]);
   useEffect(() => {

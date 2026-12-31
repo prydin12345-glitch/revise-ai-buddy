@@ -1,3 +1,4 @@
+import { savedPoints } from '../_shared/mark-scheme-points.ts';
 import { languageAssessment } from '../_shared/paper-language-assessment.ts';
 import { markingText, MIXED_FORMAT } from '../_shared/math-response.ts';
 import { canSelfMark, selfPolicy, selfCriteria } from '../_shared/self-marking.ts';
@@ -16,6 +17,7 @@ const corsHeaders = {
 
 interface ExamSubmissionRow {
   id?: string;
+  review_version?: string;
   submitted_at: string | null;
   is_late: boolean | null;
   total_score: number | null;
@@ -118,7 +120,7 @@ serve(async (req) => {
       .from('exam_submissions')
       .select('submitted_at, total_score, total_marks, status, is_late, time_taken_seconds, time_remaining_seconds, exam_started_at, marking_started_at, marking_error, marking_method' +
         (selfMarking === true ? ', self_marks, self_mark_revision' : '') +
-        (languageMarks ? ', id' : '') +
+        ', id, review_version' +
         (hasChoices ? ', exam_choice_selection, exam_choice_revision, exam_choice_marking' : ''))
       .eq('exam_id', examId)
       .eq('student_id', answerUserId)
@@ -189,7 +191,7 @@ serve(async (req) => {
     // Fetch student's existing answers (including table_answers and answer_latex for math input)
     const { data: existingAnswers, error: answerError } = await supabase
       .from('student_answers')
-      .select('question_id, answer_text, answer_latex, answer_format, score, feedback, is_correct, table_answers, is_flagged')
+      .select('question_id, answer_text, answer_latex, answer_format, score, feedback, is_correct, table_answers, is_flagged, mark_points')
       .eq('exam_id', examId)
       .eq('student_id', answerUserId);
 
@@ -280,10 +282,14 @@ serve(async (req) => {
           ...(canRead && q.response_key ? {response_key:q.response_key,response_result:q.response_result} : {})} : {}),
       };
     });
+    const availableMarks = new Map(sortedQuestions.map(q => [q.id, q.marks] as const));
     const safeAnswers = (existingAnswers || [])
       .filter(answer => (ownAttempt && !self && !drawing) || counts(answer.question_id))
-      .map(answer => canRead && counts(answer.question_id) ? answer : {
-        ...answer, score: null, feedback: null, is_correct: null,
+      .map(({mark_points, ...answer}) => {
+        if (!canRead || !counts(answer.question_id)) return {...answer, score:null, feedback:null, is_correct:null};
+        const points = submission?.status === 'graded' && !isPreview &&
+          savedPoints(mark_points, Number(availableMarks.get(answer.question_id)), answer.score);
+        return points ? {...answer, mark_points:points} : answer;
       });
     let languageResult;
     if (languageMarks && canRead && !isPreview && submission?.status === 'graded') {
@@ -300,6 +306,7 @@ serve(async (req) => {
     } : null;
     if (safeSubmission) {
       delete safeSubmission.id;
+      delete safeSubmission.review_version;
       if (!self) {
         delete safeSubmission.self_marks;
         delete safeSubmission.self_mark_revision;
@@ -319,6 +326,8 @@ serve(async (req) => {
       ...(self && {insertFigures:Array.isArray(exam?.insert_figures) ? exam.insert_figures : [],
         selfTotalMarks: snapshot?.totalMarks ?? eligible.reduce((sum,q) => sum + q.marks, 0),
         ...(languageMarks && {languageMarks, writtenLanguageEvidence})}),
+      ...(ownAttempt && !isPreview && canRead && submission?.status === 'graded' && submission.marking_method !== 'self'
+        ? {markReviewVersion: submission.review_version ?? submission.id} : {}),
       scoresHidden: !canRead,
       isAssigned: access.isAssigned,
       questions: responseQuestions,

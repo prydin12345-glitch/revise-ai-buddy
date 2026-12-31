@@ -33,45 +33,38 @@ Loading, redirects, hidden scores, choice papers, self-marking, "Request AI mark
 - `ResponseReview` has an optional `show` prop. Pages that leave it out look the same.
 - Library and exam page papers are now navy in dark mode, to match.
 
-## For Codex: check
+## Marked review implementation
 
-1. **Tick tables may use two different column numbers.** `submit-exam` compares the student's saved columns with the key directly. `TableGridQuestion` takes one off before colouring them. So an answer marked right can be coloured wrong. It was like this before; only the marking code should decide which is right.
-2. The tutor's page (`StudentExamReview`) was not touched.
+Full exam tick tables keep the row label at header position zero. The first selectable column is 1. Both full-exam review surfaces use the same positions as `submit-exam`. Practice strips the label before grading and retains zero-based keys.
 
-## For Codex: add
+The marker and the page share `supabase/functions/_shared/mark-scheme-points.ts`. For an unambiguous multi-point written scheme the existing grading call returns an ordered list of awards. Only the server supplies the point text and maxima. It saves valid allocations alongside the grade in the existing marking transaction. The database and the read endpoint check both totals. There is no additional model call, grade rewrite or feedback reformatting. If the scheme cannot be split safely or a partial allocation fails validation, the original scheme or its point values remain available without guessed awards. Structured responses retain their own marked units. Historical grades are never backfilled.
 
-### 1. Marks for each mark scheme point
+## Release and reports
 
-- Save them beside the score, for new exams only, as `mark_points: [{ text, earned, worth }]` on each answer returned by `get-exam-questions`.
-- They must add up to the released score. If they do not, the page ignores them.
-- Do not change the feedback wording, and do not send them while scores are hidden.
-- Nothing to change on the page: it shows `1/2` as soon as they arrive.
+- The teacher forms currently set the exam opening date (`release_date`) and manual grade flags. The generated database types also contain `marks_release_date`. A graded student can load a paper with hidden marks. Server access now requires the existing release permission and no future marks date among the student's active matching assignments. Reaching the date alone cannot override a manual hold. Managers retain their existing access.
+- The sitting flag writes only flag fields, including on blank and structured parts. The submission transaction applies the final snapshot under the same lock as the saved choices. Retries cannot replace it. Flags do not depend on grade release.
+- Reporting requires a released, current, graded result with a recorded score on a counted question. Student self-grades and self-assessed drawings are excluded. An AI upgrade can enable reports. “Review advised” is independent. The student must explicitly press Report or Save. Cancelled typing is never sent.
+- The client saves changes immediately, queues unacknowledged requests by account in browser storage, and sends the batch when leaving. An open tab renews its drafts once a minute. Ten minutes after the last server contact the server treats pending reports as delivered even if the exit signal was lost. No background worker is required. A device that never reached the server must reconnect as the same account with its local storage intact.
+- A recipient sees summaries under Notifications and Feedback. Only opening an individual item locks it. Reading the list, exporting ordinary notifications and marking them all read do not open reports. Saving, sending, opening and undoing do not write grades. Hiding marks suspends access, regrading invalidates old versions and deleting the exam cascades its reports.
+- The server resolves an active assigning teacher. Ambiguous teacher assignments fail closed. Personal reports enter a private queue. Only the configured owner can read that queue. No owner is inferred from a name, email, signup, role or the first account.
 
-### 2. "Marked wrong?" reports
+## Deployment after merge
 
-The flag is built but hidden. Pass a `MarkReports` object where `reports` is `undefined` in `ExamReview.tsx` to show it.
+1. Apply `supabase/migrations/20261231010000_marked_review.sql` then `supabase/migrations/20261231020000_mark_reports.sql` once, each in a transaction. These follow the existing optional-choice and frozen-marking migrations.
+2. Configure the single owner in `public.mark_report_owner` using privileged SQL and the operator-confirmed Auth UUID. If it has not been confirmed, leave the table empty. The private queue retains reports pending configuration. Check for an existing mapping before inserting. Do not change user roles.
 
-**Keep the two kinds of flag separate.**
+   ```sql
+   SELECT user_id FROM public.mark_report_owner;
+   -- Only for an empty table, after verifying the intended recipient
+   INSERT INTO public.mark_report_owner(user_id) VALUES ('<confirmed Examly owner Auth UUID>'::uuid);
+   ```
 
-- **Exam flags** are set while sitting the exam. They go in with the exam when it is handed in, even if the teacher has not released marks yet.
-- **Reports** are made on this page about a mark, one for each student and question, with an optional note.
+3. Deploy `get-exam-questions` and `submit-exam` with the shared module and existing authentication settings. No secrets, cron jobs, paid calls, publishing or changes to existing results are needed.
+4. Confirm using the offline suites for marked paper, mark reports, exam response flow, choice handlers, frozen marking database and interactive marking.
 
-Rules for reports:
+## For Claude
 
-- Save each one as a draft straight away, so nothing is lost if the tab closes. The student can change or undo it.
-- Send all drafts together when the student leaves the page. Cover closed tabs and lost connections too, for example by having the server send old drafts.
-- After sending, let the student change or undo a report until someone has opened it.
-- Teacher-set papers go to that teacher. Papers the student made go to the owner of Examly.
-- A report never changes a mark by itself.
-
-Please investigate before building:
-
-- A teacher can set a date for marks to be released. The student cannot see this page until then, so the server must refuse reports before it. Exam flags must still arrive when the exam is handed in.
-- Marks hidden again after a report, papers marked again, self-marked papers and drawings, questions the student did not choose, "Review advised" warnings, the same report sent twice, and deleted exams.
-
-## For Codex: remove
-
-Nothing. The old side bar, pen marks and "Save to Dashboard" code went with this change.
+The marked-paper layout and stylesheet are unchanged. Opened reports use the existing disabled flag and tooltip. Recipient summaries use the existing bell and a standard dialog with a plain-text snapshot of the one reported question. A dedicated report history, recipient sorting or richer rendering for structured answers would need separate design work. No scheduling control has been added to the teacher forms.
 
 ## Checked
 

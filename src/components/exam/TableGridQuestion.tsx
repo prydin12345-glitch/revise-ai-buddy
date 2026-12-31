@@ -55,6 +55,7 @@ interface TableGridQuestionProps {
   readOnly?: boolean;
   subjectColor?: string;
   showCorrectAnswers?: boolean;
+  tickKey?: "exam" | "practice";
   correctAnswers?: Record<string, number[]>;
   correctInputs?: Record<string, Record<number, string | number>>; // For text/numeric entry tables
   answerKey?: Record<string, Record<string, boolean | string | number>>;
@@ -367,6 +368,7 @@ export function TableGridQuestion({
   readOnly = false,
   subjectColor = '#3B82F6',
   showCorrectAnswers = false,
+  tickKey = "practice",
   correctAnswers,
   correctInputs,
   answerKey,
@@ -525,36 +527,21 @@ export function TableGridQuestion({
   }, [answers, inputAnswers, onAnswerChange, readOnly]);
   
   // Check if answer is correct for a cell (review mode)
-  // CRITICAL: UI stores colIndex as 1-indexed (1 = first data column after label)
-  // Grader/correctAnswers uses 0-indexed (0 = first data column after label)
-  // We must align these for correct comparison
   const getCellStatus = (rowId: string, colIndex: number): 'correct' | 'incorrect' | 'missed' | 'partial' | null => {
     if (!showCorrectAnswers) return null;
     
     // Student selection uses 1-indexed colIndex (from UI)
     const studentSelected = isCellSelected(rowId, colIndex);
     
-    // Correct answers from grader are 0-indexed, but UI colIndex is 1-indexed
-    // Convert colIndex to 0-indexed for comparison with correctAnswers
-    const correctAnswerColIndex = colIndex - 1;
-    
+    // Full exams compare saved header indices directly. Practice strips the row label.
+    const correctAnswerColIndex = tickKey === "exam" ? colIndex : colIndex - 1;
+
     // First check markingData.perRowResults for explicit cell-level status
     if (markingData?.perRowResults?.[rowId]) {
       const rowResult = markingData.perRowResults[rowId];
       
-      // Get correct answer indices (0-indexed from grader)
       const correctCols = markingData.correctAnswers?.[rowId] || correctAnswers?.[rowId] || [];
       const shouldBeSelected = correctCols.includes(correctAnswerColIndex);
-      
-      // Debug logging (remove after confirming fix)
-      if (process.env.NODE_ENV === 'development') {
-        console.log(`[getCellStatus] Row:${rowId} Col:${colIndex} (0-idx:${correctAnswerColIndex})`, {
-          studentSelected,
-          shouldBeSelected,
-          correctCols,
-          rowStatus: rowResult.status
-        });
-      }
       
       if (studentSelected && shouldBeSelected) return 'correct';
       if (studentSelected && !shouldBeSelected) return 'incorrect';
@@ -575,7 +562,7 @@ export function TableGridQuestion({
       return null;
     }
     
-    // Fall back to legacy correctAnswers (0-indexed from grader)
+    // Fall back to the saved key.
     if (correctAnswers) {
       const shouldBeSelected = correctAnswers[rowId]?.includes(correctAnswerColIndex) || false;
       

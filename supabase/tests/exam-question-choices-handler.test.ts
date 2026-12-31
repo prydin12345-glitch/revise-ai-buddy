@@ -104,7 +104,7 @@ function harness(name: typeof names[number], options: Options = {}) {
         return { data: options.conflict ? { selectedParentIds: selected, revision: 3, conflict: true }
           : { selectedParentIds: args.p_selected_parent_ids, revision: args.p_expected_revision + 1 } };
       }
-      if (method === 'begin_exam_submission' && ['freeze','self'].includes(args.p_method))
+      if ((method === 'begin_exam_submission' || method === 'begin_flagged_exam_submission') && ['freeze','self'].includes(args.p_method))
         return { data: args.p_method === 'freeze' ? {state:'frozen',method:'pending'} : {state:'self',method:'self'} };
       if (method === 'save_self_marks')
         return {data:{revision:args.p_revision + 1, marks:args.p_marks, conflict:options.conflict}};
@@ -161,6 +161,7 @@ function harness(name: typeof names[number], options: Options = {}) {
         if (table === 'student_answers') rows = attempted.filter(question => !answerIds || answerIds.includes(question.id)).map(question => ({
           question_id: question.id, answer_text: options.answers?.[question.id] ??
             (options.french ? question.correct_answer : `Draft answer for ${question.question_number}`),
+          mark_points: [{ text:'Private criterion', worth:question.marks, earned:9 }],
           score: options.french ? question.marks : 9, feedback: options.french ? 'Méthode correcte.' : `Feedback ${question.question_number}`, is_correct: !!options.french,
         }));
         return Promise.resolve({ data: single ? rows[0] ?? null : rows, error: null }).then(resolve, reject);
@@ -236,6 +237,8 @@ it('loads the full printed pool and gives unselected review items neutral status
   expect(response.existingAnswers.find((answer: Record<string, unknown>) => answer.question_id === 'part-3-0')).toMatchObject({
     answer_text:'Draft answer for 3', score:null, feedback:null, is_correct:null,
   });
+  expect(response.existingAnswers.find((a:any)=>a.question_id==='part-3-0')).not.toHaveProperty('mark_points');
+  expect(response.existingAnswers.find((a:any)=>a.question_id==='part-1-0').mark_points).toEqual([{text:'Private criterion',worth:30,earned:9}]);
   expect(response.submission).not.toHaveProperty('exam_choice_selection');
 });
 
@@ -295,6 +298,8 @@ it('keeps unreleased results and answer keys private even with saved optional ch
   const result = await harness('get-exam-questions', { graded:true, released:false }).run({ examId:exam });
   expect(result.status).toBe(200);
   const response = await result.json();
+  expect(response).not.toHaveProperty('markReviewVersion');
+  expect(response.existingAnswers.every((a:any)=>!('mark_points' in a))).toBe(true);
   expect(response).toMatchObject({ scoresHidden:true, selectedParentIds:['2','4'], choiceTotalMarks:80,
     submission:{total_score:null,total_marks:null} });
   expect(response.questions.every((question: Record<string, unknown>) =>
@@ -503,6 +508,16 @@ const ownScript: Options = {
   method:'self', snapshot:frozen, selection:['3','4'], selfMarks, selfRevision:2,
   answeredIds:['part-1-0','part-2-0','part-4-0'],
 };
+
+it('includes the exact exam flag snapshot on hand-in while marks are hidden', async () => {
+  const h = harness('submit-exam',{released:false});
+  const flags = ['2e8cbfcf-7853-4127-973b-666e05e76323'];
+  const result = await h.run({examId:exam,method:'freeze',expectedChoiceRevision:3,flaggedQuestionIds:flags});
+  expect(result.status).toBe(200);
+  expect(h.calls.map(c=>c.name)).toEqual(['exam_access_info','begin_flagged_exam_submission']);
+  expect(h.calls[1].args).toMatchObject({p_flags:flags,p_user_id:user,p_expected_choice_revision:3});
+  expect(h.modelCalls).toHaveLength(0);
+});
 
 it.each(['freeze','self'])('locks on %s without provider, quota or ledger activity', async method => {
   const h = harness('submit-exam');

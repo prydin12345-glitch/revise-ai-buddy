@@ -37,7 +37,7 @@ export const MarkedQuestion = memo(function MarkedQuestion({ item, previous, pap
 
   const icons = (
     <span className="rv-icons">
-      {showMarking && reports && <ReportButton questionId={question.id} reports={reports} />}
+      {showMarking && scored && answer && reports && <ReportButton questionId={question.id} reports={reports} />}
       {onAskTeacher
         ? <button type="button" className="rv-icon rv-tip" data-tip="Ask for help" aria-label="Ask for help" onClick={() => onAskTeacher(question)}><MessageCircle aria-hidden="true" /></button>
         : showKey && !structured && <ExplainButton question={question} answer={answer} />}

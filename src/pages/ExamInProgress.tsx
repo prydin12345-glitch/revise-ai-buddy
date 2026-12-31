@@ -213,6 +213,8 @@ const ExamInProgress = () => {
   const [answering, setAnswering] = useState<string>();
   const [openingChoices, setOpeningChoices] = useState(false);
   const pageHeading = useRef<HTMLHeadingElement>(null);
+  const flagSnapshot = useRef(new Set<string>());
+  const flagWrites = useRef(Promise.resolve());
   const [flaggedQuestions, setFlaggedQuestions] = useState<Set<string>>(new Set());
   const [hideNavigation, setHideNavigation] = useState(false);
   const [existingAnswers, setExistingAnswers] = useState<any[]>([]);
@@ -229,9 +231,9 @@ const ExamInProgress = () => {
   const [selectedResource, setSelectedResource] = useState<ResourceItem | null>(null);
   const questionRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const saveTimeouts = useRef<Record<string, NodeJS.Timeout>>({});
-  const answerSaveQueue = useMemo(()=>new ResponseSaveQueue<{answerText:string;answerLatex?:string|null;answerFormat?:string;isFlagged?:boolean;tableAnswers?:Record<string,string|boolean>;draft:LegacyAnswerDraft;ownerId:string|null}>(
+  const answerSaveQueue = useMemo(()=>new ResponseSaveQueue<{answerText:string;answerLatex?:string|null;answerFormat?:string;tableAnswers?:Record<string,string|boolean>;draft:LegacyAnswerDraft;ownerId:string|null}>(
     async (questionId,payload)=>{
-      const {data,error}=await supabase.functions.invoke('submit-student-answer',{body:{examId,questionId,answerText:payload.answerText,answerLatex:payload.answerLatex,answerFormat:payload.answerFormat,isFlagged:payload.isFlagged,tableAnswers:payload.tableAnswers}});
+      const {data,error}=await supabase.functions.invoke('submit-student-answer',{body:{examId,questionId,answerText:payload.answerText,answerLatex:payload.answerLatex,answerFormat:payload.answerFormat,tableAnswers:payload.tableAnswers}});
       if(error || !data?.success)throw new Error('Answer could not be saved. Please retry.');
     },
     (questionId,payload)=>{
@@ -857,6 +859,7 @@ const ExamInProgress = () => {
         savedSet.add(ans.question_id);
       });
       
+      flagSnapshot.current = flaggedSet;
       setFlaggedQuestions(flaggedSet);
       setTableGridAnswers(tableGridAnswersMap);
       setGraphAnswers(graphAnswersMap);
@@ -987,11 +990,11 @@ const ExamInProgress = () => {
       tableAnswers:questionTableAnswers};
   };
 
-  const handleSaveAnswer = async (questionId: string, isFlagged?:boolean) => {
+  const handleSaveAnswer = async (questionId: string) => {
     setAutoSaveStatus('saving');
     try {
       const draft:LegacyAnswerDraft=structuredClone(responseState.current.current[questionId]??{version:1 as const});
-      answerSaveQueue.update(questionId,{...answerPayload(questionId), isFlagged, draft, ownerId:responseOwner.current});
+      answerSaveQueue.update(questionId,{...answerPayload(questionId), draft, ownerId:responseOwner.current});
       await answerSaveQueue.flush(questionId);
       await saveTimerState();
       setAutoSaveStatus(dirtyResponseIds.current.size?'saving':'saved');
@@ -1048,7 +1051,7 @@ const ExamInProgress = () => {
 
   const submitOnce = async (method: SubmissionMethod, selfMarkScores: Record<string, number>, expectedChoiceRevision?: number) => {
     const {data,error} = await supabase.functions.invoke('submit-exam', {
-      body:{examId,method,timeTakenSeconds:Math.max(0, Math.floor((Date.now() - startTime.current) / 1000)),selfMarkScores,
+      body:{examId,method,flaggedQuestionIds:[...flagSnapshot.current],timeTakenSeconds:Math.max(0, Math.floor((Date.now() - startTime.current) / 1000)),selfMarkScores,
         ...(expectedChoiceRevision !== undefined && {expectedChoiceRevision})},
     }).catch(error => ({data:null, error}));
     // A lost receipt may also mean the server has already frozen the attempt.
@@ -1415,25 +1418,24 @@ const ExamInProgress = () => {
   // Toggle flag for a question and persist to backend
   const toggleFlag = async (questionId: string) => {
     if (hasChoiceLayout && (choiceEditsLocked || !questions.some(q => q.id === questionId && countsForAttempt(q)))) return;
-    const newFlagged = !flaggedQuestions.has(questionId);
-    
-    // Optimistic update
-    setFlaggedQuestions(prev => {
-      const newSet = new Set(prev);
-      if (newFlagged) {
-        newSet.add(questionId);
-      } else {
-        newSet.delete(questionId);
-      }
-      return newSet;
+    if (!examId || isReadOnly || submitting.current || locked) return;
+    const next = new Set(flagSnapshot.current);
+    const selected = !next.has(questionId);
+    if (selected) next.add(questionId); else next.delete(questionId);
+    flagSnapshot.current = next;
+    setFlaggedQuestions(next);
+    // Do not serialize a structured answer as plain text just to flag it.
+    // Hand-in independently carries the current snapshot, including removals.
+    flagWrites.current = flagWrites.current.then(async () => {
+      const {error} = await supabase.rpc('save_exam_flag', {
+        p_exam_id:examId, p_question_id:questionId, p_flag:selected,
+      });
+      if (error) throw error;
+    }).catch(() => {
+      if (activeExamId.current === examId && !submitting.current)
+        toast({title:'Flag not saved',description:'Keep this page open. Your flags will also be sent at hand-in.',variant:'destructive'});
     });
-    
-    // Flags and edits must use the same serialization and ordered writes.
-    try {
-      await handleSaveAnswer(questionId,newFlagged);
-    } catch (error) {
-      console.error('Failed to save flag state:', error);
-    }
+    await flagWrites.current;
   };
 
   const toggleNavigation = () => setHideNavigation(!hideNavigation);
