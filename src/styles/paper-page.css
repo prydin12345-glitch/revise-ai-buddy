@@ -6,8 +6,8 @@
   background: radial-gradient(820px 620px at 82% 62%, var(--glow), transparent 76%), linear-gradient(180deg, var(--base), hsl(var(--background)) 94%);
   color: hsl(var(--foreground)); font-size: 16px; line-height: 1.5;
 }
-/* Paper stays pale at night, a little softer than white. */
-.dark .paper-page { --paper: #e3e9f1; --paper-line: #a7b3c2; --paper-under: #b9c4d2; --pp-soft: #d5dee8; }
+/* At night the paper is navy, as on the marked paper. */
+.dark .paper-page { --paper: #141e2f; --paper-text: #f0f6fc; --paper-mute: #a9b4c2; --paper-line: #3a4a63; --paper-under: #0f1726; --pp-soft: #d5dee8; }
 .paper-page[data-plain] { background: hsl(var(--background)); }
 .paper-page :focus-visible { outline: 3px solid hsl(var(--accent-foreground)); outline-offset: 2px; }
 .pp-scene { position: absolute; right: -60px; bottom: -40px; width: 730px; max-width: none; height: 535px; object-fit: contain; pointer-events: none;

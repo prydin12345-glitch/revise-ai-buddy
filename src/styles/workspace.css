@@ -143,8 +143,6 @@
     }
     .examly-assessment .quiz-parent-stem { background: hsl(var(--surface-panel-2)); backdrop-filter: none; }
     .examly-assessment .answer-slate { background: hsl(var(--surface-inset)); }
-    .examly-review .prose { line-height: 1.75; }
-    .examly-review .prose :is(p, li) { font-size: 1rem; }
 
     @media (prefers-reduced-motion: reduce) {
       .examly-workspace * { scroll-behavior: auto !important; }

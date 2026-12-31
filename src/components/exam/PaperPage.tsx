@@ -37,8 +37,6 @@ export function PaperPage({ paper, backLabel, onBack, onStart, onStar, onPdf, on
   const known = paper ?? lift;
   const colour = known?.colour;
   const look = useMemo(() => subjectLook(colour ?? '#2471D5', dark), [colour, dark]);
-  // Paper stays pale in both themes, so its ink is always the light theme's.
-  const paperInk = useMemo(() => subjectLook(colour ?? '#2471D5', false).ink, [colour]);
 
   useLayoutEffect(() => {
     const page = sheet.current;
@@ -54,7 +52,7 @@ export function PaperPage({ paper, backLabel, onBack, onStart, onStar, onPdf, on
   const words = paper?.words;
   const topics = paper?.topics.filter(Boolean) ?? [];
   const longest = Math.max(0, ...(known?.title ?? '').split(/[\s-]+/).map(word => word.length));
-  const style = { '--glow': look.glow, '--base': look.base, '--deep': look.folder.deep, '--edge-line': look.folder.edge, '--subject-ink': look.ink, '--paper-ink': paperInk } as CSSProperties;
+  const style = { '--glow': look.glow, '--base': look.base, '--deep': look.folder.deep, '--edge-line': look.folder.edge, '--subject-ink': look.ink, '--paper-ink': look.ink } as CSSProperties;
 
   return (
     <section className="paper-page" style={style} data-plain={!known || undefined} data-moving={moving || undefined} aria-busy={!paper || undefined} aria-label={known?.title}>

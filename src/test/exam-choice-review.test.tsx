@@ -54,7 +54,8 @@ it('labels the abandoned Q3 draft and excludes it from all marking indicators an
   expect(screen.getByText('Retained coastal draft')).toBeInTheDocument();
   expect(screen.queryByText('No answer provided')).not.toBeInTheDocument();
   expect(screen.getAllByText('Mark scheme')).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button', { name: /lost 1/i }));
+  fireEvent.click(screen.getByRole('button', { name: /All questions/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Lost marks\s*1/ }));
   expect(screen.getByText('Question four answer')).toBeInTheDocument();
   expect(screen.queryByText('Retained coastal draft')).not.toBeInTheDocument();
 });
@@ -146,11 +147,12 @@ it.each(["student", "tutor", "hidden"])("retains fractional awards and releases 
       expect(await screen.findByText("Scores Hidden")).toBeVisible();
       expect(screen.queryByText("87.25/120")).toBeNull();
       expect(screen.queryByText("3.25/36")).toBeNull();
+      expect(screen.queryByLabelText("3.25 of 36 marks")).toBeNull();
       expect(screen.queryByText(warning)).toBeNull();
       expect(screen.queryByText("A valid alternative method.")).toBeNull();
     } else {
       expect(await screen.findByText("87.25/120")).toBeInTheDocument();
-      expect(screen.getByText(viewer === "tutor" ? "3.25/36 marks" : "3.25/36")).toBeVisible();
+      expect(viewer === "tutor" ? screen.getByText("3.25/36 marks") : screen.getByLabelText("3.25 of 36 marks")).toBeVisible();
       expect(screen.getByText(warning)).toBeVisible();
       expect(screen.getByText("A valid alternative method.")).toBeVisible();
       if (viewer === "student") expect(screen.getByTitle("Score: 3.25/36")).toBeInTheDocument();
