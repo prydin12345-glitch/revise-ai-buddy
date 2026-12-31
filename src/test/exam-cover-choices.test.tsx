@@ -38,9 +38,9 @@ const props = {
   totalQuestions: 16, timerEnabled: true, durationMinutes: 150, topics: [], useOriginalStructure: false, includeMCQ: false, notes: "",
 };
 
-const saved = { status: "published", createdAt: "2026-10-01", state: "not-started" as const, questions: 16, answered: 0, timed: true, minutes: 150, timeLabel: "2hr 30min", lastOpened: "Never", waiting: false };
+const saved = { owned: true, status: "published", createdAt: "2026-10-01", state: "not-started" as const, questions: 16, answered: 0, timed: true, minutes: 150, timeLabel: "2hr 30min", lastOpened: "Never", waiting: false };
 const lines = (choices: ReturnType<typeof coverChoices>) => {
-  const words = examPageWords({ ...saved, choices });
+  const words = examPageWords({ ...saved, choices, totalMarks: choices ? 240 : null });
   return { facts: words.facts.map(fact => `${fact.value} ${fact.label}`), rules: words.rules.map(rule => [rule.title, rule.text].filter(Boolean).join(": ")) };
 };
 

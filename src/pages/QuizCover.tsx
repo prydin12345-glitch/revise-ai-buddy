@@ -1,6 +1,8 @@
 import { useLibraryItemActions } from "@/hooks/use-library-item-actions";
 import { LibraryDeleteDialog } from "@/components/shared/LibraryDeleteDialog";
-import { hasAppHistory } from "@/lib/workspace-navigation";
+import { usePaperCover } from "@/hooks/use-paper-cover";
+import { loadLibraryQuestionMetadata } from "@/lib/library-question-metadata";
+import { sumLibraryMarks } from "@/lib/library-item-cache";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
@@ -60,11 +62,16 @@ const QuizCover = () => {
 
   const [loading, setLoading] = useState(true);
   const [set, setSet] = useState<PracticeSet | null>(null);
+  const [totalMarks, setTotalMarks] = useState<number | null>(null);
   const [questionsAttempted, setQuestionsAttempted] = useState(0);
   const [completedAt, setCompletedAt] = useState<string | null>(null);
   const [lastAccessed, setLastAccessed] = useState<string>("Never");
   const [timeSpentSec, setTimeSpentSec] = useState(0);
-  const [isFavourite, setIsFavourite] = useState(false);
+  // The same folder rules as the library, so the paper keeps its subject's name and colour.
+  const folder = set && !subjectsLoading ? paperFolders([{ id: set.id, subject: set.subject_id, title: set.set_name, stage: "todo" }], subjects, false).find(item => item.papers.length) : undefined;
+  const cover = usePaperCover("quiz", set, folder?.name);
+  const { setStars } = cover;
+  const [starUnavailable, setStarUnavailable] = useState(false);
 
   const [editOpen, setEditOpen] = useState(false);
   const itemActions = useLibraryItemActions("quiz");
@@ -88,10 +95,12 @@ const QuizCover = () => {
 
         const [
           { data: setData, error: setErr },
-          { data: prog },
-          { data: fav },
+          questions,
+          { data: prog, error: progressError },
+          { data: fav, error: favouriteError },
         ] = await Promise.all([
           supabase.from("practice_question_sets").select("*").eq("id", setId).maybeSingle(),
+          loadLibraryQuestionMetadata("quiz", [setId]).catch(() => []),
           supabase
             .from("practice_set_progress")
             .select("*")
@@ -107,7 +116,10 @@ const QuizCover = () => {
         ]);
 
         if (cancelled) return;
+        setStarUnavailable(!!favouriteError);
+        if (favouriteError) toast({ title: "Couldn’t load your star", description: "Refresh to try again.", variant: "destructive" });
         if (setErr) throw setErr;
+        if (progressError) throw progressError;
         if (!setData) {
           toast({ title: "Not found", description: "Quiz not found", variant: "destructive" });
           navigate("/quizzes");
@@ -115,21 +127,18 @@ const QuizCover = () => {
         }
 
         setSet(setData as PracticeSet);
-        setIsFavourite(!!fav);
+        setStars(new Set(fav ? [setId] : []));
         setEditForm({
           set_name: setData.set_name,
           subject_id: setData.subject_id,
           created_at: new Date(setData.created_at).toISOString().split("T")[0],
         });
 
-        if (prog) {
-          setQuestionsAttempted(prog.questions_attempted || 0);
-          setCompletedAt(prog.completed_at || null);
-          setTimeSpentSec(prog.time_spent_seconds || 0);
-          if (prog.last_accessed_at) {
-            setLastAccessed(new Date(prog.last_accessed_at).toLocaleDateString("en-GB"));
-          }
-        }
+        setTotalMarks(questions.length === setData.question_count ? sumLibraryMarks(questions) : null);
+        setQuestionsAttempted(prog?.questions_attempted || 0);
+        setCompletedAt(prog?.completed_at || null);
+        setTimeSpentSec(prog?.time_spent_seconds || 0);
+        setLastAccessed(prog?.last_accessed_at || "Never");
       } catch (err: any) {
         toast({ title: "Load failed", description: err.message, variant: "destructive" });
       } finally {
@@ -140,12 +149,7 @@ const QuizCover = () => {
     return () => {
       cancelled = true;
     };
-  }, [setId, navigate]);
-
-  const goBack = () => {
-    if (hasAppHistory()) navigate(-1);
-    else navigate("/quizzes");
-  };
+  }, [setId, navigate, setStars]);
 
   const totalQuestions = set?.question_count ?? 0;
 
@@ -164,46 +168,18 @@ const QuizCover = () => {
     }
   };
 
-  const handleToggleFavourite = async () => {
-    if (!set) return;
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) return;
-      if (isFavourite) {
-        await supabase
-          .from("favourite_practice_sets")
-          .delete()
-          .eq("user_id", user.id)
-          .eq("set_id", set.id);
-        setIsFavourite(false);
-      } else {
-        await supabase
-          .from("favourite_practice_sets")
-          .insert({ user_id: user.id, set_id: set.id });
-        setIsFavourite(true);
-      }
-    } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
-    }
-  };
-
   const handleSaveEdit = async () => {
-    if (!set) return;
+    if (!set || !cover.owned || !cover.ownerId) return;
     try {
-      const { error } = await supabase
-        .from("practice_question_sets")
-        .update({
-          set_name: editForm.set_name,
-          subject_id: editForm.subject_id,
-          created_at: editForm.created_at || set.created_at,
-        })
-        .eq("id", set.id);
+      const changes = { ...editForm, created_at: editForm.created_at || set.created_at };
+      const { data, error } = await supabase.from("practice_question_sets").update(changes)
+        .eq("id", set.id).eq("user_id", cover.ownerId).select("id").single();
       if (error) throw error;
+      if (data?.id !== set.id) throw new Error("This paper could not be updated.");
+      setSet({ ...set, ...changes });
+      await cover.edited(changes);
       toast({ title: "Success", description: "Quiz updated successfully" });
       setEditOpen(false);
-      setSet({ ...set, ...editForm, created_at: editForm.created_at || set.created_at });
     } catch (err: any) {
       toast({ title: "Update failed", description: err.message, variant: "destructive" });
     }
@@ -214,39 +190,36 @@ const QuizCover = () => {
     await generateStudentPDF({ contentType: "practice", contentId: set.id });
   };
 
-  // The same folder rules as the library, so the paper keeps its subject's name and colour.
-  const folder = set && !subjectsLoading ? paperFolders([{ id: set.id, subject: set.subject_id, title: set.set_name, stage: "todo" }], subjects, false).find(item => item.papers.length) : undefined;
-
   return (
     <DashboardLayout>
       <PaperPage
-        paper={loading || !set || !folder ? null : {
+        paper={loading || !set || set.id !== setId || !folder ? null : {
           title: set.set_name || "Untitled quiz",
           subject: folder.name, colour: folder.colour, art: folder.art,
           level: [set.educational_tier && (LEVEL_DISPLAY_NAMES[set.educational_tier] ?? set.educational_tier), set.exam_board && `${getBoardDisplayName(set.exam_board)} style`].filter((text): text is string => !!text),
           topics: set.subtopics || [],
-          starred: isFavourite,
+          owned: cover.owned, starred: cover.starred, starPending: starUnavailable || cover.starPending,
           words: quizPageWords({
-            createdAt: set.created_at, state: quizState,
+            createdAt: set.created_at, state: quizState, totalMarks, owned: cover.owned,
             questions: totalQuestions, answered: questionsAttempted,
             difficulty: set.difficulty_level || set.difficulty_mode || "Medium",
             completedAt, secondsSpent: timeSpentSec, lastOpened: lastAccessed,
-            score: libraryScores(stats, "quiz").scores.get(set.id),
+            score: completedAt ? libraryScores(stats, "quiz").scores.get(set.id) : undefined,
           }),
         }}
         backLabel="Practice library"
-        onBack={goBack}
+        onBack={cover.back}
         onStart={continueRoute}
-        onStar={handleToggleFavourite}
-        onPdf={() => setPdfOpen(true)}
-        onEdit={() => setEditOpen(true)}
-        onDelete={() => { if (set) itemActions.requestDelete({ ...set, title: set.set_name }); }}
+        onStar={cover.toggleStar}
+        onPdf={button => { cover.remember(button); setPdfOpen(true); }}
+        onEdit={button => { if (cover.owned) { cover.remember(button); setEditOpen(true); } }}
+        onDelete={() => { if (cover.owned && set) itemActions.requestDelete({ ...set, title: set.set_name }); }}
       />
 
       {!loading && set && <>
         {/* Edit Dialog */}
-        <Dialog open={editOpen} onOpenChange={setEditOpen}>
-          <DialogContent>
+        <Dialog open={cover.owned && editOpen} onOpenChange={setEditOpen}>
+          <DialogContent onCloseAutoFocus={cover.restoreFocus}>
             <DialogHeader>
               <DialogTitle>Edit Quiz</DialogTitle>
               <DialogDescription>Update the quiz details below</DialogDescription>
@@ -305,12 +278,13 @@ const QuizCover = () => {
         </Dialog>
 
         {/* Delete Dialog */}
-        <LibraryDeleteDialog title={itemActions.deleteItem?.title} pending={!!itemActions.deleteItem && itemActions.pending.has(itemActions.deleteItem.id)} error={itemActions.deleteError} onCancel={itemActions.closeDelete} onConfirm={() => { void itemActions.confirmDelete().then(deleted => { if (deleted) navigate("/quizzes"); }); }} />
+        <LibraryDeleteDialog title={itemActions.deleteItem?.title} pending={!!itemActions.deleteItem && itemActions.pending.has(itemActions.deleteItem.id)} error={itemActions.deleteError} onCancel={itemActions.closeDelete} onConfirm={() => { void itemActions.confirmDelete().then(deleted => { if (deleted) cover.back(); }); }} />
 
         {/* PDF Download Modal */}
         <StudentPDFDownloadModal
           open={pdfOpen}
           onOpenChange={setPdfOpen}
+          onCloseAutoFocus={cover.restoreFocus}
           contentType="practice"
           contentId={set.id}
           contentTitle={set.set_name}

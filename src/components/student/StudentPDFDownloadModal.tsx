@@ -17,6 +17,7 @@ interface StudentPDFDownloadModalProps {
   contentId: string;
   contentTitle: string;
   onDownload: () => Promise<void>;
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 export const StudentPDFDownloadModal = ({
@@ -25,6 +26,7 @@ export const StudentPDFDownloadModal = ({
   contentType,
   contentTitle,
   onDownload,
+  onCloseAutoFocus,
 }: StudentPDFDownloadModalProps) => {
   const [isDownloading, setIsDownloading] = useState(false);
 
@@ -44,7 +46,7 @@ export const StudentPDFDownloadModal = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus} className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Download className="h-5 w-5" />

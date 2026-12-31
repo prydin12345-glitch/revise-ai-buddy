@@ -3,7 +3,8 @@ import type { ExamProgress } from "@/pages/MyExams";
 import { LibraryPaperCard, type FavouriteProps, type LibraryCardActions } from "@/components/shared/LibraryPaperCard";
 import { paperDate, type PaperScore } from "@/lib/paper-library-model";
 import {edexcelBiologyBPaperLabel} from '@/lib/biology-paper-display';
-import { useNavigate } from "react-router-dom";
+import { paperOrigin } from "@/lib/paper-folder-navigation";
+import { useLocation, useNavigate } from "react-router-dom";
 import { getBoardDisplayName } from "@/lib/board-scrubber";
 import { LEVEL_DISPLAY_NAMES } from "@/lib/board-level-mapping";
 
@@ -48,6 +49,7 @@ export const ExamCard = ({
   actions,
 }: ExamCardProps) => {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const savedPaper=edexcelBiologyBPaperLabel(exam.generation_context);
   const boardLabel = exam.exam_board ? getBoardDisplayName(exam.exam_board) : null;
@@ -81,7 +83,7 @@ export const ExamCard = ({
       onOpen={() => {
         if (!isArchived) navigate(progress.markingStep
           ? getExamNavigationUrl(exam.id, progress.examState, progress.markingStep)
-          : `/exam/${exam.id}/cover`);
+          : `/exam/${exam.id}/cover`, { state: paperOrigin("exam", location) });
       }}
     />
   );
