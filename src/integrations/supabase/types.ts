@@ -888,6 +888,7 @@ export type Database = {
           marking_method: string | null
           marking_started_at: string | null
           marking_token: string | null
+          review_version: string | null
           self_mark_revision: number
           self_marks: NonNullable<Json>
           status: string | null
@@ -913,6 +914,7 @@ export type Database = {
           marking_method?: string | null
           marking_started_at?: string | null
           marking_token?: string | null
+          review_version?: string | null
           self_mark_revision?: number
           self_marks?: NonNullable<Json>
           status?: string | null
@@ -937,6 +939,7 @@ export type Database = {
           marking_method?: string | null
           marking_started_at?: string | null
           marking_token?: string | null
+          review_version?: string | null
           self_mark_revision?: number
           self_marks?: NonNullable<Json>
           status?: string | null
@@ -1451,6 +1454,111 @@ export type Database = {
             columns: ["student_id"]
             isOneToOne: false
             referencedRelation: "user_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mark_report_owner: {
+        Row: {
+          singleton: boolean
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          singleton?: boolean
+          user_id: string
+        }
+        Update: {
+          singleton?: boolean
+          user_id?: string
+        }
+        Relationships: []
+      }
+      mark_reports: {
+        Row: {
+          deliver_at: string
+          exam_id: string
+          id: string
+          last_request: string
+          note: string | null
+          opened_at: string | null
+          question_id: string
+          revision: number
+          session_id: string
+          submission_id: string
+          teacher_id: string | null
+          version: string
+        }
+        ComputedFields: never
+        Insert: {
+          deliver_at: string
+          exam_id: string
+          id?: string
+          last_request: string
+          note?: string | null
+          opened_at?: string | null
+          question_id: string
+          revision?: number
+          session_id: string
+          submission_id: string
+          teacher_id?: string | null
+          version: string
+        }
+        Update: {
+          deliver_at?: string
+          exam_id?: string
+          id?: string
+          last_request?: string
+          note?: string | null
+          opened_at?: string | null
+          question_id?: string
+          revision?: number
+          session_id?: string
+          submission_id?: string
+          teacher_id?: string | null
+          version?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mark_reports_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "exams"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mark_reports_exam_id_fkey"
+            columns: ["exam_id"]
+            isOneToOne: false
+            referencedRelation: "student_exam_progress"
+            referencedColumns: ["exam_id"]
+          },
+          {
+            foreignKeyName: "mark_reports_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "exam_question_metadata"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mark_reports_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "exam_questions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mark_reports_submission_id_fkey"
+            columns: ["submission_id"]
+            isOneToOne: false
+            referencedRelation: "exam_submission_metadata"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mark_reports_submission_id_fkey"
+            columns: ["submission_id"]
+            isOneToOne: false
+            referencedRelation: "exam_submissions"
             referencedColumns: ["id"]
           },
         ]
@@ -2797,8 +2905,10 @@ export type Database = {
           id: string
           is_correct: boolean | null
           is_flagged: boolean | null
+          mark_points: Json | null
           question_id: string
           score: number | null
+          self_assessed: boolean | null
           student_id: string
           submitted_at: string
           table_answers: Json | null
@@ -2814,8 +2924,10 @@ export type Database = {
           id?: string
           is_correct?: boolean | null
           is_flagged?: boolean | null
+          mark_points?: Json | null
           question_id: string
           score?: number | null
+          self_assessed?: boolean | null
           student_id: string
           submitted_at?: string
           table_answers?: Json | null
@@ -2830,8 +2942,10 @@ export type Database = {
           id?: string
           is_correct?: boolean | null
           is_flagged?: boolean | null
+          mark_points?: Json | null
           question_id?: string
           score?: number | null
+          self_assessed?: boolean | null
           student_id?: string
           submitted_at?: string
           table_answers?: Json | null
@@ -3943,6 +4057,17 @@ export type Database = {
         }
         Returns: Json
       }
+      begin_flagged_exam_submission: {
+        Args: {
+          p_exam_id: string
+          p_expected_choice_revision: number
+          p_flags: string[]
+          p_method: string
+          p_time_taken: number
+          p_user_id: string
+        }
+        Returns: Json
+      }
       begin_profile_builder_job_call: {
         Args: {
           p_owner: string
@@ -4203,6 +4328,15 @@ export type Database = {
         Args: { _group_id: string; _user_id: string }
         Returns: boolean
       }
+      mark_report_inbox: { Args: { p_open?: string }; Returns: Json }
+      mark_report_scope: {
+        Args: { p_submission: string; p_version: string }
+        Returns: {
+          exam: string
+          student: string
+          teacher: string
+        }[]
+      }
       profile_builder_job_json: {
         Args: {
           p: Omit<
@@ -4245,6 +4379,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      reportable_questions: {
+        Args: { p_submission: string }
+        Returns: string[]
+      }
       reserve_ai_request: {
         Args: {
           p_burst_limit: number
@@ -4264,6 +4402,31 @@ export type Database = {
         }
         Returns: undefined
       }
+      review_assignments: {
+        Args: { p_exam_id: string; p_user_id: string }
+        Returns: {
+          assigned_by: string
+          assignment_type: string
+          class_name: string | null
+          created_at: string
+          deadline: string | null
+          exam_id: string
+          id: string
+          is_active: boolean
+          is_grades_released: boolean
+          marks_release_date: string | null
+          marks_visibility: string | null
+          metadata: Json | null
+          release_date: string | null
+          target_id: string | null
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "exam_assignments"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       save_builder_profile: {
         Args: {
           p_context: Json
@@ -4277,6 +4440,10 @@ export type Database = {
       }
       save_curriculum_change: {
         Args: { p_clear: Json; p_values: Json }
+        Returns: undefined
+      }
+      save_exam_flag: {
+        Args: { p_exam_id: string; p_flag: boolean; p_question_id: string }
         Returns: undefined
       }
       save_exam_progress_secure: {
@@ -4314,6 +4481,19 @@ export type Database = {
       save_setup_subjects: {
         Args: { p_finish: boolean; p_role: string; p_subjects: Json }
         Returns: undefined
+      }
+      student_mark_reports: {
+        Args: {
+          p_action: string
+          p_exam: string
+          p_note?: string
+          p_question?: string
+          p_request?: string
+          p_revision?: number
+          p_session: string
+          p_version: string
+        }
+        Returns: Json
       }
       user_owns_exam: {
         Args: { _exam_id: string; _user_id: string }
