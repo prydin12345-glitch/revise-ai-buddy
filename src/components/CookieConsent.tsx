@@ -188,8 +188,7 @@ export const CookieConsent = () => {
                     We use cookies
                   </h3>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    We use cookies to keep you signed in and improve your
-                    experience. We never use cookies for advertising.{" "}
+                    Choose which optional cookies to allow.{" "}
                     <Link to="/privacy" className="text-primary underline">
                       Learn more
                     </Link>

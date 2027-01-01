@@ -45,6 +45,7 @@ type Options = {
     method?: string;
     authorization?: string | null;
     invalidJwt?: boolean;
+    publicAccount?: boolean;
     ownerId?: string;
     quotaAllowed?: boolean;
     body?: Record<string, unknown>;
@@ -68,9 +69,9 @@ async function practice(endpoint: string, options: Options = {}) {
   const calls: any[] = [], writes: any[] = [], reads: any[] = [], errors: any[] = [], quotaCalls: any[] = [], claimsCalls: string[] = [], backgroundTasks: Promise<void>[] = [], serveHandlers: any[] = [], aiUrls: string[] = [];
   const creditEvents: any[] = [];
   const client = {
-    auth: { async getClaims(token: string) {
+    auth: { async getUser(token: string) {
       claimsCalls.push(token);
-      return options.request?.invalidJwt ? { data: null, error: { message: 'Invalid fixture token' } } : { data: { claims: { sub: 'owner' } }, error: null };
+      return options.request?.invalidJwt ? { data: null, error: { message: 'Invalid fixture token' } } : { data: { user: { id: 'owner',app_metadata:{examly_qa:options.request?.publicAccount ? [] : ['curriculum','resources']} } }, error: null };
     } },
     async rpc(name: string, args: any) {
       if (name === 'examly_credit_action') {
@@ -89,6 +90,7 @@ async function practice(endpoint: string, options: Options = {}) {
     q.then = (resolve: any, reject: any) => {
       let data: any = [];
       if (op !== 'select') { writes.push({ table, op, value: structuredClone(value) }); if (table === 'practice_question_sets' && op === 'update') Object.assign(set, value); }
+      if (table === 'user_roles') data = [{role:'student'}];
       if (table === 'user_preferences') data = { curriculum_region: 'england' };
       if (table === 'subject_exam_profiles') data = {updated_at:'rev'};
       if (table === 'question_generation_cache' && op==='delete') data={id:filters.id};
@@ -255,6 +257,13 @@ describe.each(endpoints)('%s actual HTTP boundary', endpoint => {
     const result = await request({ ownerId: 'another-student' });
     expect(result.response?.status).toBe(403); expect(result.quotaCalls).toHaveLength(1);
     expect(result.backgroundTasks).toHaveLength(0); expect(result.calls).toHaveLength(0); expect(result.writes).toHaveLength(0);
+  });
+  it('rejects queued unreviewed profiles before a background task or credit hold',async()=>{
+    const result=await request({publicAccount:true});
+    expect(result.response?.status).toBe(403);
+    expect(result.backgroundTasks).toHaveLength(0);
+    expect(result.calls).toHaveLength(0);
+    expect(result.writes).toHaveLength(0);
   });
   it('honours the quota decision without dispatching generation or modifying questions', async () => {
     const result = await request({ quotaAllowed: false });

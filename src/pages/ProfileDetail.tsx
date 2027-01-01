@@ -1,3 +1,5 @@
+import { useLaunch } from "@/launch";
+import {eligibleProfile} from "../../supabase/functions/_shared/launch-assessments";
 import { profileNeedsSetup } from '../../supabase/functions/_shared/profile-readiness';
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
@@ -37,6 +39,7 @@ interface ProfileStats {
 export default function ProfileDetail() {
   const { subjectName, profileId } = useParams<{ subjectName: string; profileId: string }>();
   const navigate = useNavigate();
+  const access = useLaunch();
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [stats, setStats] = useState<ProfileStats | null>(null);
@@ -191,6 +194,7 @@ export default function ProfileDetail() {
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-bold text-foreground tracking-tight">
                 {profile.profile_name}
+                {!access.curriculum && !eligibleProfile(profile) && <small className="block">Legacy · unavailable for new generation</small>}
               </h1>
               <div className="flex flex-wrap items-center gap-2 mt-1.5">
                 {profile.exam_board && (
@@ -224,7 +228,7 @@ export default function ProfileDetail() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button disabled={profileNeedsSetup(profile)}
+            <button disabled={profileNeedsSetup(profile) || (!access.curriculum && !eligibleProfile(profile))}
               onClick={() =>
                 navigate(`/create-practice-questions?profileId=${profileId}&subject=${encodeURIComponent(decodedSubject)}`)
               }
@@ -233,7 +237,7 @@ export default function ProfileDetail() {
               <ListChecks className="w-3.5 h-3.5" />
               Practice quiz
             </button>
-            <button disabled={profileNeedsSetup(profile)}
+            <button disabled={profileNeedsSetup(profile) || (!access.curriculum && !eligibleProfile(profile))}
               onClick={() =>
                 navigate(`/upload?profileId=${profileId}&subject=${encodeURIComponent(decodedSubject)}`)
               }

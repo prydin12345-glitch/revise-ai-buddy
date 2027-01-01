@@ -97,20 +97,20 @@ export const PUBLIC_DOMAIN_WORKS: LiteraryWork[] = [
     publicDomainUK: true, publicDomainUS: true },
   { title: 'Lord of the Flies', author: 'William Golding', deathYear: 1993,
     publicDomainUK: false, publicDomainUS: false,
-    notes: 'UK copyright until 2063. Excerpt only — max 300 words.' },
+    notes: 'UK copyright until 2063. Use analysis questions only.' },
 ];
 
 export const COPYRIGHTED_WORKS: CopyrightedWork[] = [
   { title: 'An Inspector Calls', author: 'J.B. Priestley', deathYear: 1984,
     ukCopyrightUntil: 2054,
-    notes: 'Very commonly studied at GCSE. Excerpt max 300 words.' },
+    notes: 'Very commonly studied at GCSE. Use analysis questions only.' },
   { title: 'Never Let Me Go', author: 'Kazuo Ishiguro', deathYear: null,
-    ukCopyrightUntil: null, notes: 'Author still living. Excerpt max 300 words.' },
+    ukCopyrightUntil: null, notes: 'Author still living. Use analysis questions only.' },
   { title: 'The Curious Incident of the Dog in the Night-Time',
     author: 'Mark Haddon', deathYear: null,
-    ukCopyrightUntil: null, notes: 'Author still living. Excerpt max 300 words.' },
+    ukCopyrightUntil: null, notes: 'Author still living. Use analysis questions only.' },
   { title: 'Of Mice and Men', author: 'John Steinbeck', deathYear: 1968,
-    ukCopyrightUntil: 2038, notes: 'UK copyright until 2038. Excerpt max 300 words.' },
+    ukCopyrightUntil: 2038, notes: 'UK copyright until 2038. Use analysis questions only.' },
   { title: 'The Great Gatsby', author: 'F. Scott Fitzgerald', deathYear: 1940,
     ukCopyrightUntil: 2010,
     notes: 'UK public domain since 2010. US public domain since 2021.' },
@@ -118,7 +118,7 @@ export const COPYRIGHTED_WORKS: CopyrightedWork[] = [
     deathYear: 1983, ukCopyrightUntil: 2053,
     notes: 'Still under copyright in UK.' },
   { title: 'Blood Brothers', author: 'Willy Russell', deathYear: null,
-    ukCopyrightUntil: null, notes: 'Author still living. Excerpt max 300 words.' },
+    ukCopyrightUntil: null, notes: 'Author still living. Use analysis questions only.' },
   { title: 'The History Boys', author: 'Alan Bennett', deathYear: null,
     ukCopyrightUntil: null, notes: 'Author still living. Do not reproduce.' },
 ];
@@ -144,9 +144,5 @@ export const getWorkCopyrightStatus = (titleOrAuthor: string): {
   return { status: 'unknown', work: null };
 };
 
-export const getMaxExcerptWords = (titleOrAuthor: string): number => {
-  const { status } = getWorkCopyrightStatus(titleOrAuthor);
-  if (status === 'public_domain') return 2000;
-  if (status === 'copyrighted') return 300;
-  return 200;
-};
+// A title alone cannot identify a permitted edition.
+export const getMaxExcerptWords = (_titleOrAuthor: string): number => 0;

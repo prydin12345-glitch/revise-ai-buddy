@@ -1,3 +1,4 @@
+import { LaunchGuard, LaunchProvider } from "./launch";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -90,7 +91,7 @@ const App = () => {
       <TooltipProvider>
         <Sonner />
         <BrowserRouter>
-          <WorkspaceSession>
+          <WorkspaceSession><LaunchProvider>
           <PreferencesApplier />
           <WorkspaceRouteViewport>
               {/* Public routes — no guard */}
@@ -102,10 +103,10 @@ const App = () => {
               <Route path="/privacy" element={<Privacy />} />
               <Route path="/terms" element={<Terms />} />
               <Route path="/image-credits" element={<ImageCredits />} />
-              <Route path="/onboarding" element={<Onboarding />} />
+              <Route path="/onboarding" element={<LaunchGuard><Onboarding /></LaunchGuard>} />
 
               {/* One stable guard across protected pages; ownership changes reset the viewport. */}
-              <Route element={<OnboardingGuard><WorkspacePageReady><Outlet /></WorkspacePageReady></OnboardingGuard>}>
+              <Route element={<OnboardingGuard><LaunchGuard><WorkspacePageReady><Outlet /></WorkspacePageReady></LaunchGuard></OnboardingGuard>}>
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/stats" element={<Stats />} />
               <Route path="/my-subjects" element={<MySubjects />} />
@@ -152,7 +153,7 @@ const App = () => {
               <Route path="*" element={<NotFound />} />
           </WorkspaceRouteViewport>
           <CookieConsent />
-          </WorkspaceSession>
+          </LaunchProvider></WorkspaceSession>
         </BrowserRouter>
       </TooltipProvider>
     </QueryClientProvider>

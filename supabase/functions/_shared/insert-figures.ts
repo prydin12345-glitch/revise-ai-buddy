@@ -570,7 +570,7 @@ Q4 (10 marks): "How is <character/place> presented across the passage as a whole
 
 
 // ── Studied-text copyright routing ──────────────────────────────────────────
-// Public domain (UK: author died 70+ years ago) → real extracts may be quoted.
+// Public domain (UK: author died 70+ years ago) → title classification only, no edition rights.
 // In copyright or unknown → essay-prompt mode only, never reproduce passages.
 const PD_AUTHORS = /shakespeare|dickens|austen|bront[eë]|stevenson|shelley|hardy|chaucer|blake|wordsworth|keats|byron|coleridge|wilde|conan doyle|doyle|owen|sassoon|rossetti|browning|tennyson|orwell|eliot|gaskell|wells|stoker|swift|defoe/i;
 const PD_TITLES = /othello|macbeth|romeo|tempest|merchant of venice|much ado|julius caesar|hamlet|king lear|christmas carol|jekyll|frankenstein|pride and prejudice|wuthering heights|jane eyre|great expectations|sign of four|dr(acula)?\b|nineteen eighty|animal farm|silas marner|far from the madding/i;
@@ -591,10 +591,7 @@ export function buildStudiedTextsPrompt(texts: StudiedText[]): string {
   if (!Array.isArray(texts) || texts.length === 0) return "";
   const lines = texts.filter((t) => t && t.title).map((t) => {
     const cls = classifyTextCopyright(t.title);
-    if (cls === "public_domain") {
-      return `- "${t.title}" (${t.role}) — PUBLIC DOMAIN: you MAY write passage-based questions that quote genuine short extracts from this text (quote accurately; a passage question presents the extract then asks about it and the wider text).`;
-    }
-    return `- "${t.title}" (${t.role}) — ${cls === "in_copyright" ? "IN COPYRIGHT" : "COPYRIGHT UNKNOWN (treat as in copyright)"}: essay-prompt questions ONLY (e.g. "How does the writer present X in <title>?"). NEVER reproduce passages or quotations beyond character/place names and the title.`;
+    return `- "${t.title}" (${t.role}, ${cls}) — analysis only. Refer students to their own edition. NEVER reproduce passages or invent quotations.`;
   });
   return `\n## STUDIED TEXTS (from the student's exam profile)\nQuestions in text-based sections must target these EXACT texts — never substitute different works:\n${lines.join("\n")}\n`;
 }

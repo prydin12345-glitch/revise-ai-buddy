@@ -16,7 +16,7 @@ async function handler(name:string,options:{failAI?:boolean;overCap?:boolean;mal
   if(options.quizNumber)rows[0].question_number=options.quizNumber;
   const answers=rows.map((q,i)=>({question_id:q.id,answer_text:options.answers?.[i]??(q.question_type==='mcq'?q.correct_answer:'My written explanation')}));
   if(options.badKey)rows[0].correct_answer='';
-  const client={auth:{getUser:async()=>({data:{user:{id:user}},error:null})},
+  const client={auth:{getUser:async()=>({data:{user:{id:user,app_metadata:{examly_qa:["curriculum","reference","classes"]}}},error:null})},
     rpc:async(name:string,args:any)=>{calls.push({name,args});if(name==='exam_access_info')return {data:{hasAccess:true,isOwner:false,isManager:false,isAssigned:true,gradesReleased:false,deadline:null}};
       if(name==='claim_exam_responses')return {data:{state:'claimed',token:'token'}};
       if(name==='reserve_ai_request')return {data:{allowed:true,usedToday:1,usedInBurstWindow:1}};

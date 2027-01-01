@@ -1,3 +1,4 @@
+import "./qa-launch";
 import type { ReactElement } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 

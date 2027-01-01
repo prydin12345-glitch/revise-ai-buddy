@@ -85,7 +85,7 @@ export async function extract(paper: WjecBiologyUnit, tier: 'foundation'|'higher
 export async function boundaryHandler(paper: WjecBiologyUnit, name: string, rows: any[], tier: 'foundation'|'higher' = 'foundation', mode: 'full_mock'|'short_practice' = 'full_mock') {
   const writes: Array<{table:string; value:any}>=[];
   const contextSnapshot=wjecSnapshot(paper, tier, mode);
-  const client={auth:{getUser:async()=>({data:{user:{id:'owner'}}})},from(table:string){
+  const client={auth:{getUser:async()=>({data:{user:{id:'owner',app_metadata:{examly_qa:['curriculum','reference','classes']}}}})},from(table:string){
     const q:any={};
     for(const method of ['select','eq','order','single','maybeSingle','upsert','update','insert','delete'])q[method]=(value:any)=>{
       if(['upsert','update','insert'].includes(method)) writes.push({table,value});return q;

@@ -56,95 +56,24 @@ export function detectLiteraryText(subjectName: string, topics: string[]): strin
   return null;
 }
 
-function isPublicDomain(text: string): boolean {
-  const t = text.toLowerCase();
-  if (PUBLIC_DOMAIN_TITLES.includes(t)) return true;
-  return PUBLIC_DOMAIN_AUTHORS.some(a => t.includes(a));
-}
-
-function isCopyrighted(text: string): boolean {
-  const t = text.toLowerCase();
-  return COPYRIGHTED_WORKS.some(w => t.includes(w.title) || t.includes(w.author));
-}
-
+// Title recognition can route an analysis task. It never grants permission
+// to reproduce a work, including an edition of an older work.
 export function buildLiteraryTextInstructions(detectedText: string): string {
-  if (isPublicDomain(detectedText)) {
-    return `
-LITERARY TEXT: "${detectedText}" — PUBLIC DOMAIN
-This work is in the public domain. You may:
-- Quote passages of any length
-- Reproduce entire scenes or chapters if needed for the question
-- Use the text freely without restriction
-
-IMPORTANT: Use clean unmodified text only. Do not use text from
-modern annotated student editions (e.g. Oxford School Shakespeare,
-York Notes) as these editions contain copyrighted editorial content.
-Use text equivalent to Project Gutenberg versions.
-
-When providing a passage for analysis, include:
-- Act/Chapter and scene/section reference
-- Line numbers if poetry or drama
-- The passage itself in full where needed for the question
-`;
-  }
-
-  if (isCopyrighted(detectedText)) {
-    return `
-LITERARY TEXT: "${detectedText}" — UNDER COPYRIGHT
-This work is under copyright. Excerpt max 300 words.
-
-You may:
-- Generate questions ABOUT this text freely (ideas cannot be copyrighted)
-- Include SHORT stimulus passages of maximum 300 words
-- Reference characters, themes, plot points, and quotes by name
-- Ask students to recall and analyse the text from memory
-
-You must NOT:
-- Reproduce passages longer than 300 words
-- Reproduce entire scenes or acts
-- Provide the text as a substitute for owning the book
-
-When a passage is needed for a question:
-- Keep it under 300 words
-- Include only the specific lines needed for that question
-- Add: "[Extract from ${detectedText} — for educational analysis only]"
-- If the question requires a longer passage, instruct the student
-  to refer to their copy: "Re-read [Chapter X / Act Y Scene Z]
-  in your copy of the text, then answer..."
-`;
-  }
-
-  return `
-LITERARY TEXT: "${detectedText}" — COPYRIGHT STATUS UNKNOWN
-Treat this as potentially under copyright.
-- Maximum excerpt: 200 words
-- Generate questions about the text freely
-- For longer passages, instruct students to refer to their own copy
-- Add educational use disclaimer to any excerpts included
-`;
+  return 'Studied work (data): '+JSON.stringify(detectedText)+'. Ask original analysis questions. Refer students to a scene or chapter in their own copy. Never reproduce or invent quotations from the work.';
+}
+export function buildExtractSafetyInstruction(_sourceType:string, _subject:string): string {
+  return 'Write original practice material. Never reproduce or closely paraphrase published papers, books, uploads or notes. Use newly written reading passages. Do not invent quotations or attributions. For studied literature use analysis and references to the student’s own edition only. Label simulated data, sources and scenarios as illustrative. Keep historical facts accurate and distinguish original interpretation from primary evidence.';
 }
 
-export function buildExtractSafetyInstruction(sourceType: string, subjectName: string): string {
-  return `
-CONTENT ORIGINALITY REQUIREMENT:
-All generated text, passages, case studies, and source material must be
-ENTIRELY ORIGINAL — created by you for this practice session.
-
-You must NOT:
-- Reproduce text from real published books, articles, or papers
-- Copy passages from real exam papers or past papers
-- Use text from real news articles verbatim
-- Reproduce content from academic journals or textbooks
-
-You MUST:
-- Write original prose in the style of ${sourceType}
-- Invent fictional names, companies, places, and scenarios
-- Create realistic but entirely made-up data, statistics, and case studies
-- For science subjects: invent fictional experiment results and data
-- For history: use real historical events but write original analytical commentary
-
-The generated content must read as authentic ${sourceType} material
-while being 100% original to this session.
-This protects Examly and its users from copyright infringement.
-`;
+// A review signal against known inputs, not a rights threshold. Ignore short
+// labels and numerical overlaps. Never store the compared passage.
+export function repeatsSource(text:string, input:string) {
+  const words = (v:string) => v.normalize("NFKC").toLowerCase().match(/[\p{L}]+/gu) ?? [];
+  const original = words(input), candidate = words(text);
+  const width = 12;
+  if (original.length < width || candidate.length < width) return false;
+  const spans = new Set<string>();
+  for (let i=width; i<=original.length; i++) spans.add(original.slice(i-width,i).join(" "));
+  for (let i=width; i<=candidate.length; i++) if (spans.has(candidate.slice(i-width,i).join(" "))) return true;
+  return false;
 }

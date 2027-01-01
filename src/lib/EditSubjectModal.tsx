@@ -1,3 +1,5 @@
+import { useLaunch } from "@/launch";
+import {launchBoards, launchLevels} from "@/lib/launch-options";
 import { useEffect, useId, useMemo, useState, type CSSProperties, type PointerEvent } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -37,7 +39,8 @@ export const EditSubjectModal = ({ open, onOpenChange, subject, others = [], onS
   const { preferences } = useUserPreferences();
   const dark = useDarkMode();
   const tint = `edit-tint-${useId().replace(/[^a-z0-9]/gi, "")}`;
-  const boards = getRegionBoards(preferences?.curriculum_region);
+  const access = useLaunch();
+  const boards = access.curriculum ? getRegionBoards(preferences?.curriculum_region) : launchBoards(subject.subject_name,(subject as any).educational_tier);
   const [name, setName] = useState(subject.subject_name);
   const [custom, setCustom] = useState("");
   const [board, setBoard] = useState<string>("");
@@ -52,7 +55,7 @@ export const EditSubjectModal = ({ open, onOpenChange, subject, others = [], onS
       setName(subject.subject_name);
       const available = incompatibleBoard(subject.exam_board, preferences?.curriculum_region) ? "" : subject.exam_board || "";
       const known = getRegionBoards(preferences?.curriculum_region).some(b => b.id === available);
-      setBoard(available && !known ? "other" : available);
+      setBoard(access.curriculum ? (available && !known ? "other" : available) : subject.exam_board ?? "");
       setCustom(known ? "" : available);
       setColour(subject.subject_color || "#3B82F6");
       setPoint(wheelPointFor(subject.subject_color || "#3B82F6"));
@@ -112,17 +115,18 @@ export const EditSubjectModal = ({ open, onOpenChange, subject, others = [], onS
           </div>
 
           <label className="es-field">Subject name
-            <input className="es-input" value={name} maxLength={120} onChange={event => setName(event.target.value)} />
+            <input readOnly={!access.curriculum} className="es-input" value={name} maxLength={120} onChange={event => setName(event.target.value)} />
           </label>
           <label className="es-field">Exam board
             <select value={board} onChange={(e) => setBoard(e.target.value)}>
               <option value="">No board set</option>
+              {!access.curriculum && board && !boards.some(b=>b.id===board) && <option disabled value={board}>Legacy board (unavailable)</option>}
               {boards.map((b) => (
                 <option key={b.id} value={b.id}>{b.name}</option>
               ))}
             </select>
           </label>
-          {board === "other" && <input className="es-input" aria-label="Custom exam authority" placeholder="Name of the exam board" value={custom} maxLength={180} onChange={event => setCustom(event.target.value)} />}
+          {access.curriculum && board === "other" && <input className="es-input" aria-label="Custom exam authority" placeholder="Name of the exam board" value={custom} maxLength={180} onChange={event => setCustom(event.target.value)} />}
           <p className="es-note">This only changes new exams and quizzes. Your history stays the same.</p>
 
           <div className="es-row">

@@ -1,3 +1,4 @@
+import { useLaunch } from "@/launch";
 import { ChevronDown, CheckCircle, FileText, Loader2, PanelLeft, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -29,6 +30,7 @@ const ONE_AT_A_TIME = "(max-width: 1000px), (max-width: 1100px) and (orientation
 const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const ExamReview = () => {
+  const access = useLaunch();
   const { examId } = useParams();
   const [searchParams] = useSearchParams();
   const linkedQuestion = searchParams.get("q");
@@ -286,7 +288,7 @@ const ExamReview = () => {
           )}
           {visible.length === 0 && <p className="rv-empty" role="status">No questions match this filter.</p>}
           {visible.map((item, index) => (
-            <MarkedQuestion key={item.question.id} item={item} previous={visible[index - 1]?.question.question_number} paperContext={paperContext} scoresHidden={scoresHidden} onAskTeacher={isTutorAssigned ? askTeacher : undefined} reports={reports} register={register} />
+            <MarkedQuestion key={item.question.id} item={item} previous={visible[index - 1]?.question.question_number} paperContext={paperContext} scoresHidden={scoresHidden} onAskTeacher={access.classes && isTutorAssigned ? askTeacher : undefined} reports={reports} register={register} />
           ))}
         </main>
 
@@ -301,7 +303,7 @@ const ExamReview = () => {
         </SheetContent>
       </Sheet>
 
-      {selectedQuestionForFeedback && (
+      {access.classes && selectedQuestionForFeedback && (
         <FeedbackThreadModal
           open={feedbackModalOpen}
           onOpenChange={setFeedbackModalOpen}

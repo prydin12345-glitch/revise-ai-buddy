@@ -101,19 +101,20 @@ describe("Google sign-in", () => {
 
 describe('Google role handoff', () => {
   afterEach(()=>{ cleanup(); sessionStorage.clear(); });
-  it.each(['student','teacher','tutor'])('sends %s once after the OAuth redirect', async role=>{
+  it.each(['student','teacher','tutor'])('ignores a stale %s role after the OAuth redirect', async role=>{
     mocks.getSession.mockResolvedValue({data:{session:null}});
     mocks.rpc.mockReset().mockResolvedValue({data:true,error:null});
     mocks.signInWithOAuth.mockResolvedValue({redirected:true});
     const view=renderAuth('/auth?mode=signup');
-    fireEvent.click(screen.getByRole('radio',{name:new RegExp('^'+role,'i')}));
+    expect(screen.queryByRole('radio')).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'Continue with Google'}));
-    await waitFor(()=>expect(sessionStorage.getItem('examly-google-signup-role')).toBe(role));
+    await waitFor(()=>expect(sessionStorage.getItem('examly-google-signup-role')).toBe('student'));
+    sessionStorage.setItem('examly-google-signup-role',role);
     view.unmount();
     mocks.getSession.mockResolvedValue({data:{session:{user:{id:'one'}}}});
     renderAuth('/auth');
     await screen.findByText('Onboarding page');
-    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('finish_google_signup',{p_role:role});
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('finish_google_signup',{p_role:'student'});
     expect(sessionStorage.getItem('examly-google-signup-role')).toBeNull();
   });
 });

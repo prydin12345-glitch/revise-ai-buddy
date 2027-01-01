@@ -1,3 +1,6 @@
+import { useLaunch } from "@/launch";
+import {launchBoards, launchLevels} from "@/lib/launch-options";
+import { ukSubject } from "../../../supabase/functions/_shared/launch-policy";
 import { useState, useEffect } from "react";
 import {
   Dialog,
@@ -98,7 +101,8 @@ export const AddSubjectModal = ({
   const [justAddedSubjectName, setJustAddedSubjectName] = useState("");
 
   // Region-filtered boards
-  const regionBoards = getRegionBoards(preferences?.curriculum_region);
+  const access = useLaunch();
+  const regionBoards = access.curriculum ? getRegionBoards(preferences?.curriculum_region) : launchBoards(selectedSubject?.name ?? "");
 
   useEffect(() => {
     if (open) {
@@ -128,7 +132,7 @@ export const AddSubjectModal = ({
           if (b && regionBoards.some(option => option.id === b && b !== "other")) counts[b] = (counts[b] ?? 0) + 1;
         });
         const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
-        setExamBoard(top);
+        setExamBoard(access.curriculum ? top : "");
       })();
     }
   }, [open, existingColours, preferences?.curriculum_region]);
@@ -143,6 +147,7 @@ export const AddSubjectModal = ({
   };
 
   const filtered = subjects.filter((s) => {
+    if (!access.curriculum && !ukSubject(s.name)) return false;
     const notAlready = !existingSubjectNames.some(
       (e) => e.toLowerCase() === s.name.toLowerCase()
     );
@@ -176,7 +181,7 @@ export const AddSubjectModal = ({
       let subjectName: string;
       let insertedSubjectId: string | null = null;
       const colour = selectedColour || CATEGORY_COLORS.other;
-      const boardValue = examBoard && examBoard !== "__none" ? examBoard : null;
+      const boardValue = regionBoards.some(b=>b.id===examBoard) && examBoard && examBoard !== "__none" ? examBoard : null;
 
       if (showCustom && customName.trim()) {
         subjectName = customName.trim();
@@ -190,7 +195,7 @@ export const AddSubjectModal = ({
             custom_name: subjectName,
             exam_board: boardValue,
           }).select("id").single(),
-          classifySubjectName(subjectName),
+          access.curriculum ? classifySubjectName(subjectName) : Promise.resolve(selectedSubject?.category || "other"),
         ]);
         if (inserted.error) throw inserted.error;
         insertedSubjectId = inserted.data?.id ?? null;
@@ -214,7 +219,7 @@ export const AddSubjectModal = ({
             is_custom: false,
             exam_board: boardValue,
           }).select("id").single(),
-          classifySubjectName(subjectName),
+          access.curriculum ? classifySubjectName(subjectName) : Promise.resolve(selectedSubject?.category || "other"),
         ]);
         if (inserted.error) throw inserted.error;
         insertedSubjectId = inserted.data?.id ?? null;
@@ -245,7 +250,7 @@ export const AddSubjectModal = ({
       onOpenChange(false);
 
       // Trigger AI topic suggestions for specialised subjects
-      if (isSpecialisedSubject(subjectName)) {
+      if (access.curriculum && isSpecialisedSubject(subjectName)) {
         setJustAddedSubjectName(subjectName);
         // Small delay so modal transition completes
         setTimeout(() => setShowTopicSuggestions(true), 400);
@@ -279,7 +284,7 @@ export const AddSubjectModal = ({
             <DialogDescription>
               {confirmed || (showCustom && customName.trim())
                 ? "Configure your subject details"
-                : "Search for a subject or add a custom one."}
+                : "Search for a subject."}
             </DialogDescription>
           </DialogHeader>
 
@@ -329,7 +334,7 @@ export const AddSubjectModal = ({
                   </SelectContent>
                 </Select>
                 <p className="text-[11px] text-muted-foreground">
-                  Links this subject to a specific exam board for accurate question generation
+                  Choose a supported paper in My Subjects to practise with this board.
                 </p>
               </div>
 
@@ -392,7 +397,7 @@ export const AddSubjectModal = ({
                 )}
               </div>
 
-              <Button
+              {access.curriculum && <Button
                 variant="ghost"
                 size="sm"
                 className="w-full gap-1.5 text-primary"
@@ -400,7 +405,7 @@ export const AddSubjectModal = ({
               >
                 <Plus className="h-4 w-4" />
                 Add Custom Subject
-              </Button>
+              </Button>}
             </div>
           ) : (
             /* --- Custom Subject View --- */

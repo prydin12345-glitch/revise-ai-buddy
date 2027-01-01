@@ -1,3 +1,4 @@
+import { useLaunch } from "@/launch";
 import { profileNeedsSetup } from '../../../supabase/functions/_shared/profile-readiness';
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -26,7 +27,7 @@ interface CurriculumPromptModalProps {
   profiles: ExamProfile[];
   onPracticeAll: (topics: string[]) => void;
   onSelectProfile: (profile: ExamProfile) => void;
-  onStandardMode: () => void;
+  onStandardMode?: () => void;
 }
 
 export const CurriculumPromptModal = ({
@@ -40,6 +41,7 @@ export const CurriculumPromptModal = ({
   onSelectProfile,
   onStandardMode,
 }: CurriculumPromptModalProps) => {
+  const access = useLaunch();
   const topicCount = masterTopics.length;
   const hasTopics = topicCount > 0;
   // If the user has no master topics, jump straight to the profile list —
@@ -50,7 +52,7 @@ export const CurriculumPromptModal = ({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md backdrop-blur-xl bg-card/95 border-border/50">
         <DialogHeader>
-          <DialogTitle className="text-lg">Use Your Custom Curriculum?</DialogTitle>
+          <DialogTitle className="text-lg">{access.curriculum ? "Use Your Custom Curriculum?" : "Choose an exam profile"}</DialogTitle>
           <DialogDescription>
             {hasTopics ? "You have saved topics for " : "You have saved exam profiles for "}
             <span className="font-semibold" style={{ color: subjectColor }}>
@@ -162,14 +164,14 @@ export const CurriculumPromptModal = ({
         </div>
 
         {/* Standard Mode link */}
-        <div className="text-center pt-1 pb-2">
+        {onStandardMode && <div className="text-center pt-1 pb-2">
           <button
             onClick={onStandardMode}
             className="text-xs text-muted-foreground/70 hover:text-muted-foreground underline underline-offset-2 transition-colors"
           >
-            Standard Mode — ignore saved topics and use default question bank
+            {access.curriculum ? "Standard Mode — ignore saved topics and use default question bank" : "Continue with a UK topic quiz"}
           </button>
-        </div>
+        </div>}
       </DialogContent>
     </Dialog>
   );

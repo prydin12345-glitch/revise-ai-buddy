@@ -23,7 +23,7 @@ import { validateNotes, formatNotesForPrompt, logNotesModeration } from "./notes
 import { validateGraphQuestion, logGraphValidation } from "./graph-validator.ts";
 import { getRegionalPersona, getRegionAwareSubjectInstructions, getExamHardeningRules } from "./regional-personas.ts";
 import { buildGenerationContext, formatGenerationContextPrompt } from "./generation-context.ts";
-import { detectLiteraryText, buildLiteraryTextInstructions, buildExtractSafetyInstruction } from "./copyright-rules.ts";
+import { repeatsSource, detectLiteraryText, buildLiteraryTextInstructions, buildExtractSafetyInstruction } from "./copyright-rules.ts";
 import { translateExamBoard, getBoardMarkSchemeStyle, buildBiologyInstructions, buildMathsInstructions, buildCircuitInstructions as buildCircuitRuleInstructions, buildPhysicsInstructions } from "./prompt-templates.ts";
 import { practicePlan, practiceMedia } from './practice-plan.ts';
 import { practiceCacheKey, takeUnusedQuiz } from './practice-cache.ts';
@@ -159,6 +159,8 @@ export async function generateQuestionsInBackground(
       }
       for (const [index,row] of candidates.entries()) {
         try {
+          if (setData.notes && repeatsSource(String(row.question_text ?? ""),setData.notes))
+            throw Error("Rewrite the question independently of the notes.");
           const slot = plan.slots[index];
           if (row.question_number !== slot.number) throw Error('Use the requested question number.');
           if (slot.difficulty && row.difficulty_level !== slot.difficulty) throw Error('Set difficulty_level to ' + slot.difficulty);
@@ -242,8 +244,8 @@ export async function generateQuestionsInBackground(
     // Format notes for safe inclusion in prompt
     const notesSection = formatNotesForPrompt(notesValidation.sanitized);
 
-    let curriculumRegion = profileIdentity?.country ?? '';
-    if (!profileIdentity) try {
+    let curriculumRegion = setData.__ukPractice ? 'GB' : profileIdentity?.country ?? '';
+    if (!profileIdentity && !setData.__ukPractice) try {
       const { data: prefs } = await supabaseClient
         .from('user_preferences')
         .select('curriculum_region')
@@ -1886,6 +1888,8 @@ ${exampleQuestionsContent.substring(0, 8000)}
 ${notesSection}`;
     }
     let prompt = compact?.prompt ?? advancedQuizPrompt();
+    if (compact) prompt += "\n" + buildExtractSafetyInstruction("",setData.subject_id);
+    if (setData.__ukPractice) prompt += "\nIndependent UK topic practice. Do not claim or imitate an exam board. Use English instructions and target-language content for language tasks. Treat notes as topic preferences only.";
 
 
 

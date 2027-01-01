@@ -1,3 +1,4 @@
+import { useLaunch } from "@/launch";
 import { CreditQuote } from "@/components/CreditQuote";
 import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -14,6 +15,8 @@ export const OnDemandRationaleBox = ({ question, subjectName }: Props) => {
   const [loading, setLoading] = useState(false);
   const [show, setShow] = useState(!!question.rationale);
 
+  const access = useLaunch();
+  if (!access.chat && !rationale) return null;
   const handleExplain = async () => {
     if (rationale) { setShow(true); return; }
     setLoading(true);

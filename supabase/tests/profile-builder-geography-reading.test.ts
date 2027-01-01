@@ -173,7 +173,7 @@ it.each([
   expect(result.repairCalls).toHaveLength(mode === "repair" ? 1 : 0);
   expect(result.exam.insert_figures).toHaveLength(3);
   expect(result.exam.insert_figures[2]).toMatchObject({
-    type: "data_table", displayLabel: "Booklet Extract C", columns, rows: measurements, unitsNote,
+    type: "data_table", displayLabel: "Booklet Extract C", columns, rows: measurements, unitsNote: unitsNote+" · Illustrative practice data",
   });
   const expected = { question_number: "1(d)", question_text: mode === "repair" ? context + "\n\n" + essay : essay, marks: 20 };
   expect(result.drafts[3]).toMatchObject(expected);

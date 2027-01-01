@@ -25,12 +25,6 @@ export const EXAM_EXAMPLES: ExamExample[] = [
     feedback: 'Turning point (3, −4) correct and every axis crossing labelled.',
   },
   {
-    subject: 'Professional course', topic: 'Plumbing, preventing backflow', number: '7', marks: 1, awarded: 1, times: ['0:12', '0:15', '0:18'],
-    question: 'Which fitting lets water flow one way only, so used water cannot run back into the clean supply?',
-    options: [{ text: 'Gate valve' }, { text: 'Check valve', correct: true }, { text: 'Drain valve' }, { text: 'Pressure gauge' }],
-    feedback: 'It closes by itself as soon as the water tries to flow backwards.',
-  },
-  {
     subject: 'English', topic: 'Reading closely', number: '5', marks: 4, awarded: 3, times: ['0:18', '1:52', '2:06'],
     extract: '“The house breathed in the dark. Every board had something to say, and said it slowly.”',
     question: 'How does the writer make the house feel alive?',
@@ -42,12 +36,6 @@ export const EXAM_EXAMPLES: ExamExample[] = [
     question: 'The graph shows a cyclist’s journey. Calculate the total distance travelled in the first 8 seconds.',
     graph: 'motion',
     feedback: 'Area under the graph = 9 + 12 + 9 = 30 m. All three sections correct.',
-  },
-  {
-    subject: 'University statistics', topic: 'Confidence intervals', number: '3', marks: 4, awarded: 4, times: ['0:26', '1:35', '1:48'],
-    question: 'A sample of 64 batteries has a mean life of 40 hours. The population standard deviation is 8 hours. Find a 95% confidence interval for the mean life.',
-    answer: '40 ± 1.96 × 8 ÷ √64\n= 40 ± 1.96, so 38.04 to 41.96 hours',
-    feedback: 'Standard error, critical value and both limits correct.',
   },
   {
     subject: 'Chemistry', topic: 'Rates of reaction', number: '1', marks: 1, awarded: 1, times: ['0:14', '0:16', '0:19'],

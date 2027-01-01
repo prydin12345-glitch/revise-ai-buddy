@@ -13,7 +13,7 @@ async function handler(name:string,options:{answers?:string[];badKey?:boolean;ba
   if(options.quizNumber)rows[0].question_number=options.quizNumber;
   const answers=rows.map((q,i)=>({question_id:q.id,answer_text:options.answers?.[i]??(options.written?'My written answer':singleChoiceKey(q).letter)}));
   if(options.badKey)rows[0].correct_answer='No matching option';
-  const client={auth:{getUser:async()=>({data:{user:{id:user}},error:null})},
+  const client={auth:{getUser:async()=>({data:{user:{id:user,app_metadata:{examly_qa:["curriculum","reference","classes"]}}},error:null})},
     rpc:async(name:string,args:any)=>{calls.push({name,args});if(name==='exam_access_info')return {data:{hasAccess:true,isOwner:false,isManager:false,isAssigned:true,gradesReleased:false,deadline:null}};
       if(name==='claim_exam_responses')return {data:{state:'claimed',token:'token'}};
       if(name==='reserve_ai_request')return {data:{allowed:true,usedToday:1,usedInBurstWindow:1}};

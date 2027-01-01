@@ -1,3 +1,5 @@
+import { useLaunch } from "@/launch";
+import {eligibleProfile} from "../../../supabase/functions/_shared/launch-assessments";
 import { classSubjectLabels } from "@/lib/class-subjects";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -29,6 +31,7 @@ const GLYPHS = [TrendingUp, ListChecks, Target];
 /** Owns the data and where each action leads. Everything visual lives in ./home. */
 export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) => {
   const navigate = useNavigate();
+  const access = useLaunch();
   const { ownerId, store } = useWorkspaceSession();
   const { subjects: userSubjects, getSubjectColor, isLoading: subjectsLoading } = useUserSubjects();
   const { examProfiles } = useSubjectProfiles();
@@ -41,7 +44,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
   const practiceSets: PracticeSetWithProgress[] = useMemo(() => dash?.practiceSets || [], [dash]);
 
   const classes: ClassItem[] = useMemo(() => {
-    if (!dash?.classesRaw) return [];
+    if (!access.classes || !dash?.classesRaw) return [];
     return dash.classesRaw.map((g) => {
       const subjectTag =
         classSubjectLabels(g.subjects_covered, userSubjects)[0]?.name || g.name;
@@ -58,11 +61,11 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
         glyph: GLYPHS[g.index % GLYPHS.length],
       };
     });
-  }, [dash, getSubjectColor, userSubjects]);
+  }, [dash, getSubjectColor, userSubjects,access.classes]);
 
   const subjects = useMemo(
-    () => buildHomeSubjects({ subjects: userSubjects, profiles: examProfiles, exams: allExams, practiceSets, classSubjects: classes.map(item => item.subjectTag) }),
-    [userSubjects, examProfiles, allExams, practiceSets, classes]
+    () => buildHomeSubjects({ subjects: userSubjects, profiles: access.curriculum ? examProfiles : examProfiles.filter(eligibleProfile), exams: allExams, practiceSets, classSubjects: classes.map(item => item.subjectTag) }),
+    [userSubjects, examProfiles, allExams, practiceSets, classes,access.curriculum]
   );
 
   if ((dashLoading && !dash) || (subjectsLoading && !userSubjects.length)) return <DashboardSkeleton />;
@@ -116,7 +119,7 @@ export const StudentDashboardContent = ({ userEmail }: DashboardContentProps) =>
         onOpenClass={(id) => navigate(`/my-classes?classId=${id}`)}
         onJoinClass={() => setShowJoinClass(true)}
       />
-      <JoinClassModal open={showJoinClass} onOpenChange={setShowJoinClass} onSuccess={() => window.location.reload()} />
+      {access.classes && <JoinClassModal open={showJoinClass} onOpenChange={setShowJoinClass} onSuccess={() => window.location.reload()} />}
     </RefreshableList>
   );
 };

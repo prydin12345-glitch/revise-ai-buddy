@@ -1,3 +1,5 @@
+import { useLaunch } from "@/launch";
+import {ukSubject,practiceSubjects} from "../../../supabase/functions/_shared/launch-policy";
 /**
  * SubjectSelector - Subject and color picker component
  * 
@@ -52,13 +54,14 @@ export const SubjectSelector = ({ value, color, onValueChange, onColorChange, sh
   const { saveOrUpdateSubject, subjects, getSubjectColor } = useUserSubjects();
 
   // All of the user's saved subjects (including ones that happen to match predefined names)
-  const myUserSubjects = useMemo(() => subjects, [subjects]);
+  const access = useLaunch();
+  const myUserSubjects = useMemo(() => subjects.filter(s=>access.curriculum || ukSubject(s.subject_name)), [subjects, access.curriculum]);
 
   // Predefined subjects the user hasn't already saved
   const remainingPredefined = useMemo(() => {
     const savedLower = new Set(myUserSubjects.map(s => s.subject_name.toLowerCase()));
-    return PREDEFINED_SUBJECTS.filter(s => !savedLower.has(s.toLowerCase()));
-  }, [myUserSubjects]);
+    return (access.curriculum ? PREDEFINED_SUBJECTS : practiceSubjects).filter(s => !savedLower.has(s.toLowerCase()));
+  }, [myUserSubjects, access.curriculum]);
 
   const q = search.trim().toLowerCase();
   const filteredMine = q
@@ -175,12 +178,12 @@ export const SubjectSelector = ({ value, color, onValueChange, onColorChange, sh
                   </div>
                 )}
 
-                <SelectItem value="custom" className="font-semibold text-primary">
+                {access.curriculum && <SelectItem value="custom" className="font-semibold text-primary">
                   <div className="flex items-center gap-2">
                     <Plus className="w-4 h-4" />
                     Add Custom Subject
                   </div>
-                </SelectItem>
+                </SelectItem>}
               </div>
             </SelectContent>
           </Select>

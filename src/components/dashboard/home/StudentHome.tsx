@@ -1,3 +1,5 @@
+import {papersFor} from "../../../../supabase/functions/_shared/launch-assessments";
+import { useLaunch } from "@/launch";
 import { useHomeOrder } from '@/hooks/useHomeOrder';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
@@ -31,6 +33,7 @@ export interface StudentHomeProps {
 }
 
 export function StudentHome(props: StudentHomeProps) {
+  const {classes:showClasses, curriculum} = useLaunch();
   const { subjects, stats, statsLoading, statsError, streak, classes, announcements, drilldown, ownerId } = props;
   const dark = useDarkMode();
   const { stacked, perRow } = useHomeLayout();
@@ -107,8 +110,8 @@ export function StudentHome(props: StudentHomeProps) {
   const side = <div className="sh-side">
     {fresh ? <SideCard title="Quick quiz" note={`Answer a few ${subject.name} questions and see what you already know.`} action="Start a quiz" onClick={() => props.onCreateQuiz(subject.name)} />
       : <PractiseCard subject={subject.name} topics={scope.topics} onPractise={topic => props.onCreateQuiz(subject.name, topic, paper?.profileId)} />}
-    {mine.map(item => <SideCard key={item.id} title={item.title} note={notice(item)?.title ?? `${item.teacher}, ${item.students} ${item.students === 1 ? 'student' : 'students'}`} action="Open class" onClick={() => props.onOpenClass(item.id)} />)}
-    {fresh && !classes.length && <SideCard title="My classes" note="If your teacher gave you a code, use it here." action="Join a class" onClick={props.onJoinClass} />}
+    {showClasses && mine.map(item => <SideCard key={item.id} title={item.title} note={notice(item)?.title ?? `${item.teacher}, ${item.students} ${item.students === 1 ? 'student' : 'students'}`} action="Open class" onClick={() => props.onOpenClass(item.id)} />)}
+    {showClasses && fresh && !classes.length && <SideCard title="My classes" note="If your teacher gave you a code, use it here." action="Join a class" onClick={props.onJoinClass} />}
   </div>;
 
   return (
@@ -137,9 +140,9 @@ export function StudentHome(props: StudentHomeProps) {
           {under && <p className="sh-under">{under}</p>}
           <div className="sh-actions">
             {step && exam && <button type="button" className="sh-go" onClick={() => props.onOpenExam(exam.id)}>{step}</button>}
-            {empty && <button type="button" className="sh-go" onClick={() => props.onCreateExam(subject.name, paper?.profileId)}>{paper ? `Set up ${paper.name}` : 'Create an exam'}</button>}
+            {empty && !curriculum && !paper?.profileId ? (papersFor(subject.name).length ? <button type="button" className="sh-go" onClick={()=>props.onOpenSubject(subject.name)}>Set up a paper</button> : null) : empty && <button type="button" className="sh-go" onClick={() => props.onCreateExam(subject.name, paper?.profileId)}>{paper ? `Set up ${paper.name}` : 'Create an exam'}</button>}
             {exam?.state === 'marking' && <button type="button" className="sh-go" onClick={() => props.onCreateQuiz(subject.name, undefined, exam.profileId)}>Do a quick quiz</button>}
-            {exam?.state === 'done' && <button type="button" className="sh-quiet" onClick={() => props.onCreateExam(subject.name, exam.profileId)}>Do another</button>}
+            {(curriculum || papersFor(subject.name).length > 0) && exam?.state === 'done' && <button type="button" className="sh-quiet" onClick={() => props.onCreateExam(subject.name, exam.profileId)}>Do another</button>}
             {empty && <button type="button" className="sh-quiet" onClick={() => props.onCreateQuiz(subject.name)}>Try a quick quiz</button>}
           </div>
           {!stacked && strip}

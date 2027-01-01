@@ -1,3 +1,4 @@
+import { useLaunch } from "@/launch";
 import { hasColourClash } from "@/lib/setup-colours";
 import { clearOnboardingStatus } from "@/components/OnboardingGuard";
 import { setupComplete } from "@/lib/onboarding-status";
@@ -25,7 +26,8 @@ const STUDENT_STEPS: StudentStep[] = ["subjects", "exams", "summary"];
 
 const Onboarding = () => {
   const [step, setStep] = useState<StudentStep | "tutor" | null>(null);
-  const [draft, setDraft] = useState<SetupDraft>(emptySetup);
+  const access = useLaunch();
+  const [draft, setDraft] = useState<SetupDraft>(access.curriculum ? emptySetup : {...emptySetup,region:"GB",language:"en"});
   const [examAt, setExamAt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [studyError, setStudyError] = useState("");

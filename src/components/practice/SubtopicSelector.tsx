@@ -1,3 +1,4 @@
+import { useLaunch } from "@/launch";
 /**
  * SubtopicSelector - Subtopic selection with search, custom entry, board detection, and AI topic pruning
  *
@@ -343,6 +344,7 @@ export function SubtopicSelector({
   isScanning = false,
   onExamBoardDetected,
 }: SubtopicSelectorProps) {
+  const {curriculum} = useLaunch();
   const [open, setOpen] = useState(false);
   const [searchValue, setSearchValue] = useState("");
   const [availableSubtopics, setAvailableSubtopics] = useState<string[]>([]);
@@ -366,11 +368,16 @@ export function SubtopicSelector({
     if (subject) {
       loadSubtopics();
     }
-  }, [subject, educationalTier, examBoard]);
+  }, [subject, educationalTier, examBoard, curriculum]);
 
   const loadSubtopics = async () => {
     setLoading(true);
     try {
+      // The master list is keyed by subject name only and can mix curricula.
+      if (!curriculum) {
+        setAvailableSubtopics(getLocalSubtopics(subject));
+        return;
+      }
       let query = supabase
         .from("subject_subtopics")
         .select("subtopic")
@@ -429,7 +436,7 @@ export function SubtopicSelector({
   };
 
   const selectableSubtopics = additionalSubtopics?.length
-    ? [...new Set([...additionalSubtopics, ...availableSubtopics])]
+    ? [...new Set([...additionalSubtopics, ...(curriculum ? availableSubtopics : [])])]
     : availableSubtopics;
 
   const handleAddCustom = () => {

@@ -59,6 +59,7 @@ const clean = (v?: string | null) => {
 
 export interface ResolveArgs {
   practice?: boolean;
+  ukPractice?: boolean;
   userId: string;
   subjectName: string;
   /** Optional: a profile the caller claims. Must belong to the caller. */
@@ -134,7 +135,7 @@ export const resolveProfileContext = async (
   // read the learner's own defaults once and freeze the exam language.
   // Registered paper contracts already specify their own course and
   // language conventions. Do not overlay a later account preference.
-  const [subject, preferences] = profile?.paper_blueprint?.paperContract
+  const [subject, preferences] = args.ukPractice || profile?.paper_blueprint?.paperContract
     ? [{data:null,error:null}, {data:null,error:null}]
     : await Promise.all([
     supabase.from("user_subjects").select("exam_board,educational_tier")
@@ -324,6 +325,7 @@ export const establishGenerationContext = async (
 
   const resolved = await resolveProfileContext(supabase, {
     practice: true,
+    ukPractice: setData.__ukPractice === true,
     userId,
     subjectName: setData?.subject_id ?? "",
     profileId: setData?.profile_id ?? null,
@@ -332,7 +334,7 @@ export const establishGenerationContext = async (
   });
   // A new quiz has its own validated four-choice contract. A same-numbered
   // full-paper question may be true/false, and must not change this quiz key.
-  const stored = { ...toStoredGenerationContext(resolved), practice_mcq_version: 1 };
+  const stored = { ...toStoredGenerationContext(resolved), practice_mcq_version: 1, ...(setData.__ukPractice ? {uk_topic_practice:true} : {}) };
 
   // Mandatory persistence. Without a stored snapshot there is nothing to reuse
   // on a retry, so we must not spend an AI call.

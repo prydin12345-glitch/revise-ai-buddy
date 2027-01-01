@@ -1,3 +1,5 @@
+import { useLaunch } from "@/launch";
+import {eligibleProfile} from "../../../supabase/functions/_shared/launch-assessments";
 import { DeleteProfileButton } from "./DeleteProfileButton";
 import {ProfileApprovalBadge} from "@/components/profiles/ExamlyApprovalBadge";
 import { useNavigate } from "react-router-dom";
@@ -21,10 +23,11 @@ export const ExamProfileRow = ({
   onEdit,
 }: ExamProfileRowProps) => {
   const navigate = useNavigate();
+  const access = useLaunch();
   const display = examProfileDisplay(profile);
   return (
     <div className="flex flex-wrap items-center gap-1 px-3">
-      <div className="w-full pt-2"><ProfileApprovalBadge profile={profile}/></div>
+      <div className="w-full pt-2">{!access.curriculum && !eligibleProfile(profile) && <span className="text-xs">Legacy · unavailable for new generation</span>}<ProfileApprovalBadge profile={profile}/></div>
       <button
         type="button"
         onClick={() =>
@@ -58,14 +61,14 @@ export const ExamProfileRow = ({
             .join(" · ")}
         </span>
       </button>
-      <button
+      {access.curriculum && access.documents && <button
         type="button"
         onClick={onEdit}
         aria-label={`Edit ${profile.profile_name}`}
         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted/50 hover:text-foreground"
       >
         <Pencil className="h-4 w-4" />
-      </button>
+      </button>}
       <DeleteProfileButton profile={profile} />
     </div>
   );

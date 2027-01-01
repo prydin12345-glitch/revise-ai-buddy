@@ -1,3 +1,5 @@
+import {canCreateRevision, allowedExam} from "../_shared/launch-checks.ts";
+import {launchAccess,unavailable} from "../_shared/launch-policy.ts";
 import { responseValidationCandidate, generatedResponse, validateGeneratedResponses, commitGeneratedResponses, loadGeneratedExamDrafts, responseSourceSnapshot, responseWritePayload } from '../_shared/response-generation.ts';
 import { responseFormatsEnabled } from '../_shared/response-format-policy.ts';
 import { paperPlanForAttempt } from '../_shared/course-selection.ts';
@@ -82,6 +84,8 @@ serve(async (req) => {
       });
     }
 
+    if (!await canCreateRevision(supabase,user.id,launchAccess(user))) return unavailable(corsHeaders);
+    if (exam.status === "draft" && !allowedExam(exam,launchAccess(user))) return unavailable(corsHeaders);
     const plan = paperPlanForAttempt(exam.generation_context);
     const hasChoices = Boolean(plan?.choiceSections?.length);
     if (hasChoices && exam.status === 'archived') {

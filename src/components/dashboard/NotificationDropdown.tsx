@@ -1,3 +1,4 @@
+import { useLaunch } from "@/launch";
 import { Bell, CheckCheck, Filter, MessageCircle, Megaphone, FileText, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,15 +20,18 @@ import { getSafeRedirectPath } from '@/lib/safe-redirect';
 
 export const NotificationDropdown = () => {
   const {
-    notifications,
+    notifications: incoming,
     loading,
-    unreadCount: ordinaryUnread,
+    unreadCount: totalUnread,
     markAsRead,
     markAllAsRead,
     pinNotification,
     snoozeNotification,
     deleteNotification,
   } = useNotifications();
+  const access = useLaunch();
+  const notifications = incoming.filter(n=> (access.classes || (!/^(announcement|exam_assigned|feedback_)/.test(n.type) && !/^\/(join|my-classes|tutor)/.test(n.link_url ?? ""))) && (access.chat || n.type !== "ai_suggestion"));
+  const ordinaryUnread = access.classes && access.chat ? totalUnread : notifications.filter(n=>!n.is_read).length;
   const reports = useMarkReportInbox();
   const unreadCount = ordinaryUnread + reports.unread;
   const navigate = useNavigate();
@@ -203,7 +207,7 @@ export const NotificationDropdown = () => {
                   </Badge>
                 )}
               </TabsTrigger>
-              <TabsTrigger
+              {access.classes && <TabsTrigger
                 value="announcements"
                 className="flex-1 rounded-none border-b-2 border-transparent data-[state=active]:border-primary"
               >
@@ -213,7 +217,7 @@ export const NotificationDropdown = () => {
                     {unreadAnnouncements}
                   </Badge>
                 )}
-              </TabsTrigger>
+              </TabsTrigger>}
               <TabsTrigger
                 value="feedback"
                 className="flex-1 rounded-none border-b-2 border-transparent data-[state=active]:border-primary"

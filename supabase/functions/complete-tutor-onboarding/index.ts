@@ -1,3 +1,4 @@
+import { launchAccess, unavailable } from "../_shared/launch-policy.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -59,6 +60,7 @@ serve(async (req) => {
     const { data: { user } } = await supabaseClient.auth.getUser();
     if (!user) throw new Error('Not authenticated');
 
+    if (!launchAccess(user).classes) return unavailable(corsHeaders);
     console.log('Creating tutor profile for user:', user.id);
 
     const results = {

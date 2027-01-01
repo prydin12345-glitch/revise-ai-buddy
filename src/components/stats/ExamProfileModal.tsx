@@ -1,3 +1,5 @@
+import { useLaunch } from "@/launch";
+import {ReviewedProfile} from "@/components/profiles/ReviewedProfile";
 import { NamedDeleteDialog } from "@/components/shared/NamedDeleteDialog";
 import { useSubjectGradeGoals } from "@/hooks/useSubjectGradeGoals";
 import { subjectStudyHints } from "@/lib/subject-study-hints";
@@ -281,7 +283,13 @@ interface ExamProfileModalProps {
   };
 }
 
-export const ExamProfileModal = ({
+export function ExamProfileModal(props:ExamProfileModalProps) {
+  const access = useLaunch();
+  if (access.curriculum && access.documents) return <FullProfileModal {...props}/>;
+  if (!props.open) return null;
+  return <ReviewedProfile {...props}/>;
+}
+const FullProfileModal = ({
   open,
   onOpenChange,
   subjectName,

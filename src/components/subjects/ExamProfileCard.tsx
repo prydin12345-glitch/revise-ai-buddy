@@ -1,3 +1,5 @@
+import { useLaunch } from "@/launch";
+import {eligibleProfile} from "../../../supabase/functions/_shared/launch-assessments";
 import { DeleteProfileButton } from "./DeleteProfileButton";
 import {ProfileApprovalBadge} from "@/components/profiles/ExamlyApprovalBadge";
 import { useNavigate } from "react-router-dom";
@@ -21,12 +23,13 @@ export const ExamProfileCard = ({
   onEdit,
 }: ExamProfileCardProps) => {
   const navigate = useNavigate();
+  const access = useLaunch();
   const display = examProfileDisplay(profile);
   const view = () =>
     navigate(`/my-subjects/${encodeURIComponent(subjectName)}/${profile.id}`);
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-border-strong">
-      <div className="px-5 pt-4"><ProfileApprovalBadge profile={profile}/></div>
+      <div className="px-5 pt-4">{!access.curriculum && !eligibleProfile(profile) && <span className="text-xs">Legacy · unavailable for new generation</span>}<ProfileApprovalBadge profile={profile}/></div>
       <button
         type="button"
         onClick={view}
@@ -71,7 +74,7 @@ export const ExamProfileCard = ({
           View exams
           <ArrowUpRight className="h-3.5 w-3.5" />
         </button>
-        <div className="flex items-center gap-1"><DeleteProfileButton profile={profile} /><button
+        <div className="flex items-center gap-1"><DeleteProfileButton profile={profile} />{access.curriculum && access.documents && <button
           type="button"
           onClick={onEdit}
           aria-label={`Edit ${profile.profile_name}`}
@@ -79,7 +82,7 @@ export const ExamProfileCard = ({
         >
           <Pencil className="h-3.5 w-3.5" />
           Edit
-        </button></div>
+        </button>}</div>
       </div>
     </div>
   );

@@ -69,7 +69,7 @@ function setup(owned: boolean, output: Record<string, unknown>, choice = false, 
   const writes: unknown[] = [];
   const calls: any[] = [];
   const client = {
-    auth: { getUser: async () => ({ data: { user: { id: 'owner' } } }) },
+    auth: { getUser: async () => ({ data: { user: { id: 'owner',app_metadata:{examly_qa:['curriculum','reference','classes']} } } }) },
     rpc: async () => ({ data: { allowed: true } }),
     from(table: string) {
       const filters = new Map<string, string>();

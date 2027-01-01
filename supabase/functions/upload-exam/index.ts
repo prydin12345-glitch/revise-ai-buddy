@@ -1,3 +1,5 @@
+import { launchAccess, unavailable } from "../_shared/launch-policy.ts";
+import {canCreateRevision,  ownedPaper } from "../_shared/launch-checks.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { resolveProfileContext, toStoredGenerationContext, ProfileContextError } from "../_shared/profile-context.ts";
@@ -57,6 +59,12 @@ serve(async (req) => {
     const profileIncludeGraphs = formData.get('profileIncludeGraphs') as string | null;
     const profileIncludeTables = formData.get('profileIncludeTables') as string | null;
 
+    const access = launchAccess(user);
+    if (!await canCreateRevision(supabase,user.id,access)) return unavailable(corsHeaders);
+    if (!access.reference && ["file","specFile","resourcePackId","useOriginal","structureMode","resourceMode"].some(key => formData.has(key)))
+      return unavailable(corsHeaders);
+    if (!access.curriculum && (!profileId || !await ownedPaper(supabase,user.id,profileId,subjectId)))
+      return unavailable(corsHeaders);
     let curriculumTopics: string[] = [];
     if (curriculumTopicsRaw) {
       try {
@@ -142,6 +150,8 @@ serve(async (req) => {
         educationalTier: qualificationLevel || educationalTier,
         assessmentTier,
       });
+      if (!access.curriculum && curriculumTopics.some(topic => !resolved.profileTemplate?.context.template.topics.includes(topic)))
+        return unavailable(corsHeaders);
       storedContext = toStoredGenerationContext(resolved);
       hasQuestionChoices = Boolean(resolved.profileTemplate?.plan?.choiceSections?.length);
     } catch (ctxErr) {
