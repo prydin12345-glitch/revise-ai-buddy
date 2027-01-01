@@ -4234,6 +4234,7 @@ export type Database = {
         Returns: undefined
       }
       examly_credit_summary: { Args: Record<PropertyKey, never>; Returns: Json }
+      examly_qa_enabled: { Args: { capability: string }; Returns: boolean }
       fail_exam_marking: {
         Args: { p_exam_id: string; p_token: string; p_user_id: string }
         Returns: undefined
