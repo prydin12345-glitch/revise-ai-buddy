@@ -1,3 +1,7 @@
+import { useLaunch } from "@/launch";
+import {useCallback as useLaunchCallback} from "react";
+import {eligibleProfile,papersFor} from "../../supabase/functions/_shared/launch-assessments";
+import {ukSubject} from "../../supabase/functions/_shared/launch-policy";
 import { generationDefaults } from "@/lib/generation-defaults";
 import { useCreditActivity } from "@/hooks/useCreditSummary";
 import { CreditQuote } from "@/components/CreditQuote";
@@ -117,7 +121,10 @@ const getRandomColor = () => {
 export default function CreateExam() {
   const navigate = useNavigate();
   const { getSubjectColor, saveOrUpdateSubject, subjects: savedSubjects } = useUserSubjects();
-  const { getProfilesForSubject, getTopicsForSubject } = useSubjectProfiles();
+  const access = useLaunch();
+  const { getProfilesForSubject: allProfiles, getTopicsForSubject: allTopics, loading: profilesLoading } = useSubjectProfiles();
+  const getProfilesForSubject = useLaunchCallback((name:string) => allProfiles(name).filter(p=>access.curriculum || eligibleProfile(p)),[allProfiles,access.curriculum]);
+  const getTopicsForSubject = access.curriculum ? allTopics : () => [];
   const { preferences, loading: prefsLoading } = useUserPreferences();
   
   // Smart profile prompt state
@@ -167,7 +174,7 @@ export default function CreateExam() {
   const [specFile, setSpecFile] = useState<File | null>(null);
   
   // Format settings
-  const [useOriginal, setUseOriginal] = useState(true);
+  const [useOriginal, setUseOriginal] = useState(access.reference);
   const [educationalTier, setEducationalTier] = useState("");
   const [customTier, setCustomTier] = useState("");
   
@@ -223,7 +230,7 @@ export default function CreateExam() {
   const [uploading, setUploading] = useState(false);
 
   const loadingMessages = [
-    "Analyzing your exam document...",
+    "Checking your exam profile…",
     "Generating fresh questions using AI...",
     "Handling diagrams and formatting...",
     "Matching your specification requirements...",
@@ -261,6 +268,8 @@ export default function CreateExam() {
   // "16–18 years", and title-case the rest) so students never see raw codes.
   const formatLevelLabel = (tier: string | null | undefined): string => {
     if (!tier) return "Not set";
+    if (!access.curriculum && tier === "level2") return "GCSE";
+    if (!access.curriculum && tier === "level3") return "A-level";
     if (LEVEL_DISPLAY_NAMES[tier]) return LEVEL_DISPLAY_NAMES[tier];
     const ageSpan = tier.match(/(\d{1,2})[_-](\d{1,2})/);
     if (ageSpan) return `${ageSpan[1]}\u2013${ageSpan[2]} years`;
@@ -278,7 +287,7 @@ export default function CreateExam() {
   const [showUnlockConfirm, setShowUnlockConfirm] = useState(false);
   // Re-lock automatically if the user switches profile.
   useEffect(() => { setStructureUnlocked(false); }, [selectedProfile]);
-  const structureLocked = hasLockedProfileStructure && !structureUnlocked;
+  const structureLocked = hasLockedProfileStructure && !(access.curriculum && structureUnlocked);
   const resolvedProfileMcqCount = profileMcqCount ?? 0;
   const resolvedProfileWrittenCount = profileWrittenCount ?? 0;
   const resolvedProfileMcqOptionsCount = profileMcqOptionsCount ?? 4;
@@ -397,7 +406,7 @@ export default function CreateExam() {
     if (deepLinkAppliedRef.current) return;
     const urlSubject = deepLinkParams.get("subject");
     const urlProfileId = deepLinkParams.get("profileId");
-    if (!urlSubject) { deepLinkAppliedRef.current = true; return; }
+    if (!urlSubject || (!access.curriculum && !ukSubject(urlSubject))) { deepLinkAppliedRef.current = true; return; }
     if (!subjectId) { handleSubjectChange(urlSubject); return; }
     if (subjectId !== urlSubject) return;
     if (urlProfileId) {
@@ -446,7 +455,7 @@ export default function CreateExam() {
   };
 
   const handleGenerate = async () => {
-    if (hasLockedProfileStructure && !activeProfileRow) {
+    if ((hasLockedProfileStructure || !access.curriculum) && !activeProfileRow) {
       toast({title:"Wait for your saved profile or choose another one.",variant:"destructive"});
       return;
     }
@@ -529,7 +538,7 @@ export default function CreateExam() {
       // result is what we send; the backend re-resolves and owns the stored
       // snapshot. Never send the raw manual board here.
       const resolvedEducationalTier = generationContext.educationalTier ?? "";
-      if (file) formData.append('file', file);
+      if (access.reference && file) formData.append('file', file);
       formData.append('subjectId', subjectId);
       formData.append('fileName', examName);
       if (resolvedEducationalTier) formData.append('educationalTier', resolvedEducationalTier);
@@ -541,7 +550,7 @@ export default function CreateExam() {
       if (notes) formData.append('notes', notes);
       if (activeProfileTopics.length > 0) {
         formData.append('curriculumTopics', JSON.stringify(activeProfileTopics));
-      } else if (selectedSubtopics.length > 0) {
+      } else if (access.curriculum && selectedSubtopics.length > 0) {
         // No profile chosen — use the student's manually selected topics.
         formData.append('curriculumTopics', JSON.stringify(selectedSubtopics));
       }
@@ -585,7 +594,7 @@ export default function CreateExam() {
       // Save format — include profile structure if a profile is active AND the
       // user hasn't unlocked the structure for this exam. When unlocked, fall
       // through to the custom branch so their edits actually take effect.
-      const hasProfileStructure = selectedProfile && selectedProfile !== 'all_topics' && !structureUnlocked;
+      const hasProfileStructure = selectedProfile && selectedProfile !== 'all_topics' && !(access.curriculum && structureUnlocked);
       
       
       let format: any;
@@ -741,7 +750,7 @@ export default function CreateExam() {
       setGenerating(false);
       toast({
         title: "Generation Failed",
-        description: error.message || "Something went wrong — please check your file and try again.",
+        description: error.message || "Something went wrong — please check your settings and try again.",
         variant: "destructive",
       });
     }
@@ -803,7 +812,7 @@ export default function CreateExam() {
   };
 
   const setupDraft = useSetupDraft({
-    item: 'create-exam:' + deepLinkParams.toString(),
+    item: (access.curriculum ? "create-exam:" : "uk-create-exam:") + deepLinkParams.toString(),
     values: { selectedProfile, difficultyOverride, profileMaxQuestions, profileTopics, activeProfileTopics, selectedSubtopics, useAIInterpretation, profileEducationalTier, profileTimeLimit, sessionTimeLimitOverride, profileMcqCount, profileWrittenCount, profileQuestionStructure, profileParentQuestionCount, profileMaxPartsPerQuestion, profileDifficultyProgression, profileCalculatorPolicy, profileMarkDistribution, profileIncludeExtended, profileExtendedMarks, profileStructurePreset, profileMcqPosition, profileMcqOptionsCount, profileIncludeGraphs, profileIncludeTables, examName, notes, subjectId, subjectColor, examBoard, qualificationLevel, useOriginal, educationalTier, customTier, totalQuestions, oneMarkCount, twoMarkCount, fourMarkCount, extendedCount, topicWeighting, includeDiagrams, includeMCQ, includeInsert, derivedTopics, includeGraphs, timerEnabled, timerDuration, duration },
     dirty: !!(examName.trim() || notes.trim() || subjectId),
     enabled: !generating,
@@ -835,13 +844,14 @@ export default function CreateExam() {
       setProfileIncludeTables(values.profileIncludeTables);
       setExamName(values.examName);
       setNotes(values.notes);
-      setSubjectId(values.subjectId);
+      setSubjectId(access.curriculum || ukSubject(values.subjectId) ? values.subjectId : "");
       setSubjectColor(values.subjectColor);
-      setExamBoard(values.examBoard);
-      setQualificationLevel(values.qualificationLevel);
-      setUseOriginal(values.useOriginal);
+      setExamBoard(access.curriculum ? values.examBoard : "");
+      setQualificationLevel(access.curriculum ? values.qualificationLevel : "");
+      setUseOriginal(access.reference && !!values.useOriginal);
+      setFile(null); setSpecFile(null); setResourceMode("none"); setResourcePack(null);
       setEducationalTier(values.educationalTier);
-      setCustomTier(values.customTier);
+      setCustomTier(access.curriculum ? values.customTier : "");
       setTotalQuestions(values.totalQuestions);
       setOneMarkCount(values.oneMarkCount);
       setTwoMarkCount(values.twoMarkCount);
@@ -851,7 +861,7 @@ export default function CreateExam() {
       setIncludeDiagrams(values.includeDiagrams);
       setIncludeMCQ(values.includeMCQ);
       setIncludeInsert(values.includeInsert);
-      setDerivedTopics(values.derivedTopics);
+      setDerivedTopics(access.reference ? values.derivedTopics : []);
       setIncludeGraphs(values.includeGraphs);
       setTimerEnabled(values.timerEnabled);
       setTimerDuration(values.timerDuration);
@@ -888,12 +898,13 @@ export default function CreateExam() {
             steps={[
               {
                 id: "basics",
-                title: "Basics & source",
-                subtitle: "Name your exam, pick a subject, and add any source material.",
+                title: access.reference ? "Basics & source" : "Basics",
+                subtitle: "Name your exam and choose a saved paper profile.",
                 validate: () => {
                   if (!examName.trim()) return "Please enter an exam name.";
                   if (nameValidator.isDuplicate) return "That name is already taken — pick another.";
                   if (!subjectId) return "Please select a subject.";
+                  if (!access.curriculum && !activeProfileRow) return profilesLoading ? "Wait for your saved profiles to load." : "Choose a supported profile for this mock.";
                   return null;
                 },
                 content: (
@@ -946,7 +957,14 @@ export default function CreateExam() {
                     </div>
 
                     {/* Selected Profile / Curriculum Badge — full width below the row */}
-                    {selectedProfile && profileTopics.length > 0 && (() => {
+                    {!access.curriculum && subjectId && profilesLoading && <p role="status">Loading saved profiles…</p>}
+                    {!access.curriculum && subjectId && !profilesLoading && !activeProfileRow && <div className="space-y-2">
+                      {getProfilesForSubject(subjectId).length ? <Button type="button" onClick={()=>setShowProfilePrompt(true)}>Choose exam profile</Button> :
+                        papersFor(subjectId).length ? <Button type="button" onClick={()=>navigate(savedSubjects.some(s=>s.subject_name===subjectId) ? "/my-subjects/"+encodeURIComponent(subjectId) : "/my-subjects")}>Set up a supported paper in My Subjects</Button> :
+                        <><p>No reviewed mock is available for this subject yet.</p><Button type="button" onClick={()=>navigate("/create-practice-questions?subject="+encodeURIComponent(subjectId))}>Create a topic quiz</Button></>}
+                    </div>}
+                    {activeProfileRow && !access.curriculum && <p>Independent practice · {activeProfileRow.profile_name}</p>}
+                    {(access.curriculum || activeProfileRow) && selectedProfile && profileTopics.length > 0 && (() => {
                       const profile = selectedProfile === 'all_topics'
                         ? null
                         : getProfilesForSubject(subjectId).find(p => p.id === selectedProfile);
@@ -976,7 +994,7 @@ export default function CreateExam() {
                     {/* Manual topic selection — for students who haven't made
                         an exam profile yet. Hidden once a profile is active
                         (the badge above handles topics in that case). */}
-                    {subjectId && !selectedProfile && (
+                    {access.curriculum && subjectId && !selectedProfile && (
                       <div className="rounded-lg border border-border bg-card/40 p-4">
                         <SubtopicSelector
                           subject={subjectId}
@@ -1003,6 +1021,7 @@ export default function CreateExam() {
                       />
                     </div>
 
+{access.reference && access.resources && <>
                     {/* Resource Mode Selector */}
                     <ResourceModeSelector
                       value={resourceMode}
@@ -1048,7 +1067,9 @@ export default function CreateExam() {
                         <ResourcePackPreview pack={resourcePack} subjectColor={subjectColor} />
                       </Card>
                     )}
+</>}
 
+{access.reference && <>
                     {/* Import Reference Assessment */}
                     <div className="relative">
                       <input
@@ -1084,6 +1105,7 @@ export default function CreateExam() {
                       )}
                       <p className="text-xs text-muted-foreground mt-1">Optional — upload a past paper to guide AI generation</p>
                     </div>
+</>}
                   </div>
                 ),
               },
@@ -1104,6 +1126,7 @@ export default function CreateExam() {
                                               <Badge variant="outline" className="text-[10px]" style={{ borderColor: subjectColor, color: subjectColor }}>
                                                 Locked by Profile
                                               </Badge>
+{access.curriculum && <>
                                               <button
                                                 type="button"
                                                 onClick={() => setShowUnlockConfirm(true)}
@@ -1112,6 +1135,7 @@ export default function CreateExam() {
                                               >
                                                 Unlock
                                               </button>
+</>}
                                             </div>
                                           ) : hasLockedProfileStructure ? (
                                             <div className="ml-auto flex items-center gap-2">
@@ -1129,6 +1153,7 @@ export default function CreateExam() {
                                           ) : null
                                         )}
                                       </div>
+{access.reference && <>
                                       <div className="flex items-center justify-between p-4 bg-background/50 rounded-lg border border-border">
                                         <div className="flex-1">
                                           <Label className="text-base font-medium">Use Original Structure</Label>
@@ -1161,9 +1186,10 @@ export default function CreateExam() {
                                           disabled={structureLocked}
                                         />
                                       </div>
+</>}
                   
                                       {/* Custom Exam Structure Panel — only when no profile is active */}
-                                      {!useOriginal && !structureLocked && (
+                                      {access.curriculum && !useOriginal && !structureLocked && (
                                         <div className="mt-4 p-5 bg-background rounded-lg border border-border space-y-5">
                                           <div className="flex items-center gap-2 mb-2">
                                             <SlidersHorizontal className="h-4 w-4 text-primary" />
@@ -1331,7 +1357,7 @@ export default function CreateExam() {
                                               onClick={() => navigate('/my-subjects')}
                                               className="mt-3 text-[11px] text-primary hover:underline bg-transparent border-none cursor-pointer p-0"
                                             >
-                                              Edit profile in My Subjects →
+                                              {access.curriculum ? "Edit profile in My Subjects →" : "View My Subjects →"}
                                             </button>
                                           </div>
                                         );
@@ -1365,6 +1391,7 @@ export default function CreateExam() {
                                           </Badge>
                                         )}
                                       </div>
+{access.curriculum && <>
                                       <Select value={chosenLevel} onValueChange={setEducationalTier}>
                                         <SelectTrigger className="h-12 bg-background border-border">
                                           <SelectValue placeholder="Select educational level..." />
@@ -1389,8 +1416,10 @@ export default function CreateExam() {
                                           />
                                         </div>
                                       )}
+</>}
                                     </div>
 
+                                    {!access.curriculum && <p>{formatLevelLabel(profileEducationalTier)}</p>}
                                     <DifficultyProgression value={difficultyOverride} onChange={setDifficultyOverride}
                                       required={requiredPattern} saved={structureLocked ? profileDifficultyProgression : null} />
 
@@ -1660,7 +1689,7 @@ export default function CreateExam() {
         onSelectProfile={(profile) => {
           handleSelectProfile(profile.id);
         }}
-        onStandardMode={() => {
+        onStandardMode={!access.curriculum ? undefined : () => {
           setShowProfilePrompt(false);
         }}
       />

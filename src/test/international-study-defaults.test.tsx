@@ -1,3 +1,4 @@
+import "./qa-launch";
 import { AIProfileReview } from "@/components/profiles/AIProfileReview";
 import { templateFixture } from "../../supabase/tests/profile-builder-fixtures";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

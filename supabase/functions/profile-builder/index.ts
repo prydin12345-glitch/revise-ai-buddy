@@ -1,3 +1,5 @@
+import { launchAccess, unavailable } from "../_shared/launch-policy.ts";
+import {canCreateRevision,  permittedContext, permittedProposal } from "../_shared/launch-checks.ts";
 import { StudentCredits } from "../_shared/student-credits.ts";
 import { providerFetch } from "../_shared/provider-usage.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -155,6 +157,11 @@ Deno.serve(async (req) => {
     const raw = JSON.parse(
       new TextDecoder().decode(await readLimitedBody(req.body, 8_200_000)),
     );
+    const access = launchAccess(user);
+    if (!await canCreateRevision(db,user.id,access)) return unavailable(corsHeaders);
+    const openBuilder = access.documents && access.curriculum;
+    if (!openBuilder && !(raw?.action === "save" && !raw.profileId) && !permittedProposal(raw))
+      return unavailable(corsHeaders);
     requestAI = providerFetch(db, user.id, "profile-builder", raw?.requestId ?? raw?.jobId);
     if (
       [
@@ -405,10 +412,14 @@ Deno.serve(async (req) => {
       .maybeSingle();
     if (error || row?.state !== "complete" || !row.result)
       throw new SafeError("Owned proposal not found; build it again.", 404);
+    if (!openBuilder && (canonical(input.template) !== canonical(row.result.template)
+        || (input.subjectName && input.subjectName !== input.template.identity.subject)))
+      return unavailable(corsHeaders);
     const prepared = prepareProfileSave(
       row.result as BuilderProposal,
       input.template,
     );
+    if (!openBuilder && !permittedContext(prepared.context)) return unavailable(corsHeaders);
     const profile = await rpc("save_builder_profile", {
       p_owner: user.id,
       p_profile: input.profileId ?? null,

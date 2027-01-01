@@ -1,3 +1,4 @@
+import { useLaunch } from "@/launch";
 import { Flag, MessageCircle } from 'lucide-react';
 import { memo } from 'react';
 import { FrozenAnswer } from '@/components/exam/FrozenAnswer';
@@ -27,6 +28,7 @@ const marks = (count: number) => `${tidyMarks(count)} ${count === 1 ? 'mark' : '
 
 /** One question or part on the marked paper: the student's side on the left, the marker's on the right. */
 export const MarkedQuestion = memo(function MarkedQuestion({ item, previous, paperContext, scoresHidden, onAskTeacher, reports, register }: Props) {
+  const {chat} = useLaunch();
   const { question, answer, label, flagged, status } = item;
   const notSelected = !item.selected, isMcq = isChoiceQuestion(question);
   const showMarking = !scoresHidden && !notSelected;
@@ -40,7 +42,7 @@ export const MarkedQuestion = memo(function MarkedQuestion({ item, previous, pap
       {showMarking && scored && answer && reports && <ReportButton questionId={question.id} reports={reports} />}
       {onAskTeacher
         ? <button type="button" className="rv-icon rv-tip" data-tip="Ask for help" aria-label="Ask for help" onClick={() => onAskTeacher(question)}><MessageCircle aria-hidden="true" /></button>
-        : showKey && !structured && <ExplainButton question={question} answer={answer} />}
+        : chat && showKey && !structured && <ExplainButton question={question} answer={answer} />}
     </span>
   );
 

@@ -1,3 +1,8 @@
+import { useLaunch } from "@/launch";
+import {useCallback as useLaunchCallback} from "react";
+import {eligibleProfile} from "../../supabase/functions/_shared/launch-assessments";
+import {ukSubject} from "../../supabase/functions/_shared/launch-policy";
+import {ukQuizDefaults} from "@/lib/launch-options";
 import { generationDefaults } from "@/lib/generation-defaults";
 import { practiceMedia } from "../../supabase/functions/_shared/practice-plan";
 import { CreditQuote } from "@/components/CreditQuote";
@@ -54,7 +59,10 @@ const CreatePracticeQuestions = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { getSubjectColor, subjects: savedSubjects } = useUserSubjects();
-  const { getProfilesForSubject, getTopicsForSubject } = useSubjectProfiles();
+  const access = useLaunch();
+  const { getProfilesForSubject: allProfiles, getTopicsForSubject: allTopics } = useSubjectProfiles();
+  const getProfilesForSubject = useLaunchCallback((name:string) => allProfiles(name).filter(p=>access.curriculum || eligibleProfile(p)),[allProfiles,access.curriculum]);
+  const getTopicsForSubject = access.curriculum ? allTopics : () => [];
   const { preferences, loading: prefsLoading } = useUserPreferences();
   
   // Smart profile prompt
@@ -140,7 +148,8 @@ const CreatePracticeQuestions = () => {
     ? getProfilesForSubject(subjectId).find(profile => profile.id === selectedProfileId)
     : null;
   const {board:effectiveExamBoard,level:chosenLevel,levels:effectiveLevelOptions} =
-    generationDefaults(savedSubjects,subjectId,preferences,selectedProfile,examBoard,educationalTier);
+    access.curriculum ? generationDefaults(savedSubjects,subjectId,preferences,selectedProfile,examBoard,educationalTier) :
+      ukQuizDefaults(savedSubjects,subjectId,preferences,selectedProfile,educationalTier);
   const effectiveEducationalTier = chosenLevel === "other" ? customEducationalTier.trim() : chosenLevel;
   const getTopicLabel = (topic: string) => profileTopicLabel(selectedProfile, topic);
 
@@ -153,6 +162,7 @@ const CreatePracticeQuestions = () => {
   const prefillProfileId = searchParams.get("profileId");
 
   useEffect(() => {
+    if (!access.curriculum && prefillSubject && !ukSubject(prefillSubject)) return;
     if (!prefillSubject && !prefillSubtopic && !prefillProfileId) return;
 
     // Step 1: Set subject if provided
@@ -169,7 +179,7 @@ const CreatePracticeQuestions = () => {
     }
 
     // Step 2: Set subtopic after a tick so subject loads first
-    if (prefillSubtopic) {
+    if (prefillSubtopic && (access.curriculum || !prefillProfileId || selectedProfile)) {
       const timer = setTimeout(() => {
         setSelectedSubtopics((prev) =>
           prev.includes(prefillSubtopic) ? prev : [...prev, prefillSubtopic]
@@ -288,6 +298,7 @@ const CreatePracticeQuestions = () => {
   const effectiveWrittenCount = questionFormat === 'written_only' ? questionCount : questionFormat === 'mixed' ? questionCount - mcqCount : 0;
 
   const handleGenerate = async () => {
+    if (!access.curriculum && (!ukSubject(subjectId) || (selectedProfileId && !selectedProfile) || (prefillProfileId && !getProfilesForSubject(subjectId).some(p=>p.id===prefillProfileId)))) { toast.error("Choose an available UK subject or start a new topic quiz."); return; }
     if (profileNeedsSetup(selectedProfile)) {
       toast.error(unfinishedProfileMessage);
       return;
@@ -326,7 +337,7 @@ const CreatePracticeQuestions = () => {
       return;
     }
 
-    if (resourceMode !== "none" && !resourcePack?.items.length) {
+    if (access.resources && resourceMode !== "none" && !resourcePack?.items.length) {
       toast.error("Finish preparing the resource pack or choose standalone questions.");
       return;
     }
@@ -391,7 +402,7 @@ const CreatePracticeQuestions = () => {
       // Upload files if provided
       let exampleFileUrl = null;
 
-      if (exampleFile) {
+      if (access.resources && exampleFile) {
         const examplePath = `${user.id}/examples/${crypto.randomUUID()}-${exampleFile.name}`;
         const { error: exampleUploadError } = await supabase.storage
           .from("exam-files")
@@ -413,8 +424,8 @@ const CreatePracticeQuestions = () => {
         subjectExamBoard: effectiveExamBoard,
         manualExamBoard: examBoard === "other" ? customExamBoard.trim() : effectiveExamBoard,
         manualEducationalTier: effectiveEducationalTier,
-        preferredExamBoard: preferences?.preferred_exam_board,
-        preferredEducationalLevel: preferences?.preferred_educational_level,
+        preferredExamBoard: access.curriculum ? preferences?.preferred_exam_board : null,
+        preferredEducationalLevel: access.curriculum ? preferences?.preferred_educational_level : null,
       });
       if (generationContext.configurationError) throw new Error(generationContext.configurationError);
 
@@ -433,14 +444,14 @@ const CreatePracticeQuestions = () => {
           specification_file_url: null,
           example_questions_file_url: exampleFileUrl,
           educational_tier: generationContext.educationalTier,
-          exam_board: generationContext.examBoard,
+          exam_board: access.curriculum || activeProfile ? generationContext.examBoard : null,
           status: "draft",
           extraction_status: "pending",
           // Graphs and tables are now auto-detected by AI based on context
           ...practiceMedia(selectedSubtopics, notes),
           // Resource pack linking
-          resource_pack_id: resourceMode === "none" ? null : resourcePack?.id || null,
-          resource_mode: resourceMode,
+          resource_pack_id: !access.resources || resourceMode === "none" ? null : resourcePack?.id || null,
+          resource_mode: access.resources ? resourceMode : "none",
           // MCQ format settings
           question_format: questionFormat,
           mcq_count: effectiveMcqCount,
@@ -612,17 +623,17 @@ const CreatePracticeQuestions = () => {
   ];
 
   const setupDraft = useSetupDraft({
-    item: 'create-practice:' + searchParams.toString(),
+    item: (access.curriculum ? "create-practice:" : "uk-create-practice:") + searchParams.toString(),
     values: { selectedProfileId, profileMaxQuestions, profileTopics, setName, notes, subjectId, subjectColor, selectedSubtopics, questionCount, freshQuestions, difficultyMode, difficultyLevel, educationalTier, examBoard, customEducationalTier, customExamBoard, questionFormat, mcqCount, autoExtractedTopics },
     dirty: !!(setName.trim() || notes.trim() || subjectId),
     enabled: !generating,
     restore: values => {
-      setSelectedProfileId(values.selectedProfileId);
+      setSelectedProfileId(!access.curriculum && values.selectedProfileId==="all_topics" ? null : values.selectedProfileId);
       setProfileMaxQuestions(values.profileMaxQuestions);
       setProfileTopics(values.profileTopics);
       setSetName(values.setName);
       setNotes(values.notes);
-      setSubjectId(values.subjectId);
+      setSubjectId(access.curriculum || ukSubject(values.subjectId) ? values.subjectId : "");
       setSubjectColor(values.subjectColor);
       setSelectedSubtopics(values.selectedSubtopics);
       setQuestionCount(Math.max(2, Math.min(values.questionCount, 25)));
@@ -630,13 +641,14 @@ const CreatePracticeQuestions = () => {
       setDifficultyMode(values.difficultyMode);
       setDifficultyLevel(values.difficultyLevel);
       setEducationalTier(values.educationalTier);
-      setExamBoard(values.examBoard);
+      setExamBoard(access.curriculum ? values.examBoard : "");
+      setExampleFile(null);setResourceMode("none");setResourcePack(null);
 
       setCustomEducationalTier(values.customEducationalTier);
       setCustomExamBoard(values.customExamBoard);
       setQuestionFormat(values.questionFormat);
       setMcqCount(values.mcqCount);
-      setAutoExtractedTopics(values.autoExtractedTopics);
+      setAutoExtractedTopics(access.resources ? values.autoExtractedTopics : []);
       nameValidator.checkName(values.setName);
     },
   });
@@ -748,6 +760,8 @@ const CreatePracticeQuestions = () => {
                 />
               </div>
 
+              {!access.curriculum && prefillProfileId && subjectId && !getProfilesForSubject(subjectId).some(p=>p.id===prefillProfileId) &&
+                <p>Profile unavailable. <a className="underline" href="/create-practice-questions">Start a new topic quiz</a></p>}
               {/* Selected Profile / Curriculum Badge */}
               {selectedProfileId && profileTopics.length > 0 && (() => {
                 const profile = selectedProfileId === 'all_topics'
@@ -892,6 +906,7 @@ const CreatePracticeQuestions = () => {
               )}
             </Card>
 
+{access.resources && <>
             {/* Resource Mode Selector */}
             <ResourceModeSelector
               value={resourceMode}
@@ -968,6 +983,7 @@ const CreatePracticeQuestions = () => {
                 </TooltipProvider>
               </div>
             </Card>
+</>}
 
             {/* Educational Level & Exam Board - Mobile */}
             <Card className="p-4 lg:hidden">
@@ -982,12 +998,12 @@ const CreatePracticeQuestions = () => {
                           <Info className="h-3 w-3 text-muted-foreground" />
                         </TooltipTrigger>
                         <TooltipContent>
-                          <p className="text-xs">Select level or enter custom</p>
+                          <p className="text-xs">Select the level for this quiz</p>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
                   </div>
-                  <Select value={chosenLevel} onValueChange={setEducationalTier}>
+                  <Select disabled={!access.curriculum && !!selectedProfile} value={chosenLevel} onValueChange={setEducationalTier}>
                     <SelectTrigger id="educational-tier-mobile">
                       <SelectValue placeholder="Select level..." />
                     </SelectTrigger>
@@ -995,10 +1011,10 @@ const CreatePracticeQuestions = () => {
                       {effectiveLevelOptions.map((level) => (
                         <SelectItem key={level.id} value={level.id}>{level.label}</SelectItem>
                       ))}
-                      <SelectItem value="other">Other (Custom)</SelectItem>
+                      {access.curriculum && <SelectItem value="other">Other (Custom)</SelectItem>}
                     </SelectContent>
                   </Select>
-                  {educationalTier === "other" && (
+                  {access.curriculum && educationalTier === "other" && (
                     <Input
                       placeholder="Enter custom educational level..."
                       value={customEducationalTier}
@@ -1009,7 +1025,7 @@ const CreatePracticeQuestions = () => {
                 </div>
 
                 <p className="text-xs text-muted-foreground">
-                  Board style is auto-detected from your uploaded document.
+                  {selectedProfile ? "Uses the selected profile." : "Independent topic practice. No exam board is assumed."}
                 </p>
               </div>
             </Card>
@@ -1067,10 +1083,12 @@ const CreatePracticeQuestions = () => {
                         : "Not set"}
                     </p>
                   </div>
+{access.resources && <>
                   <div>
                     <p className="text-sm text-muted-foreground">Example Questions</p>
                     <p className="font-medium">{exampleFile ? exampleFile.name.slice(0, 20) + "…" : "None"}</p>
                   </div>
+</>}
                 </div>
               </div>
               
@@ -1167,12 +1185,12 @@ const CreatePracticeQuestions = () => {
                           <Info className="h-3 w-3 text-muted-foreground" />
                         </TooltipTrigger>
                         <TooltipContent>
-                          <p className="text-xs">Select level or enter custom</p>
+                          <p className="text-xs">Select the level for this quiz</p>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
                   </div>
-                  <Select value={chosenLevel} onValueChange={setEducationalTier}>
+                  <Select disabled={!access.curriculum && !!selectedProfile} value={chosenLevel} onValueChange={setEducationalTier}>
                     <SelectTrigger id="educational-tier">
                       <SelectValue placeholder="Select level..." />
                     </SelectTrigger>
@@ -1180,10 +1198,10 @@ const CreatePracticeQuestions = () => {
                       {effectiveLevelOptions.map((level) => (
                         <SelectItem key={level.id} value={level.id}>{level.label}</SelectItem>
                       ))}
-                      <SelectItem value="other">Other (Custom)</SelectItem>
+                      {access.curriculum && <SelectItem value="other">Other (Custom)</SelectItem>}
                     </SelectContent>
                   </Select>
-                  {educationalTier === "other" && (
+                  {access.curriculum && educationalTier === "other" && (
                     <Input
                       placeholder="Enter custom educational level..."
                       value={customEducationalTier}
@@ -1194,7 +1212,7 @@ const CreatePracticeQuestions = () => {
                 </div>
 
                 <p className="text-xs text-muted-foreground mt-1">
-                  Board style is auto-detected from your uploaded document.
+                  {selectedProfile ? "Uses the selected profile." : "Independent topic practice. No exam board is assumed."}
                 </p>
               </div>
             </Card>

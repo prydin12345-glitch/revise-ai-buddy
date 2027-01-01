@@ -32,7 +32,6 @@ describe('home page', () => {
   it.each([
     ['Create account', '/auth?mode=signup'],
     ['Log in', '/auth?mode=login'],
-    ['Create a teacher account', '/auth?mode=signup'],
   ])('opens %s from the account menu', (item, route) => {
     open();
     fireEvent.click(screen.getByRole('menuitem', { name: item }));
@@ -40,10 +39,6 @@ describe('home page', () => {
   });
 
   it.each([
-    ['Create a class', '/auth?mode=signup'],
-    ['Choose Free', '/auth?mode=signup'],
-    ['Choose Pro', '/auth?mode=signup'],
-    ['More about pricing', '/pricing'],
     ['Privacy', '/privacy'],
     ['Terms', '/terms'],
   ])('sends %s to %s', (name, route) => {
@@ -52,15 +47,13 @@ describe('home page', () => {
     expect(where()).toBe(route);
   });
 
-  it('promises free credits and says the prices can change', () => {
-    open();
-    expect(screen.getByText(/Every new account starts with free credits/)).toBeInTheDocument();
-    expect(screen.getByText('Prices are not final yet.')).toBeInTheDocument();
-  });
-
-  it('does not tie Examly to one country or exam board', () => {
+  it('limits public claims to independent UK revision and omits pricing and class actions', () => {
     const { container } = open();
-    expect(container.textContent + JSON.stringify(EXAM_EXAMPLES)).not.toMatch(/GCSE|A-level|AQA|Edexcel|OCR|\bUK\b/i);
+    expect(screen.getByText("GCSE and A-level revision")).toBeInTheDocument();
+    expect(container.textContent).toMatch(/no affiliation/);
+    expect(container.textContent + JSON.stringify(EXAM_EXAMPLES)).not.toMatch(/choose pro|create a class|pricing|teacher account|university|professional training|upload/i);
+    fireEvent.click(screen.getByRole('button',{name:"Create a student account"}));
+    expect(where()).toBe('/auth?mode=signup');
   });
 });
 

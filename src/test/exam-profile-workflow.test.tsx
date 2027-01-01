@@ -1,3 +1,4 @@
+import "./qa-launch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import {

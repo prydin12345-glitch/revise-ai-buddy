@@ -1,3 +1,5 @@
+import { launchAccess, unavailable } from "../_shared/launch-policy.ts";
+import {canCreateRevision,  allowedQuiz } from "../_shared/launch-checks.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { generateQuestionsInBackground } from "../_shared/practice-generation.ts";
@@ -34,9 +36,9 @@ serve(async (req) => {
 
     // Validate the JWT and get user claims
     const token = authHeader.replace('Bearer ', '');
-    const { data: claimsData, error: claimsError } = await supabaseAuth.auth.getClaims(token);
+    const { data: claimsData, error: claimsError } = await supabaseAuth.auth.getUser(token);
     
-    if (claimsError || !claimsData?.claims) {
+    if (claimsError || !claimsData?.user) {
       console.error('JWT validation failed:', claimsError?.message);
       return new Response(
         JSON.stringify({ error: 'Your session has expired. Please refresh and try again.' }),
@@ -44,7 +46,7 @@ serve(async (req) => {
       );
     }
 
-    const userId = claimsData.claims.sub as string;
+    const userId = claimsData.user.id as string;
     console.log('Authenticated user:', userId);
 
     // Parse request body
@@ -117,6 +119,8 @@ serve(async (req) => {
       );
     }
 
+    const access = launchAccess(claimsData.user);
+    if (!await canCreateRevision(supabaseClient,userId,access) || !await allowedQuiz(supabaseClient,userId,setData,access)) return unavailable(corsHeaders);
     // A retry cannot replace an existing quiz or its answers. The conditional
     // update also stops simultaneous requests from starting two paid workers.
     const reply = (status:string) => new Response(JSON.stringify({success:true,status,setId}),
@@ -131,7 +135,7 @@ serve(async (req) => {
       .eq('id',setId).eq('user_id',userId).in('extraction_status',['pending','failed']).select('id').maybeSingle();
     if (claim.error) throw claim.error;
     if (!claim.data) return reply('started');
-    const setDataWithFlags = {...setData, __force_refresh:forceRefresh};
+    const setDataWithFlags = {...setData, __ukPractice:!access.curriculum && !setData.profile_id, __force_refresh:forceRefresh};
 
     // Start background generation using EdgeRuntime.waitUntil
     // This ensures the work completes even after the response is sent

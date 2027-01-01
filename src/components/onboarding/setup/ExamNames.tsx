@@ -1,3 +1,5 @@
+import { useLaunch } from "@/launch";
+import {launchBoards, launchLevels} from "@/lib/launch-options";
 /** Step 2: the exam board, level and exam names for each subject. */
 import { useState } from "react";
 import { X } from "lucide-react";
@@ -23,6 +25,7 @@ interface ExamNamesProps {
 }
 
 export function ExamNames({ draft, letters, at, saving, error, onChange, onMove, onBack, onSkip, onContinue }: ExamNamesProps) {
+  const access = useLaunch();
   const [typing, setTyping] = useState<Record<string, string>>({});
   const [cleared, setCleared] = useState("");
   const subject = draft.subjects[Math.min(at, draft.subjects.length - 1)];
@@ -51,6 +54,25 @@ export function ExamNames({ draft, letters, at, saving, error, onChange, onMove,
   };
   const level = levelName(subject);
 
+  if (!access.curriculum) {
+    const available = launchBoards(name,subject.level);
+    return <>
+      <h1 className="setup-say">Choose your UK revision level</h1>
+      <div className="setup-desk">
+        <div className="setup-tabs">{draft.subjects.map((s,i)=><button key={s.name} aria-pressed={i===at} onClick={()=>onMove(i)}>{s.name}</button>)}</div>
+        <div className="setup-work"><h2>{name}</h2>
+          <label className="join-label">Level<select className="join-input" value={subject.level} onChange={e=>edit({level:e.target.value,board:""})}>
+            <option value="">Choose a level</option>{launchLevels.map(l=><option key={l.id} value={l.id}>{l.label}</option>)}</select></label>
+          {!!available.length && subject.level && <label className="join-label">Exam board<select className="join-input" value={subject.board} onChange={e=>edit({board:e.target.value})}>
+            <option value="">Topic practice only</option>{available.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
+          <p className="setup-quiet">{available.length ? "Build a profile for a supported paper in My Subjects after setup." : "Topic quizzes are available. No reviewed mock paper is available for this subject and level yet."}</p>
+        </div>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <div className="setup-foot"><button className="join-button" onClick={()=>at ? onMove(at-1) : onBack()}>Back</button>
+        <button className="join-button join-main-button" disabled={saving || !subject.level} onClick={()=>next ? onMove(at+1) : onContinue()}>{next ? "Next subject" : "Continue"}</button></div>
+    </>;
+  }
   return (
     <>
       <h1 className="setup-say">I am preparing for <b>{total ? `${total} exam${total > 1 ? "s" : ""}.` : "…"}</b></h1>

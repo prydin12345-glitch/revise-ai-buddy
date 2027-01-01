@@ -1,3 +1,4 @@
+import "./qa-launch";
 import { OnboardingGuard, clearOnboardingStatus } from '@/components/OnboardingGuard';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -86,14 +87,14 @@ describe('creating an account', () => {
     expect(mocks.signUp).not.toHaveBeenCalled();
   });
 
-  it('sends the chosen role and asks for the email to be confirmed', async () => {
+  it('sends only the student role and asks for the email to be confirmed', async () => {
     open('/auth?mode=signup');
-    fireEvent.click(screen.getByRole('radio', { name: 'Teacher' }));
+    expect(screen.queryByRole('radio')).toBeNull();
     fill('longenough');
     press('Create account');
     expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument();
     expect(mocks.signUp).toHaveBeenCalledWith(expect.objectContaining({
-      email: 'sam@example.com', password: 'longenough', options: expect.objectContaining({ data: { first_name: 'Sam', last_name: 'Lee', signup_role: 'teacher' } }),
+      email: 'sam@example.com', password: 'longenough', options: expect.objectContaining({ data: { first_name: 'Sam', last_name: 'Lee', signup_role: 'student' } }),
     }));
   });
 

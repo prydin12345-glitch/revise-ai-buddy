@@ -1,3 +1,4 @@
+import { useLaunch } from "@/launch";
 import { useCreditActionId } from "@/hooks/useCreditSummary";
 import { CreditQuote } from "@/components/CreditQuote";
 import { SavedAnswer } from '@/components/answer/SavedAnswer';
@@ -231,6 +232,7 @@ function AIExplainPanel({ question, answer }: { question: Question; answer?: Ans
 }
 
 const ExamReview = () => {
+  const access = useLaunch();
   const { examId } = useParams();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -651,7 +653,7 @@ const ExamReview = () => {
 
                     {/* Right margin: teacher score + help button */}
                     <div className="flex items-center gap-2 flex-shrink-0">
-                      {isTutorAssigned && (
+                      {access.classes && isTutorAssigned && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -1103,7 +1105,7 @@ const ExamReview = () => {
                     )}
 
                     {/* AI Explain for non-tutor exams */}
-                    {!isTutorAssigned && showKey && (
+                    {access.chat && !isTutorAssigned && showKey && (
                       <AIExplainPanel question={question} answer={answer} />
                     )}
                   </div>
@@ -1120,7 +1122,7 @@ const ExamReview = () => {
         </div>
       </div>
 
-      {selectedQuestionForFeedback && (
+      {access.classes && selectedQuestionForFeedback && (
         <FeedbackThreadModal
           open={feedbackModalOpen}
           onOpenChange={setFeedbackModalOpen}

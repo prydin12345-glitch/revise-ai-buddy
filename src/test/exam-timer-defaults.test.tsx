@@ -1,3 +1,4 @@
+import "./qa-launch";
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';

@@ -1,3 +1,5 @@
+import { useLaunch } from "@/launch";
+import { ukSubject } from "../../../../supabase/functions/_shared/launch-policy";
 /** Step 1: search, filter and choose subjects, or add your own. */
 import { useMemo, useState } from "react";
 import { Check, Plus, Search, X } from "lucide-react";
@@ -51,8 +53,9 @@ export function SubjectPicker({ subjects, loading, chosen, letters, saving, onAd
   const names = chosen.map(subject => subject.name);
   const isChosen = (name: string) => names.includes(name);
 
-  const presets = useMemo<Item[]>(() => subjects.map(({ id, name, category }) => ({ id, name, area: areaOf(category) }))
-    .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name)), [subjects]);
+  const access = useLaunch();
+  const presets = useMemo<Item[]>(() => subjects.filter(s => access.curriculum || ukSubject(s.name)).map(({ id, name, category }) => ({ id, name, area: areaOf(category) }))
+    .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name)), [subjects,access.curriculum]);
   const own: Item[] = chosen.filter(subject => !subject.subjectId).map(subject => ({ id: "", name: subject.name, area: "own" }));
   const all = [...own, ...presets];
   const search = query.trim();
@@ -75,11 +78,11 @@ export function SubjectPicker({ subjects, loading, chosen, letters, saving, onAd
       if (items.length) groups.push({ id, title, items, short: items.length > SHORT });
     }
   }
-  const canAdd = !!search && !all.some(item => item.name.toLowerCase() === search.toLowerCase());
-  const addOwn = () => { onAdd(search[0].toLocaleUpperCase() + search.slice(1)); setQuery(""); };
+  const canAdd = access.curriculum && !!search && !all.some(item => item.name.toLowerCase() === search.toLowerCase());
+  const addOwn = () => { if(!canAdd) return; onAdd(search[0].toLocaleUpperCase() + search.slice(1)); setQuery(""); };
   const filters: [string, string, number][] = [
     ["all", "All", all.length],
-    ...AREAS.map(([id, title]): [string, string, number] => [id, title, presets.filter(item => item.area === id).length]),
+    ...AREAS.filter(([id]) => access.curriculum || presets.some(item=>item.area===id)).map(([id, title]): [string, string, number] => [id, title, presets.filter(item => item.area === id).length]),
     ["chosen", "Chosen", names.length],
   ];
 
@@ -135,7 +138,7 @@ export function SubjectPicker({ subjects, loading, chosen, letters, saving, onAd
           })}
           {!loading && !groups.length && <p className="setup-quiet">{search ? `No preset subject matches “${search}”.` : "You have not chosen any yet."}</p>}
           {canAdd && <button type="button" className="setup-add" onClick={addOwn}><Plus aria-hidden="true" />Add “{search}” as my own subject or course</button>}
-          {!search && area !== "chosen" && <p className="setup-quiet">Can’t see yours? Type its name in the search box to add it.</p>}
+          {access.curriculum && !search && area !== "chosen" && <p className="setup-quiet">Can’t see yours? Type its name in the search box to add it.</p>}
         </div>
       </div>
       <div className="setup-dock">

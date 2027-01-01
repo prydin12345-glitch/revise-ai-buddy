@@ -1,3 +1,4 @@
+import { launchAccess, unavailable } from "../_shared/launch-policy.ts";
 import { creditKey, StudentCredits } from "../_shared/student-credits.ts";
 import { providerFetch } from "../_shared/provider-usage.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
@@ -39,6 +40,7 @@ serve(async (req) => {
         status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    if (!launchAccess(authedUser).chat) return unavailable(corsHeaders);
     const rateCheck = await enforceRateLimit(supabaseService, authedUser.id, 'explain-answer', {
       dailyLimit: 100,
       burstLimit: 12,

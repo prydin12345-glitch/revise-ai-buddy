@@ -62,6 +62,7 @@ export function handlerRuntime(
   responses: Array<unknown | ((payload: any) => unknown | Promise<unknown>)> = [],
   userId = "owner",
   jobRpc?: (name: string, args: any) => unknown,
+  grants: string[] = ["curriculum","documents"],
 ) {
   const receipts = new Map<string, any>(),
     profiles = new Map<string, any>(),
@@ -72,7 +73,7 @@ export function handlerRuntime(
   const client = {
     auth: {
       getUser: async (token: string) => ({
-        data: { user: token === "fixture-token" ? { id: userId } : null },
+        data: { user: token === "fixture-token" ? { id: userId, app_metadata:{examly_qa:grants} } : null },
         error: null,
       }),
     },
@@ -92,6 +93,7 @@ export function handlerRuntime(
         };
       query.then = (resolve: any) => {
         let data: any = null;
+        if (table === "user_roles") data = [{role:"student"}];
         if (table === "profile_builder_requests") {
           const r = receipts.get(
             String(filters.user_id) + String(filters.request_id),

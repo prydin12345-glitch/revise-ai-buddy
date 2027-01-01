@@ -1,3 +1,4 @@
+import { useLaunch } from "@/launch";
 import { prefetchRoute } from "@/lib/prefetch-routes";
 import { useLocation, useNavigate } from 'react-router-dom';
 import MobileTabBar from './MobileTabBar';
@@ -17,8 +18,9 @@ export default function MobileBottomNav({ tutor = false, onCreate, children }: {
   const [lastPaths, setLastPaths] = useRetainedState<Record<string, string>>('navigation:last-paths:v2', {});
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const access = useLaunch();
   const direct = workspaceDestinations(tutor);
-  const extra = workspaceSidebarItems(tutor).filter(item => !direct.some(tab => tab.path === item.path));
+  const extra = workspaceSidebarItems(tutor).filter(item => (access.classes || item.path !== "/my-classes") && !direct.some(tab => tab.path === item.path));
   const go = (path: string) => { setOpen(false); navigate(path); };
   useEffect(() => {
     const key = activeWorkspaceTab(pathname, tutor);

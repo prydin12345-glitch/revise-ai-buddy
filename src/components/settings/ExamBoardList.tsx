@@ -1,3 +1,5 @@
+import { useLaunch } from "@/launch";
+import {launchBoards, launchLevels} from "@/lib/launch-options";
 import { useWorkspaceQueryScope } from "@/hooks/use-workspace-query-client";
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -37,7 +39,7 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
       if (!user) return;
       const { data } = await supabase
         .from('user_subjects')
-        .select('id, subject_name, subject_color, exam_board')
+        .select('id, subject_name, subject_color, exam_board, educational_tier')
         .eq('user_id', user.id)
         .order('subject_name');
       setSubjects((data ?? []) as SubjectRow[]);
@@ -62,6 +64,7 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
     return getBoardDisplayName(a).localeCompare(getBoardDisplayName(b));
   });
 
+  const access = useLaunch();
   const boardOptions = getRegionBoards(curriculumRegion);
 
   const handleSaveBoard = async (subjectId: string) => {
@@ -153,11 +156,11 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
                         autoFocus
                       >
                         <option value="">No board</option>
-                        {boardOptions.map((b) => (
+                        {(access.curriculum ? boardOptions : launchBoards(subject.subject_name, (subject as any).educational_tier)).map((b) => (
                           <option key={b.id} value={b.id}>{b.name}</option>
                         ))}
                       </select>
-                      {editBoard === "other" && <input aria-label="Custom exam authority" maxLength={180}
+                      {access.curriculum && editBoard === "other" && <input aria-label="Custom exam authority" maxLength={180}
                         className="min-w-0 rounded-md border bg-background px-2 py-1 text-sm"
                         value={customBoard} onChange={e => setCustomBoard(e.target.value)} />}
                       <button
@@ -182,7 +185,7 @@ export const ExamBoardList = ({ curriculumRegion }: ExamBoardListProps) => {
                         setEditingId(subject.id);
                         const board = subject.exam_board ?? '';
                         const valid = !incompatibleBoard(board, curriculumRegion);
-                        const custom = valid && !!board && !boardOptions.some(b => b.id === board);
+                        const custom = access.curriculum && valid && !!board && !boardOptions.some(b => b.id === board);
                         setEditBoard(custom ? 'other' : valid ? board : '');
                         setCustomBoard(custom ? board : '');
                       }}

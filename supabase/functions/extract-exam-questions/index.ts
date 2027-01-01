@@ -1,3 +1,5 @@
+import { launchAccess, unavailable } from "../_shared/launch-policy.ts";
+import {canCreateRevision,  allowedExam } from "../_shared/launch-checks.ts";
 import { profileLanguageInstructions } from "../_shared/profile-language.ts";
 import { providerFetch } from "../_shared/provider-usage.ts";
 import { StudentCredits } from "../_shared/student-credits.ts";
@@ -406,8 +408,10 @@ serve(async (req) => {
 
     console.log('Extracting questions for exam:', draftId);
 
-    const {data:ownedExam,error:ownedError}=await supabase.from('exams').select('id,status,extraction_status,generation_context').eq('id',draftId).eq('user_id',user.id).maybeSingle();
+    const {data:ownedExam,error:ownedError}=await supabase.from('exams').select('id,status,extraction_status,generation_context,profile_id,subject_id,file_url,specification_file_url,resource_pack_id,exam_format(use_original_structure)').eq('id',draftId).eq('user_id',user.id).maybeSingle();
     if(ownedError || !ownedExam)return new Response(JSON.stringify({error:'Exam not found'}),{status:404,headers:{...corsHeaders,'Content-Type':'application/json'}});
+    if (!await canCreateRevision(supabase,user.id,launchAccess(user))) return unavailable(corsHeaders);
+    if ((!launchAccess(user).curriculum && bodyTopics != null) || !allowedExam(ownedExam,launchAccess(user))) return unavailable(corsHeaders);
     const hasChoices = ownedExam.generation_context?.profile_template?.plan?.choiceSections !== undefined;
     if (hasChoices && ['published', 'archived'].includes(ownedExam.status)) return new Response(JSON.stringify({ error: 'Create a fresh exam to change the optional questions in this paper.' }), {
       status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' },

@@ -1,3 +1,4 @@
+import "./qa-launch";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ExamProfileModal } from "@/components/stats/ExamProfileModal";

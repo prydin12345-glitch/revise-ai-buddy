@@ -1,3 +1,4 @@
+import "./qa-launch";
 import { afterEach, it, expect, vi } from "vitest";
 import {
   cleanup,

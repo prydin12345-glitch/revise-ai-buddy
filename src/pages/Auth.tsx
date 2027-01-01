@@ -20,9 +20,8 @@ function clearGoogleIntent() {
 // This is a preference only. The server consumes a one-use registration
 // created by auth.users INSERT and cannot change an existing role.
 async function finishGoogleSignup() {
-  const role = sessionStorage.getItem(GOOGLE_ROLE_KEY);
   const {error} = await supabase.rpc("finish_google_signup", {
-    p_role: role === "teacher" || role === "tutor" ? role : "student",
+    p_role: "student",
   });
   if (error) throw error;
   clearGoogleIntent();
@@ -51,7 +50,6 @@ const Auth = () => {
   const [passwordError, setPasswordError] = useState("");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
-  const [selectedRole, setSelectedRole] = useState<"student" | "teacher" | "tutor">("student");
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [showEmailConfirmation, setShowEmailConfirmation] = useState(false);
@@ -70,11 +68,6 @@ const Auth = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  const roleOptions = [
-    { value: "student", label: "Student", description: "Create exams, practise and see your progress." },
-    { value: "teacher", label: "Teacher", description: "Create exams, set them for a class and see results." },
-    { value: "tutor", label: "Tutor", description: "Create exams for the students you teach privately." },
-  ] as const;
 
   // Where to return after authenticating (e.g. an OAuth consent request)
   const nextPath = getSafeRedirectFromParams(searchParams, "next", "");
@@ -147,7 +140,7 @@ const Auth = () => {
 
     const destination = nextPath || (mode === "signup" ? "/onboarding" : "/dashboard");
     sessionStorage.setItem(GOOGLE_REDIRECT_KEY, destination);
-    sessionStorage.setItem(GOOGLE_ROLE_KEY, mode === "signup" ? selectedRole : "student");
+    sessionStorage.setItem(GOOGLE_ROLE_KEY, "student");
     setGoogleLoading(true);
     let authenticated = false;
 
@@ -200,7 +193,7 @@ const Auth = () => {
           password,
           options: {
             emailRedirectTo: `${window.location.origin}${nextPath || "/"}`,
-            data: { first_name: firstName, last_name: lastName || null, signup_role: selectedRole },
+            data: { first_name: firstName, last_name: lastName || null, signup_role: "student" },
           },
         });
         if (error) throw error;
@@ -283,22 +276,8 @@ const Auth = () => {
         ) : (
           <>
             <h1>{mode === "login" ? "Welcome back" : "Create your account"}</h1>
-            <p className="join-lead">{mode === "login" ? "Log in to carry on where you stopped." : "Free to join, with credits to make your first exams."}</p>
+            <p className="join-lead">{mode === "login" ? "Log in to carry on where you stopped." : "Create a student account for independent GCSE and A-level practice."}</p>
 
-            {mode === "signup" && (
-              <fieldset className="join-roles">
-                <legend className="join-label">I am a</legend>
-                <div>
-                  {roleOptions.map(option => (
-                    <label key={option.value} data-on={selectedRole === option.value}>
-                      <input type="radio" name="role" value={option.value} checked={selectedRole === option.value} onChange={() => setSelectedRole(option.value)} />
-                      {option.label}
-                    </label>
-                  ))}
-                </div>
-                <p className="join-note">{roleOptions.find(option => option.value === selectedRole)?.description}</p>
-              </fieldset>
-            )}
 
             <button type="button" className="join-button join-google join-wide" onClick={handleGoogleSignIn} disabled={loading || googleLoading}>
               <GoogleLogo />
@@ -337,7 +316,7 @@ const Auth = () => {
             {mode === "signup" ? (
               <p className="join-note">
                 By creating an account you agree to our <a href="/terms" target="_blank" rel="noreferrer">Terms</a> and{" "}
-                <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>. You can export your data or delete your account at any time in Settings.
+                <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>.
               </p>
             ) : (
               <p className="join-swap">New to Examly? <button type="button" className="join-link" onClick={switchMode}>Create an account</button></p>

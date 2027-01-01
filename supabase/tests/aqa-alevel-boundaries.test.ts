@@ -11,7 +11,7 @@ async function handler(name:string,options:{foreign?:boolean;badEdition?:boolean
   const calls:any[]=[],writes:any[]=[],filters:any[]=[],requests:any[]=[];
   const snapshot={...(options.paper==='paper_3'?alevelPaper3Snapshot:options.paper==='paper_2'?alevelPaper2Snapshot:alevelSnapshot)(),...(options.badEdition?{specification_version:'unsupported'}:{})};
   const profile={id:'profile',user_id:user,subject_name:'Biology Higher',exam_board:'AQA',educational_tier:'level3',assessment_tier:null,paper_blueprint:{paperContract:snapshot.paper_contract}};
-  const client={auth:{getUser:async()=>({data:{user:{id:user}},error:null})},
+  const client={auth:{getUser:async()=>({data:{user:{id:user,app_metadata:{examly_qa:['curriculum','reference','classes']}}},error:null})},
     rpc:async(name:string,args:any)=>{
       calls.push({name,args});
       if(name==='exam_access_info')return {data:{hasAccess:true,isOwner:false,isManager:false,isAssigned:true,gradesReleased:false,deadline:null}};

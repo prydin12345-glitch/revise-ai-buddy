@@ -1,3 +1,4 @@
+import "./qa-launch";
 import {renderProfileBasics,saveProfile} from "./profile-test-render";
 import {afterEach,it,expect,vi} from 'vitest';
 import {cleanup,fireEvent,screen} from '@testing-library/react';

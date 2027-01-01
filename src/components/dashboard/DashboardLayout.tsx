@@ -1,3 +1,4 @@
+import { useLaunch } from "@/launch";
 import { HeaderCreditBadge } from "./HeaderCreditBadge";
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
@@ -45,6 +46,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
+  const access = useLaunch();
   const { primaryRole } = useUserRole();
   const isStudentWorkspace = primaryRole !== "tutor" && primaryRole !== "teacher";
   const [joinClassModalOpen, setJoinClassModalOpen] = useState(false);
@@ -69,7 +71,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
     return prefetchCommonRoutes();
   }, []);
 
-  const navItems = workspaceSidebarItems(primaryRole === 'tutor');
+  const navItems = workspaceSidebarItems(primaryRole === 'tutor').filter(item => access.classes || item.path !== '/my-classes');
   const [lastPaths] = useRetainedState<Record<string, string>>('navigation:last-paths:v2', {});
   const navPath = (path: string) => sidebarDestinationPath(path, lastPaths.practice);
 
@@ -264,7 +266,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
 
             {/* Right: Join Class + Upgrade + Notifications + Profile */}
             <div className="flex items-center gap-1 sm:gap-3">
-              {primaryRole !== 'tutor' && (
+              {access.classes && primaryRole !== 'tutor' && (
                 <>
                   {!isStudentWorkspace && <Button
                     variant="outline"
@@ -286,16 +288,6 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
                 </>
               )}
 
-              {!isStudentWorkspace && <Button
-                variant="default"
-                size="sm"
-                className="hidden sm:flex items-center gap-1.5 border border-border bg-card text-foreground hover:bg-muted shadow-none transition-colors h-10"
-                onClick={() => navigate("/pricing")}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">Upgrade</span>
-              </Button>}
-
               {isStudentWorkspace && <HeaderCreditBadge key={location.key} />}
               {/* One create menu for students. Phones and upright iPads use Create in the bottom bar. */}
               {primaryRole !== 'tutor' && (isStudentWorkspace ? (
@@ -306,7 +298,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
                   <DropdownMenuContent align="end" className="w-64 p-2">
                     {[{ name: "Create exam", note: "A full paper with a timer", icon: FileText, run: () => navigate("/upload") },
                       { name: "Create quiz", note: "Short practice on one topic", icon: ListChecks, run: () => navigate("/create-practice-questions") },
-                      { name: "Join a class", note: "Use the code from your teacher", icon: Users, run: () => setJoinClassModalOpen(true) }].map(item => (
+                      ...(access.classes ? [{ name: "Join a class", note: "Use the code from your teacher", icon: Users, run: () => setJoinClassModalOpen(true) }] : [])].map(item => (
                       <DropdownMenuItem key={item.name} onSelect={item.run} className="min-h-14 cursor-pointer gap-3 text-base">
                         <item.icon className="h-5 w-5 shrink-0" aria-hidden="true" />
                         <span className="leading-snug"><b className="block font-semibold">{item.name}</b><small className="text-sm text-muted-foreground">{item.note}</small></span>
@@ -393,12 +385,12 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
         <div className="grid gap-2">
           <Button variant="outline" className="justify-start" onClick={() => { setCreateOpen(false); navigate(primaryRole === 'tutor' ? '/tutor/exams/create' : '/upload'); }}><FileText className="h-5 w-5 mr-3" />Create mock exam</Button>
           <Button variant="outline" className="justify-start" onClick={() => { setCreateOpen(false); navigate('/create-practice-questions'); }}><ListChecks className="h-5 w-5 mr-3" />Create practice quiz</Button>
-          {primaryRole === 'tutor' ? <Button variant="outline" className="justify-start" onClick={() => { setCreateOpen(false); navigate('/tutor/exams/create-manual'); }}><FileText className="h-5 w-5 mr-3" />Create manual exam</Button> : <Button variant="outline" className="justify-start" onClick={() => { setCreateOpen(false); setJoinClassModalOpen(true); }}><Users className="h-5 w-5 mr-3" />Join class</Button>}
-          <Button variant="outline" className="justify-start" onClick={() => { setCreateOpen(false); setAiChatOpen(true); }}><MessageCircle className="h-5 w-5 mr-3" />Ask AI tutor</Button>
+          {access.classes && (primaryRole === 'tutor' ? <Button variant="outline" className="justify-start" onClick={() => { setCreateOpen(false); navigate('/tutor/exams/create-manual'); }}><FileText className="h-5 w-5 mr-3" />Create manual exam</Button> : <Button variant="outline" className="justify-start" onClick={() => { setCreateOpen(false); setJoinClassModalOpen(true); }}><Users className="h-5 w-5 mr-3" />Join class</Button>)}
+          {access.chat && <Button variant="outline" className="justify-start" onClick={() => { setCreateOpen(false); setAiChatOpen(true); }}><MessageCircle className="h-5 w-5 mr-3" />Ask AI tutor</Button>}
         </div>
       </ResponsiveActionSheet>
       {/* Student laptop has one direct AI control; create actions live in the top bar. */}
-      {primaryRole !== 'tutor' && !isSettingsRoute && <div className="examly-desktop-quick-actions hidden xl:block">
+      {access.chat && primaryRole !== 'tutor' && !isSettingsRoute && <div className="examly-desktop-quick-actions hidden xl:block">
         {isStudentWorkspace ? <Button className="laptop-ask-ai fixed bottom-6 right-6 z-[45] h-11 gap-2 rounded-full px-4 shadow-sm" onClick={() => setAiChatOpen(true)} aria-expanded={aiChatOpen}>
           <MessageCircle className="h-4 w-4" aria-hidden="true" />Ask AI
           {aiUnread > 0 && <span className="rounded-full bg-primary-foreground px-1.5 text-xs text-primary" aria-label={`${aiUnread} unread messages`}>{aiUnread > 9 ? "9+" : aiUnread}</span>}
@@ -406,11 +398,11 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
       </div>}
 
       {/* AI Tutor Chat — appears on every authenticated page */}
-      <AiTutorChat
+      {access.chat && <AiTutorChat
         open={aiChatOpen}
         onOpenChange={setAiChatOpen}
         onUnreadChange={setAiUnread}
-      />
+      />}
     </div>
   );
 };

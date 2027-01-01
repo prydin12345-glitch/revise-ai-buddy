@@ -1,3 +1,5 @@
+import { launchAccess, unavailable } from "../_shared/launch-policy.ts";
+import {canCreateRevision,  allowedExam } from "../_shared/launch-checks.ts";
 import { difficultyPreference } from '../_shared/difficulty-preference.ts';
 import { packForBiologyPlan } from '../_shared/biology-course-packs.ts';
 import { isGenericPlan } from '../_shared/profile-template.ts';
@@ -46,7 +48,7 @@ serve(async (req) => {
     // Verify exam ownership and read the server-validated course context.
     const { data: exam, error: examError } = await supabase
       .from('exams')
-      .select('id, generation_context')
+      .select('id, generation_context,profile_id,subject_id,file_url,specification_file_url,resource_pack_id')
       .eq('id', draftId)
       .eq('user_id', user.id)
       .single();
@@ -58,6 +60,10 @@ serve(async (req) => {
       });
     }
 
+    const access = launchAccess(user);
+    if (!await canCreateRevision(supabase,user.id,access)) return unavailable(corsHeaders);
+    if (!allowedExam(exam,access) || (!access.reference && (format.useOriginal || format.profileMetadata?.questionStructure === "original")))
+      return unavailable(corsHeaders);
     // Calculate total questions
     const totalFromBreakdown = (format.mcq?.count || 0) + (format.shortAnswer?.count || 0) + (format.longForm?.count || 0);
     const effectiveTotal = format.totalQuestions || totalFromBreakdown || null;

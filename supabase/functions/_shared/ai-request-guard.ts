@@ -1,3 +1,4 @@
+import { launchAccess, serviceCapability, unavailable } from "./launch-policy.ts";
 import { creditKey, StudentCredits } from "./student-credits.ts";
 import { providerFetch } from "./provider-usage.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -15,6 +16,8 @@ export function withAIQuota(feature: string, handler: (req: Request, requestAI: 
     try {
       const {data:{user},error}=await client.auth.getUser(token);
       if (error || !user) return new Response(JSON.stringify({error:'Authentication required'}),{status:401,headers:cors});
+      const required = serviceCapability[feature];
+      if (required && !launchAccess(user)[required]) return unavailable(cors);
       // Bound request payloads without consuming the handler's original body.
       const reader=req.clone().body?.getReader(); let size=0;
       if (reader) {

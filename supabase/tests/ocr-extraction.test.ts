@@ -177,7 +177,7 @@ const levelScheme=[
 async function boundaryHandler(name: string, rows: any[], tier: 'foundation'|'higher' = 'foundation') {
   const writes: Array<{table:string; value:any}>=[];
   const contextSnapshot={resolved_by:'server',context_version:2,subject_name:'Biology',exam_board:'OCR',educational_tier:'GCSE',assessment_tier:tier,course_id:OCR,paper_id:'first_paper',component_code:tier==='foundation'?'J247/01':'J247/03',paper_contract:{courseId:OCR,paperId:'first_paper',mode:'full_mock',contractVersion:1}};
-  const client={auth:{getUser:async()=>({data:{user:{id:'owner'}}})},from(table:string){
+  const client={auth:{getUser:async()=>({data:{user:{id:'owner',app_metadata:{examly_qa:['curriculum','reference','classes']}}}})},from(table:string){
     const q:any={};
     for(const method of ['select','eq','order','single','maybeSingle','upsert','update','insert','delete'])q[method]=(value:any)=>{
       if(['upsert','update','insert'].includes(method)) writes.push({table,value});return q;

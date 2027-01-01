@@ -1,3 +1,4 @@
+import { useLaunch } from "@/launch";
 import { useWorkspaceQueryScope } from "@/hooks/use-workspace-query-client";
 import { accountQuery, workspaceAvatarUrl } from "@/lib/workspace-account-query";
 import { LoadError } from "@/components/shared/ListFeedback";
@@ -43,6 +44,7 @@ export const AccountSection = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { updatePreference } = useUserPreferences();
   const { primaryRole } = useUserRole();
+  const access = useLaunch();
 
   dirty.current = firstName.trim() !== originalFirstName || lastName.trim() !== originalLastName;
   useEffect(() => {
@@ -309,7 +311,7 @@ export const AccountSection = () => {
           <Input id="email" type="email" value={email} disabled className="bg-muted" />
         </SettingRow>
 
-        {primaryRole === "student" && (
+        {access.classes && primaryRole === "student" && (
           <SettingRow
             label={
               <span className="inline-flex items-center gap-2">

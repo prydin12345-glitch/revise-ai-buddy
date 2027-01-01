@@ -1,3 +1,4 @@
+import "./qa-launch";
 import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {addSubject,editSubject,emptySetup,setupRows} from "@/lib/account-setup";
